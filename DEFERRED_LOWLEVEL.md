@@ -2094,6 +2094,7 @@ media; nothing of them is in this repository), unchanged. What they stand on is 
 | wmicookr.dll | Windows XP's provider HiPerfCooker_v1: all 45 kinds of counters, in queries and in refreshers; it makes the formatted classes out of the raw ones when Windows 2000's synchronizer has written those, in every language Windows has the counters' names in | `modules/exwmicookr`, `exwbem_performance.c` |
 | The logical disks' counters | "diskperf -yv", done by Setup and taken back by the uninstall: without it Windows 2000 has no LogicalDisk object at all | installer Section 10q |
 | WMI's objects as XML | CLSID_WbemObjectTextSrc and the object factory of Windows XP's fastprox.dll, for `GetText_(2)` and wmic's output formats | `exwbem_text.c` |
+| The folder of WMI's logs in the registry | plain text with a backslash at its end, as Windows XP's service leaves it at its start and its wmic.exe wants it (B49) | `exwbem_logfolder.c`; the uninstall puts Windows 2000's back |
 | DnsQueryConfigDword, DnsSetConfigDword | for the DNS settings of Win32_NetworkAdapterConfiguration | `modules/exdnsapi` |
 | A disk's health in `root\wmi` | what Windows XP's disk.sys has more: the limits of the SMART values, the logs, the self-tests; and the SMART values of a disk that is well, which Windows 2000's driver leaves out | `modules/exntos/exntos_diskwmi.c`, the classes in `modules/exwmiprv/xpdrivers.mof` |
 | A network adapter's settings in `root\wmi` | the 34 requests Windows XP's ndis.sys passes on for WMI and Windows 2000's does not: what kind of network it is, the VLAN, and 32 of wireless networks. They are entered in ndis.sys's own table (in memory), so its code answers them; Setup lets only administrators change them, as Windows XP does | `modules/exntos/exntos_ndiswmi.c` |
@@ -2199,7 +2200,10 @@ meets the condition.
   query arrives as it was written. The stub that takes the calls has an object of ExWbem.dll's in front of the service's
   namespace, and there the same is done in the service (`exwbem_calls.c`). A program's sink is a proxy there, and the service's
   core sets the security of its calls, lowers it when the program does not let it in, and asks for a second stub to know
-  whether the program is still there: the sink in front of it passes all that on.
+  whether the program is still there: the sink in front of it passes all that on. The other way round, a program on
+  Windows 2000 with ExWrapper asks a plain Windows 2000: the query is made ready before it leaves. (A Windows XP SP2 or later
+  in a network without a domain gets no answers to *asynchronous* queries, whoever is asked, a plain Windows 2000, too: it
+  lets nobody call back whom it does not know.)
 - *Where nobody asks.* A permanent subscription's query (`__EventFilter`) and events that are counted (`GROUP WITHIN`) are the
   business of the event system inside the service, wbemess.dll. ExWbem.dll is registered as its server, too, and hands out
   Windows 2000's own; before that it puts itself in between, in memory (`exwbem_eventsystem.c`): the event system works with
@@ -2498,6 +2502,8 @@ Restore, Group Policy's result sets, the connection sharing and terminal server 
 | /nocom, events of a program without COM: every kind of value alone and together, 16000 of them from four threads; on Windows 2000 also programs that break the rules of the pipe, 400 connections with bytes of chance, an ordinary user, a program that hangs, a host that is ended | 316 of 316, run as the system | 426 of 426 |
 | /services, 13 services that obey, fail, die, need what is not there or cannot log on; 300 starts and stops, with a listener and beside one that hangs | 321 of 321 | 321 of 321 |
 | the scripting objects (`test/xpwmiscripttest.vbs`) | 95 of 95 | 95 of 95 |
+| the command wmic (`test/xpwmicommandtest.vbs`): twelve output formats, 66 aliases with the number of objects each is to find, wrong input, a pipe, many at the same time | 98 of 98 | 98 of 98; asked of a plain Windows 2000 on the network: 98 of 98 |
+| another computer (`test/xpwmiremotetest.vbs`), two machines on one network cable | 20 of 20 asking Windows 2000 with ExWrapper (no asynchronous answers, see above) | 21 of 21 asked by a plain Windows 2000; 19 of 19 asking one |
 
 /stress: eight threads ask and call, two ask for the drivers' data and one listens, all at once, while the provider hosts
 are ended under them -- every request comes back, and one in twenty-five with an error, because its host has been ended a
@@ -4509,7 +4515,7 @@ module whose file lies in the system directory (or a folder below it) or in the 
 running system's own version, with Windows XP's rules -- as the Direct3D runtime already was, which the rule now
 covers. The program's executable is always its own, wherever its file lies, and a module of a product the module
 policy names keeps the policy's version wherever it lies (the XPS Document Writer's mxdwdrv.dll, under
-system32\spool). The two folders come from the memory manager's name for ntdll.dll's mapped file
+system32\spool). (Windows Installer's engine is an exception since 2026-12-30: B52.) The two folders come from the memory manager's name for ntdll.dll's mapped file
 (NtQueryVirtualMemory, MemorySectionName), found once in ExVersion's DllMain; a module's own mapped-file name is
 compared with them as the shim engine compares, RtlPrefixUnicodeString without case, on whole folder names. No path
 is written in -- any drive, any name of the Windows folder, every language -- and no loader lock is taken.
@@ -4593,7 +4599,11 @@ Windows Media Format 9 Series release, 9.0.0.45xx; `msdmo.dll` 6.5.2600.5512): `
   was (unless something else changed it since), and once the codecs are gone the DMO registry's keys ExWrapper's
   registration created go when empty; it removes the codec lists, puts Windows 2000's `drmclien.dll` and
   `drmstor.dll` back (only while system32 holds the very files the install put there, by their fingerprints) and
-  registers them again after the restart, as Windows 2000's `syssetup.inf` does; then the files go.
+  registers them again after the restart, as Windows 2000's `syssetup.inf` does; then the files go. What stays is the
+  user's: the store of the licences, which `drmv2clt.dll` makes when it is registered (`All Users\DRM`: `drmv2.lic`,
+  `drmv2.sst`), and the mark it leaves in the registry in the same moment, here as on Windows XP -- the class
+  `{8D8763AB-E93B-4812-964E-F04E0008FD50}`, "shell32.dll", with a key `Version` nobody may delete (its DACL denies
+  DELETE to everyone). Until 2026-12-30 the uninstall took it for a class of Windows Installer 4.5's and deleted the part it could.
 
 **Validation.** `test/wmftest.c` (WMFTEST, in the acceptance run) writes a two-second clip -- 320 x 240 pictures, red
 then blue with a moving white block, and a 1 kHz tone -- with the Format SDK's writer under the system profile
@@ -4765,7 +4775,7 @@ worse: Windows Installer 4.5's `msi.dll` Failed while `msiexec.exe`, `msimsg.dll
     backup is written beside the old one and renamed over it only then (`RefreshBackupDurably`);
   - **no restart operation that does harm twice**: the three-step swap (`SchedulePendingReplaceAside`) is gone. The two
     files whose WFP cache copy WFP holds open (ntdll.dll, kernel32.dll) are swapped live like every other -- this
-    installation's catalog makes WFP accept them, its watcher is stopped for the session, the KnownDLLs sections keep
+    installation's catalog makes WFP accept them, the KnownDLLs sections keep
     every process on the images of the boot until the restart -- and only their cache copies wait for the restart, as
     one move of a staged copy. Every queued operation is now a move of a staged copy or a delete: worked through a
     second time it finds no source and changes nothing;
@@ -5256,6 +5266,162 @@ For whoever repeats it:
   and the machine is slow. `/wait` and `/close` give the programs more time.
 * "Getting Started with Windows 2000" is always on top of the others by its own will (welcome.exe makes itself topmost
   and takes that back when one of its items is clicked).
+
+### B49. wmic: "Unknown WMIC Exception." on every Windows 2000 whose WMI settings nobody had changed -- FIXED: the WMI service writes the folder of its logs as Windows XP's does (ExWbem), 2026-12-30
+
+**Seen** when two machines asked each other over a network: `wmic`, whatever it was asked, also on the machine itself, wrote
+"Unknown WMIC Exception." and ended with an access violation (0xC0000005, in the destructor of its command line object).
+
+**Why.** wmic.exe reads three values of `HKLM\SOFTWARE\Microsoft\WBEM\CIMOM` before anything else (`CErrorLog::GetErrLogInfo`)
+and gives up when one of them is not plain text, REG_SZ. The setup of both systems enters "Logging Directory" as
+REG_EXPAND_SZ, `%SystemRoot%\system32\WBEM\Logs` (hivesft.inf). On Windows XP that is over with the first start of the WMI
+service: `__Trace::ReadLogDirectory` of its wbemcomn.dll adds the backslash that is missing at the end and writes the folder
+back as plain text. Windows 2000's library adds the backslash only for itself.
+
+**Why it was not seen before.** Windows XP's providers bring the same routine with them. As soon as one of them had been loaded
+that has it (updprov.dll, trnsprov.dll, wbemcons.dll, ...), the value was right -- and the machines wmic had been tested on had
+been through the providers' tests before.
+
+**What was done.** `modules/exwbem/exwbem_logfolder.c` does what `ReadLogDirectory` does, when the service makes its event
+system. The uninstaller gives the value the form it had (`RestoreLogFolderSetting`). `test/xpwmicommandtest.vbs` looks at the
+value first, then at everything wmic can do; the acceptance run has it on a new machine, before any provider's test.
+`test/host/exwbem_logfolder_hosttest.py` has a model of the registry: other drives, folders and languages, folders somebody has
+chosen, values that are none, the longest path (31781 checks).
+
+### B50. The XML parsers Office 2010 needs come with the installer: MSXML 6.0, and MSXML 3.0 as Windows XP SP3 has it -- DONE (the installer, `tools/xp_system_payload.py`), 2026-12-30
+
+**Why.** The setup of Office 2010 makes a document of MSXML 6.0 before anything else and ends without it (30066,
+"requires that MSXML version 6.10.1129.0 be installed"); SharePoint Workspace sets a property of MSXML 3.0 that Windows
+2000's Service Pack 5 does not know. Until now `OFFICE_INSTALL.md` had whoever installs Office fetch both.
+
+**What each system has** (Windows 2000 SP4 with Internet Explorer 6 SP1 / Windows XP SP3):
+
+| File | Windows 2000 | Windows XP | |
+|---|---|---|---|
+| msxml6.dll, msxml6r.dll | -- | 6.20.1076.0, 6.0.3883.0 | shared files, registered (syssetup.inf's RegisterDlls) |
+| msxml3.dll | 8.50.2162.0, protected | 8.90.1101.0 | replaced through this installation's catalog, as the Windows Media DRM client is (B40) |
+| msxml3r.dll | 8.20.8730.1 | 8.20.8730.1 | the same 351 messages: Windows 2000's stays, in the machine's language |
+| msxml2.dll, msxml2r.dll | -- | 8.30.9529.0 | nobody has asked for them: left out |
+
+Both parsers import nothing that Windows 2000 SP4 with Update Rollup 1 does not export itself -- no function of ExWrapper's
+is behind them --, and their subsystem version is 4.0. So they are registered at once, not after the restart, and that
+goes for the uninstall, too: Windows 2000's own MSXML 3.0 is registered again in the moment it is back
+(`RegisterProtectedFile`; a program that needs an XML document at the next start finds one, whoever logs on).
+
+**What stays.** A copy of MSXML 6.0 that is there already is counted as somebody else's (SharedDLLs), updated when it is
+older, and stays after the uninstall. A newer MSXML 3.0 stays. The key by which Microsoft's msxml6.msi learns on Windows XP
+that Windows itself has the parser (`HKLM\SOFTWARE\Microsoft\MSXML60\Setup`) is not written: here that package may do its work.
+
+**The file types .xml and .xsl.** A comparison of the registry before the installation and after the uninstall found some
+entries missing. Windows XP's MSXML 3.0 deletes the keys `.xml`, `xmlfile`, `.xsl` and `xslfile` with everything below them before
+it enters its own (`ForceRemove` in its registration script), and again when it is unregistered; Windows 2000's only adds to
+them. On a machine somebody has worked with, that takes away what other programs have added: the "Edit" of Office's XML editor, the
+"Open With" list, the thumbnail and search handlers, or the program the user has chosen. So the installer keeps the four file types aside, the
+machine's and the user's own (HKCU\Software\Classes), while MSXML 3.0 is registered, unregistered or registered again, and
+puts them back as they were (`KeepXmlFileTypes`, `RestoreXmlFileTypes`: a copy below HKLM\SOFTWARE\ExWrapper that counts
+only when it is complete, and survives an installation that is interrupted). And the uninstall removes the five interfaces only
+Windows XP's type library has, which its unregistration leaves behind (`RemoveXpMsxml3Interfaces`).
+
+**The numbers.** The versions of MSXML share a class, `{2933BF90-7B36-11D2-B20E-00C04F983E60}`, and count their registrations below
+its key `SideBySide`: one number for each version, one for all. Every registration adds one, also the second one of the same
+file. An unregistration takes the whole version away, however often it was registered: its classes, its number, and that number
+out of the one for all; when nothing is left there, the key goes, too (tried on Windows 2000, version after version). So the installer sees to it that the
+numbers say what is there: the one MSXML 3.0 takes the place of the other, an update of ExWrapper does not count MSXML 6.0
+again, and when the uninstall leaves MSXML 6.0 to another program, ExWrapper's registration is taken out (`WriteMsxmlRegistrations`).
+
+**Results.** `test/msxmltest.vbs` (MSXMLT: both parsers' classes, encodings, error codes, XPath, XSLT, SAX, schemas, document
+types, HTTP objects, 401 deep documents at once) gives on Windows 2000 what it gives on Windows XP SP3, 104 checks of 104: before the
+restart, after it, on a fresh machine and on one with Office 2010 and .NET that had got MSXML 6.0 by hand. On a fresh Windows 2000
+with nothing but ExWrapper the setup of Office 2010 Professional Plus ends with 0 after 16 minutes. An update of that
+machine changes nothing in what Office has entered for .xml (its XML editor for "Edit" and "Open", Word in "Open With", InfoPath's form
+type, the icon handler). After the uninstall MSXML 3.0 8.50 serves again, at once; the only checks it does not pass are the
+two about Service Pack 9. When another program has installed MSXML 6.0 meanwhile, that parser stays and works. The setups of the
+.NET Framework 2.0 SP1, 3.0 and 4.0, which read their packages' descriptions through MSXML, end with 0 with nothing else registered;
+3.0 brings Microsoft's own MSXML 6.0 package (6.0.3888) along, which finds the newer file, counts itself, and leaves the parser as it is, also when
+the setup takes the package back. With French, Japanese, Turkish and Russian regional settings it is the same 104. That Windows
+File Protection takes care of the new msxml3.dll is a story of its own: B51.
+
+### B51. Windows File Protection did not know the files ExWrapper had put in place, and nothing showed it -- FIXED: a catalog Windows 2000 can read, one for all of them, and its own question asked about every file (the installer, `test/filetrusttest.c`), 2026-12-30
+
+**Symptom.** Found with MSXML 3.0 (B50): a protected file overwritten with a damaged copy is put right by Windows File Protection
+(WFP) within seconds -- calc.exe, write.exe, msxml3r.dll. msxml3.dll and drmstor.dll, both ExWrapper's, stayed damaged, without
+an event in the log.
+
+**What happened.** The machine's memory showed WFP's queue (sfc.dll in winlogon, `_SfcErrorQueue`): every change of such a
+file was still in it. WFP had looked at the file and at the copy in its cache, accepted neither, and waited for the Windows
+CD. A small program that asks WFP's own question (`_SfcValidateFileSignature`, call by call) then gave the same answer for every file
+ExWrapper had ever replaced, kernel32.dll and msi.dll among them: TRUST_E_NOSIGNATURE, or TRUST_E_PROVIDER_UNKNOWN -- although the
+catalog was installed, its signature was right and its root was trusted.
+
+**Cause.** Three things Windows 2000 wants of a catalog, read in sfc.dll 5.0.2195.6673 and wintrust.dll 5.131.2195.6824, and
+documented nowhere:
+
+| What it does | What it needs | What the catalog had | What it answered |
+|---|---|---|---|
+| looks a member up by its tag, the hash in hexadecimal digits, with a **binary search** through the members as they stand in the file (`CryptCATGetMemberInfo`) | ascending order | the order the installer had the files in: a few were found, by chance | 0x800B0100 |
+| loads the subject interface package named in the member's information (`CryptSIPLoad`) | the one for program images, {C689AAB8-8E78-11D0-8C47-00C04FC295EE} | a random GUID | 0x800B0001 |
+| asks what the signer may sign (the policy for drivers, `DriverInitializePolicy`) | "Windows System Component Verification", 1.3.6.1.4.1.311.10.3.6 -- the "Microsoft Windows 2000 Publisher" has it | code only | never reached |
+
+**Why nobody saw it.** WFP looks at a file only when it changes, and the installer announces its own changes
+(`SfcFileException`), so the files were in place after every restart -- which was taken for the proof. The tool that was made
+for the question asked it with another policy and with one file. The harm was in what comes later: a damaged file that is not
+repaired, and a machine that wants its CD when any other setup touches one of these files, or for `sfc /scannow`.
+
+**Fix.**
+* `modules/exsetupgui/excatalog.c` writes the catalog in the order, with the subject and with the signer Windows 2000 wants.
+* **One catalog for all of them** (`exwrapsys.cat`): the augmented system DLLs, Windows Installer 4.5, MSXML 3.0, the Windows Media
+  DRM client -- and what an earlier installation has put into system32: when a step fails and nothing is replaced, or the package does not
+  bring a file (one built without the Windows XP CD), WFP still knows what is there.
+* **No certificate of the build any more.** Windows Installer 4.5 used to have a catalog of its own (`exwrap.cat`), signed on the build
+  computer, and every machine trusted the build's root for it. Whoever had that private key could have signed anything for all
+  of these machines. Now there is no such key: the one root is made on the machine, for this one installation, and its private key is gone
+  before the first file is replaced (`exlocaltrust.c`). The next installation, and the uninstall, take the old root and the old
+  catalog away.
+* **The question is asked.** `modules/exsetupgui/exwfpverdict.c` asks WFP's own question; the installer does so for every file before it puts
+  one in place, says "Windows File Protection trust (catalog) ... Done" only when all are accepted, and names the others with the
+  reason in `wfptrust.log`.
+* **The cache is where Windows has it.** An administrator can have moved it to another drive (`SFCDllCacheDir`, in the policy or among
+  Winlogon's settings); the installer took system32\dllcache for granted, found nothing there, and left the originals in
+  the real one -- which would have come back with the first repair. It asks for the folder now (`WfpCachePath`). And the new copy of a
+  file WFP holds open there (kernel32.dll, ntdll.dll) waits for the restart beside the cache, no longer in ExWrapper's folder:
+  Windows' start moves a file only within one drive, and Program Files, too, can be on another one than Windows.
+* The call of sfc.dll's SfcTerminateWatcherThread is gone. It was meant to stop WFP's watcher for the session and never did: the
+  function ends the watcher of the process that calls it, and WFP's runs in winlogon.
+
+**Tests.** `test/filetrusttest.c` (FILETRST.EXE) asks about every protected file of the machine and, with `/damage`, overwrites some of
+them. On a Windows 2000 with an earlier package, whose msxml3.dll and drmstor.dll had been damaged, the update put both right;
+WFP then accepts all 36 protected files of ExWrapper's, in system32 and in its cache, before and after the restart, and all 1499 of
+Windows' own; the cache holds the very files system32 has; write.exe, msxml3.dll, drmstor.dll, drmclien.dll and msimsg.dll, damaged at
+the same time, are right again after six to seven seconds, each with the event 64001 that Windows writes for its own files (114 checks
+of 114; the same on a new machine, with the cache on another drive, and with Office 2010, where msxml3.dll is in use and
+cannot be damaged). After the uninstall the cache has the originals again, on the other drive, too. `test/host/reference_catalog.py` has a transcript
+of Windows' search: it finds all 3960 members of Microsoft's SP4.CAT, and in the old exwrap.cat it misses msi.dll and
+msiexec.exe, as Windows did. `excatalog_hosttest.py` (453 checks) holds the C code to it.
+
+### B52. Setups whose packages ask for Windows XP ended with 1603, although Windows Installer had been given it -- FIXED: its engine asks for the packages (ExVersion, `test/versiontest.c`), 2026-12-30
+
+**Symptom.** The setup of the .NET Framework 3.0 had gone through on 2026-12-22. A week later, on a machine for another test, it ended with 1603:
+"This setup is only supported on Windows XP and Windows Server 2003", said the package of the Windows Communication Foundation.
+`msiexec.exe` had its entry (Windows XP SP3), and Windows Installer's log had VersionNT = 500, WindowsBuild = 2195, ServicePackLevel = 4.
+
+**Cause.** B39, of 2026-12-24: in a program given another version, Windows' own modules see the version that runs. That is right for
+shlwapi.dll, which asks for itself. msi.dll lies in the system directory, too, but asks for others: it makes the
+properties of the package out of the answer (`CMsiServices::SetPlatformProperties`, read with Microsoft's symbols; it asks GetVersionExW once
+when it is loaded and once more for the service pack), and a package made for Windows XP decides by them whether it may be
+installed, and what of it. So an entry for msiexec.exe said nothing any more. Office 2010 does not ask, and everything else worked.
+
+**Fix.** `modules/exversion/exversion_answer.c`, 1c: in a program that was given another version, Windows Installer's engine
+(recognised by the name in its export directory, like the Direct3D runtime) sees what the program sees. A program without an entry
+installs as Windows 2000 does, as before.
+
+**How to give Windows XP to such a package.** `msiexec.exe` gets an entry like the setup program (`ExCompatCfg /set msiexec.exe xpsp3`,
+`/relax msiexec.exe`, or "Remember it" in ExSpoofGui): the service installs, not the program that was started, and does not descend
+from it. It reads its entry when it starts, and stays for ten minutes after its last work; so the entry comes first, and when something
+has just been installed, a restart (or `net stop msiserver`) between.
+
+**Tests.** `test/versiontest.c`, package-*: what a package reads in VersionNT, WindowsBuild and ServicePackLevel is what the
+program sees, 500 / 2195 / 4 without an entry and 501 / 2600 / 3 with one. `test/host/exversion_hosttest.py` (109908 checks) holds the module to
+it, and its neighbours in the system directory to the version that runs.
 
 ## C. Implementable, but data- or UI-heavy (scheduled after the pure functions)
 
@@ -6093,7 +6259,8 @@ Framework 3.0 SP1 is installed so that the .NET 3.5 package agrees to run -- is 
   code under its older names, so "InitializeCustomStringTable: Failed to create a custom string table". Now
   **setupapi's Windows XP names** (below); with them and the catalog removal (B23) the WIC package installs (exit
   0, run of 2026-12-22).
-- **.NET Framework 3.0: installs (run of 2026-12-22, with the kernel image's version presentation below).**
+- **.NET Framework 3.0: installs (run of 2026-12-22, with the kernel image's version presentation below; again on
+  2026-12-30 on a machine without Office, where `msiexec.exe` needs an entry of its own: B52).**
   `dotnetfx3.exe /q /norestart` through ExSpoof exits 0: RGB Rast, MSXML 6, WIC and the XPS pack (now its Windows XP
   payload: "FileVersion of ...\ntoskrnl.exe is Greater or Equal To 5.1.0.0", prntvpt.dll, PrintFilterPipelineSvc.exe and
   FilterPipelinePrintProc.dll copied, `regsvr32 prntvpt.dll` 0), then Windows Communication Foundation, Windows
@@ -7451,10 +7618,11 @@ Microsoft updated MSXML 3.0 on Windows 2000 SP4 too -- MS07-042 and MS08-069 (KB
 "Microsoft XML Core Services 3.0" on "Microsoft Windows 2000 Service Pack 4" -- so a Windows 2000
 that has Microsoft's MSXML 3.0 updates has what SharePoint Workspace needs.
 
-**Resolution: a Microsoft prerequisite, like MSXML 6.0.** Nothing in Windows 2000 is missing that
-ExWrapper should provide; Microsoft's own component is out of date. Install Microsoft's MSXML 3.0
-security update for Windows 2000 SP4 (KB955069, MS08-069, or the earlier MS07-042 update) -- see
-`OFFICE_INSTALL.md`. XP SP3's `msxml3.dll` 8.90.1101.0 (CD: `I386\MSXML3.DL_`) imports nothing
+**Resolution.** Nothing in Windows 2000 is missing that ExWrapper would implement; Microsoft's own
+component is out of date. Since 2026-12-30 the installer replaces it by Windows XP SP3's, as a service pack
+does (B50); before, Microsoft's MSXML 3.0 security update for Windows 2000 SP4 had to be installed
+by hand (KB955069, MS08-069, or the earlier MS07-042 update).
+XP SP3's `msxml3.dll` 8.90.1101.0 (CD: `I386\MSXML3.DL_`) imports nothing
 that Windows 2000 + ExWrapper lacks; it loads its resource DLL `msxml3r.dll` from its own folder
 (`GetModuleFileNameW` of itself, the file name replaced, `LoadLibraryExW(...,
 LOAD_LIBRARY_AS_DATAFILE | LOAD_WITH_ALTERED_SEARCH_PATH)`) and does not load without it -- the
@@ -10599,10 +10767,9 @@ member) carries an **`OSAttr` attribute naming the running Windows** -- `2:5.0` 
 (NT), version 5.0, as winlogon's `GetVersionEx` reports it. Without it the verdict is
 ERROR_APP_WRONG_OS (0x47F) and WFP restores the stock file (event 64001). Every Microsoft
 catalog of the era carries it as a catalog attribute (SP4.CAT, sp5.cat: `OSAttr` "2:5.0",
-flags 0x10010001), and `build/make_catalog.py` now writes the same; its `--check` mode keeps
-the installer's embedded catalog in step with the package (`build-setup.sh`). A generic
-Authenticode check (`catverify`, WINTRUST_ACTION_GENERIC_VERIFY_V2) ignores OSAttr, which
-is why it had passed.
+flags 0x10010001), and ExWrapper's writes the same. A generic Authenticode check
+(WINTRUST_ACTION_GENERIC_VERIFY_V2) ignores OSAttr, which is why it had passed. (That was
+necessary, but not enough: B51.)
 
 ### Office 2010 SPP: `OSPP.VBS /dstatus` — Windows XP's WMI utility classes (wbem\wmiutils.dll) (2026-12-08)
 
@@ -11939,6 +12106,11 @@ RtlCaptureStackBackTrace, Safer*), i.e. the augmented **kernel32 is live in memo
 
 ### SOLVED — the trusted-catalog path: ALL 15 augmented DLLs (incl. ntdll + kernel32) survive WFP (2026-12-03)
 
+> **2026-12-30:** this chapter tells how the catalog came to be. Its proof, that the files are still there after a restart, was
+> none: Windows File Protection did not accept them before B51. The build's own certificate and catalog (`build/catsign/`,
+> `exwrap.cat`, `make_w2k_cert.py`, `gen_trust_header.py`), the `/trustonly` mode and the tools `catverify` and `catq` are gone;
+> `build/make_catalog.py` has become `test/host/reference_catalog.py`.
+
 The clean, rules-compliant path that finally lands **every** augmented system DLL — ntdll and
 kernel32 included — is to make WFP **accept** the augmented files instead of fighting its restore
 race. WFP accepts any protected file whose Authenticode hash appears in an **installed, trusted
@@ -12275,7 +12447,7 @@ reported, the list unchanged), only that key and value opened, every key closed.
 `harness/run-uninstall-check.sh` now also reads the image after the graceful power-down
 (`harness/uninstall_offline_check.py`): the LSA list, pending restart operations, the service,
 the install record and Add/Remove Programs entry, `SFCDisable`, `AppInit_DLLs`, both roots, every
-module, any `*.exnew` / `*.exwold*` / `*.new` / `*.cachenew` left in system32 or dllcache,
+module, any `*.exnew` / `*.exwold*` / `*.new` / `*.cachenew` / `*.cacheback` left in system32 or dllcache,
 `%ProgramFiles%\ExWrapper` (its localized name read from the hive), both catalogs, and the
 originals byte for byte in system32 and dllcache, and Windows' own Windows Installer files
 against the clean master image. On the image of the failed check it reports exactly the
@@ -12337,10 +12509,8 @@ updates are rebased onto the Rollup 1 binary; the 7 Rollup 1 does not ship stay 
 | `ws2_32` `psapi` `iphlpapi` `dbghelp` `wtsapi32` `oleaut32` `msvcrt` | — | *not in Rollup 1* | SP4 base kept, augmented as before |
 
 The Rollup 1-augmented set is kept in-tree at **`build/sysrepl_rollup1/`** (so it survives a `/tmp`
-wipe), and `build/assemble_package.sh` lays it into `dist/.../sysrepl/`. The embedded WFP-trust
-catalog (`build/catsign/exwrap.cat`, compiled into the installer by `gen_trust_header.py`) carries
-the **Authenticode hashes of these Rollup 1 DLLs** — verified: all 17 members present — so WFP
-accepts the swap by catalog, not merely by the belt-and-suspenders watcher stop.
+wipe). (Since 2026-12-08 the package carries none of these DLLs, only the recipe made from them: the
+installer augments the machine's own.)
 
 **Regenerating from newer Rollup 1 DLLs.** Re-run `build/augment_system_dlls.sh` with the Rollup 1
 binaries as `IN_*` (the Office/service campaign: `rpcrt4`, `dnsapi`, `msv1_0`, `msvcrt`, and the
@@ -12356,8 +12526,8 @@ ws2_32 (`WSANSPIoctl`, `GetAddrInfoW` …), rpcrt4 (`RpcError*`), shell32
 (`SHGetFolderPathAndSubDirW`) — brings `ole32.dll` and `shlwapi.dll` into the set, and
 refuses a kernel32 that exports `FindActCtxSectionStringW/A` (see "Side-by-Side in the
 Windows 2000 image loader": it would break every Visual C++ 2005/2008 runtime installed in
-system32). It is idempotent. Refresh `build/sysrepl_rollup1/`, rebuild the catalog with
-`make_catalog.py`, then `build-setup.sh` + `assemble_package.sh`.
+system32). It is idempotent. Refresh `build/sysrepl_rollup1/`, then `build-setup.sh` +
+`assemble_package.sh`.
 
 **Installer enforcement.** `ExWrapperSetup.exe` refuses to install without Rollup 1
 (`Rollup1IsInstalled()` in `modules/exsetupgui/exwrapsetup.c`): it accepts either a running

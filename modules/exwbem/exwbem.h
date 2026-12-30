@@ -22,6 +22,7 @@
                                       comes exwbem_calls.c, the calls of programs as they
                                       arrive in the service
                 exwbem_filters.c      the event system's proxy of a provider's process
+                exwbem_logfolder.c    the folder of WMI's logs, as Windows XP's programs read it
                 exwbem_performance.c  when the formatted performance classes are made
                 exwbem_text.c         Windows XP's WMI objects as text
                 exwbem_registrar.c    a program's own provider ("decoupled"); with it
@@ -179,6 +180,8 @@ void ExwbemListenerIsRefused(PVOID context, HRESULT reason);
 
 /* exwbem_loading.c: the same. */
 void ExwbemPrepareLoading(HMODULE eventSystem);
+/* exwbem_logfolder.c: at the start of the service. */
+void ExwbemWriteLogFolder(void);
 /* Once, when this module is loaded: exwbem_loaded.c, exwbem_providerevents.c, exwbem_selfevents.c,
    exwbem_subsystem.c, exwbem_calls.c. */
 void ExwbemPrepareLoaded(void);

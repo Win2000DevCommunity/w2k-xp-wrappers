@@ -4,11 +4,10 @@
 
     excatalog_hostdriver hash FILE...
         prints "HEX FILE" -- the Authenticode SHA-1 of each file.
-    excatalog_hostdriver build KEYFILE OUTDIR GUID IDENTIFIERHEX TIME FILE...
+    excatalog_hostdriver build KEYFILE OUTDIR IDENTIFIERHEX TIME FILE...
         makes OUTDIR/root.der, OUTDIR/signer.der and OUTDIR/catalog.cat for the
         files, signing with the two RSA keys in KEYFILE (written by the test:
-        two blocks of "n e p q dp dq qinv" hex lines, root first), with the
-        names and serial numbers of build/catsign's certificates.
+        two blocks of "n e p q dp dq qinv" hex lines, root first).
 ===========================================================================*/
 #include <stdio.h>
 #include <stdlib.h>
@@ -131,10 +130,10 @@ int main(int argc, char **argv)
         }
         return 0;
     }
-    if (argc >= 8 && strcmp(argv[1], "build") == 0) {
+    if (argc >= 7 && strcmp(argv[1], "build") == 0) {
         EXCAT_CERTIFICATE_SPEC spec;
         EXCAT_CATALOG_SPEC catalogSpec;
-        unsigned int count = (unsigned int)argc - 7;
+        unsigned int count = (unsigned int)argc - 6;
         if (!LoadKeys(argv[2]) || count > 64) { fprintf(stderr, "bad keys or too many files\n"); return 2; }
 
         memset(&spec, 0, sizeof(spec));
@@ -153,18 +152,17 @@ int main(int argc, char **argv)
             fprintf(stderr, "signer certificate failed\n"); return 1;
         }
         for (i = 0; i < count; i++) {
-            unsigned char *image = ReadWhole(argv[7 + i], &size);
+            unsigned char *image = ReadWhole(argv[6 + i], &size);
             if (!image || !ExCatAuthenticodeSha1(image, size, hashes + EXCAT_SHA1_BYTES * i)) {
-                fprintf(stderr, "cannot hash %s\n", argv[7 + i]); return 1;
+                fprintf(stderr, "cannot hash %s\n", argv[6 + i]); return 1;
             }
             free(image);
         }
         memset(&catalogSpec, 0, sizeof(catalogSpec));
         catalogSpec.memberHashes = hashes;
         catalogSpec.memberCount = count;
-        FromHex(argv[5], catalogSpec.identifier, sizeof(catalogSpec.identifier));
-        strncpy(catalogSpec.catalogGuid, argv[4], sizeof(catalogSpec.catalogGuid) - 1);
-        strncpy(catalogSpec.effectiveTime, argv[6], sizeof(catalogSpec.effectiveTime) - 1);
+        FromHex(argv[4], catalogSpec.identifier, sizeof(catalogSpec.identifier));
+        strncpy(catalogSpec.effectiveTime, argv[5], sizeof(catalogSpec.effectiveTime) - 1);
         catalogSpec.signerCertificate = signer; catalogSpec.signerCertificateBytes = signerBytes;
         catalogSpec.rootCertificate = root;     catalogSpec.rootCertificateBytes = rootBytes;
         if (!ExCatBuildCatalog(&catalogSpec, SignWithTestKey, NULL, catalog, sizeof(catalog), &catalogBytes)) {
@@ -176,6 +174,6 @@ int main(int argc, char **argv)
         printf("root=%u signer=%u catalog=%u\n", rootBytes, signerBytes, catalogBytes);
         return 0;
     }
-    fprintf(stderr, "usage: excatalog_hostdriver hash FILE... | build KEYFILE OUTDIR GUID IDHEX TIME FILE...\n");
+    fprintf(stderr, "usage: excatalog_hostdriver hash FILE... | build KEYFILE OUTDIR IDHEX TIME FILE...\n");
     return 2;
 }

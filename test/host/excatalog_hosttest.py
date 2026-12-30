@@ -1,24 +1,22 @@
 #!/usr/bin/env python3
 """
-excatalog_hosttest.py -- hold the installer's per-installation catalog builder
-(modules/exsetupgui/excatalog.c) to the build's own catalog tooling.
+excatalog_hosttest.py -- the installer's catalog builder
+(modules/exsetupgui/excatalog.c) against test/host/reference_catalog.py.
 
-The installer will make, on the user's machine, the signed catalog that makes
-Windows File Protection accept the system DLLs it augmented there. WFP is
-proven to accept what build/make_catalog.py writes with certificates laid out
-like build/catsign's, so this suite holds the C code to exactly that:
+The installer makes, on the user's machine, the signed catalog that makes
+Windows File Protection accept the protected system files ExWrapper replaces.
+This suite proves, with freshly generated keys:
 
-  * the Authenticode SHA-1 of every DLL at hand equals make_catalog.py's
-    (validated there against Microsoft's sp5.cat);
-  * with freshly generated keys, the root and signer certificates parse, carry
-    the names, validity and extensions of build/catsign's, chain (the root
-    signs itself and the signer), and the catalog is BYTE-IDENTICAL to what
-    make_catalog.py produces from the same certificates, key, files, catalog
-    GUID, identifier and time (RSA PKCS#1 v1.5 signatures are deterministic);
-  * when the build's own signing keys are present on this host
-    (build/catsign/exwrap_root_key.pem, exwrap_key.pem -- never committed),
-    the certificates are byte-identical to build/catsign's exwrap_root_cert.der
-    and exwrap_cert.der.
+  * the Authenticode SHA-1 of every DLL at hand is the reference's (checked
+    there against Microsoft's sp5.cat);
+  * the root and signer certificates parse and chain, and carry the names, the
+    validity and the extensions the driver policy asks for -- among them the
+    signer's right to sign the components of Windows;
+  * the catalog is BYTE-IDENTICAL to the reference's from the same
+    certificates, key, hashes, identifier and time (RSA PKCS#1 v1.5 signatures
+    are deterministic);
+  * Windows 2000's own search finds every member, whatever the order of the
+    files the installer lists, and also when it lists one twice.
 
 Inputs (Microsoft's files, not in the repository): the DLL folders of
 test/host/exaugment_hosttest.py (EXW_PRISTINE_DLLS, EXW_AUGMENTED_DLLS) and
@@ -28,36 +26,28 @@ Usage:  python3 test/host/excatalog_hosttest.py      (exit status 0 = all pass)
 """
 import datetime
 import glob
-import importlib.util
 import os
+import random
 import subprocess
 import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import reference_catalog as reference                               # noqa: E402
 from hosttest_common import ROOT, build_driver, check, report      # noqa: E402
 
 from cryptography import x509                                        # noqa: E402
-from cryptography.hazmat.primitives import hashes, serialization     # noqa: E402
+from cryptography.hazmat.primitives import hashes                    # noqa: E402
 from cryptography.hazmat.primitives.asymmetric import padding, rsa   # noqa: E402
 
 WORK = tempfile.mkdtemp(prefix="excatalog_", dir=os.environ.get("TMPDIR"))
 DRIVER = os.path.join(WORK, "excatalog_hostdriver")
-CATSIGN = os.path.join(ROOT, "build", "catsign")
 PRISTINE = os.environ.get("EXW_PRISTINE_DLLS", "/tmp/claude-0/w2kpristine")
 AUGMENTED = os.environ.get("EXW_AUGMENTED_DLLS", os.path.join(ROOT, "build", "sysrepl_rollup1"))
 MSI45 = os.path.join(ROOT, "build", "msi45_redist")
 
-GUID = "{0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9}"
 IDENTIFIER = bytes(range(16))
-EFFECTIVE = datetime.datetime(2026, 12, 8, 12, 34, 56, tzinfo=datetime.timezone.utc)
-
-
-def load_make_catalog():
-    spec = importlib.util.spec_from_file_location("make_catalog", os.path.join(ROOT, "build", "make_catalog.py"))
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+EFFECTIVE = "261208123456Z"
 
 
 def build():
@@ -80,14 +70,14 @@ def member_files():
     return files
 
 
-def hash_checks(make_catalog, files):
+def hash_checks(files):
     output = subprocess.run([DRIVER, "hash"] + files, check=True, stdout=subprocess.PIPE).stdout.decode()
     ours = {}
     for line in output.splitlines():
         digest, path = line.split(" ", 1)
         ours[path] = digest
     for path in files:
-        check(ours.get(path) == make_catalog.authenticode_sha1(path).hex().upper(),
+        check(ours.get(path) == reference.authenticode_sha1(path).hex().upper(),
               "Authenticode SHA-1 of %s" % os.path.basename(path))
 
 
@@ -105,8 +95,8 @@ def run_build(root_key, signer_key, files, out_dir):
     with open(key_file, "w") as handle:
         handle.write("\n".join(key_lines(root_key) + key_lines(signer_key)) + "\n")
     os.makedirs(out_dir, exist_ok=True)
-    subprocess.run([DRIVER, "build", key_file, out_dir, GUID, IDENTIFIER.hex(),
-                    EFFECTIVE.strftime("%y%m%d%H%M%SZ")] + files, check=True, stdout=subprocess.PIPE)
+    subprocess.run([DRIVER, "build", key_file, out_dir, IDENTIFIER.hex(), EFFECTIVE] + files,
+                   check=True, stdout=subprocess.PIPE)
     os.remove(key_file)                     # the keys never stay on disk
     read = lambda name: open(os.path.join(out_dir, name), "rb").read()
     return read("root.der"), read("signer.der"), read("catalog.cat")
@@ -139,72 +129,75 @@ def certificate_checks(root_der, signer_der, root_key, signer_key):
     signer_usage = signer.extensions.get_extension_for_class(x509.KeyUsage).value
     check(root_usage.key_cert_sign and root_usage.crl_sign and not root_usage.digital_signature, "root key usage")
     check(signer_usage.digital_signature and not signer_usage.key_cert_sign, "signer key usage")
-    eku = signer.extensions.get_extension_for_class(x509.ExtendedKeyUsage).value
-    check(list(eku) == [x509.oid.ExtendedKeyUsageOID.CODE_SIGNING], "signer code signing")
+    purposes = signer.extensions.get_extension_for_class(x509.ExtendedKeyUsage).value
+    check([purpose.dotted_string for purpose in purposes] == ["1.3.6.1.5.5.7.3.3", "1.3.6.1.4.1.311.10.3.6"],
+          "the signer may sign code and the components of Windows")
     ski = x509.SubjectKeyIdentifier.from_public_key(root.public_key())
     check(root.extensions.get_extension_for_class(x509.SubjectKeyIdentifier).value == ski, "root key id")
     aki = signer.extensions.get_extension_for_class(x509.AuthorityKeyIdentifier).value
     check(aki.key_identifier == ski.digest, "signer's authority key id is the root's")
 
 
-def catalog_matches_make_catalog(make_catalog, files, root_der, signer_der, signer_key, catalog):
-    """make_catalog.py with the same inputs must write the same bytes."""
-    bundle = os.path.join(WORK, "bundle.pem")
-    key_pem = os.path.join(WORK, "signer.pem")
-    with open(bundle, "wb") as handle:
-        for der in (signer_der, root_der):
-            handle.write(x509.load_der_x509_certificate(der).public_bytes(serialization.Encoding.PEM))
-    with open(key_pem, "wb") as handle:
-        handle.write(signer_key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
-                                              serialization.NoEncryption()))
-    pieces = iter(GUID.strip("{}").split("-"))
-    make_catalog.secrets.token_hex = lambda count: next(pieces)
-    make_catalog.secrets.token_bytes = lambda count: IDENTIFIER
-    class FixedClock(datetime.datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return EFFECTIVE
-    make_catalog.datetime.datetime = FixedClock
-    reference = make_catalog.sign_catalog(make_catalog.build_ctl(files), key_pem, bundle)
-    os.remove(key_pem)
-    same = reference == catalog
-    if not same:
-        first = next(i for i in range(min(len(reference), len(catalog))) if reference[i] != catalog[i])
-        print("   first difference at byte %d (sizes %d / %d)" % (first, len(reference), len(catalog)))
-    check(same, "catalog byte-identical to make_catalog.py's (%d members, %d bytes)" % (len(files), len(catalog)))
-    check(make_catalog.catalog_is_current(os.path.join(WORK, "out", "catalog.cat"), files),
-          "make_catalog.py --check accepts it")
+def catalog_checks(files, root_der, signer_der, signer_key, catalog):
+    file_hashes = [reference.authenticode_sha1(path) for path in files]
+    expected = reference.catalog(file_hashes, IDENTIFIER, EFFECTIVE, signer_key, signer_der, root_der)
+    if expected != catalog:
+        first = next((i for i in range(min(len(expected), len(catalog))) if expected[i] != catalog[i]),
+                     min(len(expected), len(catalog)))
+        print("   first difference at byte %d (sizes %d / %d)" % (first, len(expected), len(catalog)))
+    check(expected == catalog, "the catalog is the reference's, byte for byte (%d files, %d bytes)" %
+          (len(files), len(catalog)))
+    member_checks(file_hashes, catalog)
 
 
-def build_keys_checks(files):
-    """With build/catsign's own keys: the very certificates of the build."""
-    root_pem, signer_pem = os.path.join(CATSIGN, "exwrap_root_key.pem"), os.path.join(CATSIGN, "exwrap_key.pem")
-    if not (os.path.exists(root_pem) and os.path.exists(signer_pem)):
-        print("(build/catsign signing keys not on this host -- certificate identity check skipped)")
-        return
-    root_key = serialization.load_pem_private_key(open(root_pem, "rb").read(), None)
-    signer_key = serialization.load_pem_private_key(open(signer_pem, "rb").read(), None)
-    root_der, signer_der, _ = run_build(root_key, signer_key, files[:2], os.path.join(WORK, "buildkeys"))
-    check(root_der == open(os.path.join(CATSIGN, "exwrap_root_cert.der"), "rb").read(),
-          "root certificate byte-identical to build/catsign/exwrap_root_cert.der")
-    check(signer_der == open(os.path.join(CATSIGN, "exwrap_cert.der"), "rb").read(),
-          "signer certificate byte-identical to build/catsign/exwrap_cert.der")
+def member_checks(file_hashes, catalog):
+    """What wintrust.dll does with the members, step by step."""
+    members = reference.read_members(catalog)
+    tags = [tag for tag, _, _ in members]
+    check(len(members) == len(set(file_hashes)), "one member for each hash (%d)" % len(members))
+    for file_hash in set(file_hashes):
+        place = reference.find_member(tags, reference.member_tag(file_hash))
+        check(place is not None and members[place][2] == file_hash,
+              "Windows 2000 finds the member of %s" % file_hash.hex())
+    check(all(subject == reference.PROGRAM_IMAGE_SUBJECT for _, subject, _ in members), "every member is a program image")
+    check(reference.find_member(tags, "0" * 40) is None and reference.find_member(tags, "F" * 40) is None,
+          "it finds no hash that is not listed")
+
+
+def order_checks(root_key, signer_key, files):
+    """The installer lists its files in any order, and a file may be there twice."""
+    chance = random.Random(2000)
+    for count in list(range(1, min(len(files), 12) + 1)) + [len(files)] * 3:
+        some = chance.sample(files, count)
+        some.append(chance.choice(some))
+        root_der, signer_der, catalog = run_build(root_key, signer_key, some, os.path.join(WORK, "order"))
+        member_checks([reference.authenticode_sha1(path) for path in some], catalog)
+
+
+def search_checks():
+    """The transcript of Windows' search is worth something only when it misses members that are not in order."""
+    chance = random.Random(5)
+    tags = ["%040X" % chance.getrandbits(160) for _ in range(30)]
+    check(all(reference.find_member(sorted(tags), tag) is not None for tag in tags), "in order: every member is found")
+    check(sum(reference.find_member(tags, tag) is not None for tag in tags) < 20, "not in order: many are missed")
+    check(sum(reference.find_member(sorted(tags, reverse=True), tag) is not None for tag in tags) < 5,
+          "in descending order: nearly all are missed")
 
 
 def main():
     build()
-    make_catalog = load_make_catalog()
     files = member_files()
     if not files:
-        print("(no DLLs on this host -- using the driver itself as the only member)")
-        files = [DRIVER]
-    hash_checks(make_catalog, files)
+        print("(no DLLs on this host -- ExWrapper's own instead)")
+        files = sorted(glob.glob(os.path.join(ROOT, "build", "*.dll")))[:40]
+    hash_checks(files)
     root_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     signer_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     root_der, signer_der, catalog = run_build(root_key, signer_key, files, os.path.join(WORK, "out"))
     certificate_checks(root_der, signer_der, root_key, signer_key)
-    catalog_matches_make_catalog(make_catalog, files, root_der, signer_der, signer_key, catalog)
-    build_keys_checks(files)
+    catalog_checks(files, root_der, signer_der, signer_key, catalog)
+    order_checks(root_key, signer_key, files)
+    search_checks()
     return report()
 
 

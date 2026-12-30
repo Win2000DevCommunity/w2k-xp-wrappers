@@ -11,6 +11,10 @@ at all:
     httpapi.dll   Windows XP's HTTP Server API (5.1.2600.5512)
     drivers\http.sys  its kernel half, the HTTP driver (5.1.2600.5512)
     msctf.dll     Windows XP's Text Services Framework (5.1.2600.5512)
+    msxml6.dll, msxml6r.dll  MSXML 6.0, Microsoft's XML parser (6.20.1076.0), and
+                  its texts
+    msxml3.dll    MSXML 3.0 (8.90.1101.0) -- it replaces Windows 2000's own
+                  (8.50.2162.0)
     bthprops.cpl  Windows XP's Bluetooth API and its applet (5.1.2600.5512)
   and the Windows Media Format runtime (Windows Media Format 9 Series, XP SP3:
   9.0.0.4503), as Windows XP's wmfsdk.inf sets it up:
@@ -47,7 +51,9 @@ entering Windows 2000 gdi32's own system call of the same kernel service.
 The .NET Framework's WCF registration and every HTTP Server API program need
 httpapi.dll and http.sys (the kernel routines http.sys imports and Windows
 2000's kernel lacks are ExNtos.sys's). WPF loads msctf.dll on every WPF thread
-once a text service is registered -- Office 2010 registers one. Adobe Device
+once a text service is registered -- Office 2010 registers one. The setup of
+Office 2010 ends at once without MSXML 6.0, and its SharePoint Workspace needs
+MSXML 3.0 as Windows XP SP3 has it. Adobe Device
 Central CS4's Bluetooth plug-in imports bthprops.cpl's radio enumeration,
 which answers as Windows XP does on a machine without a Bluetooth radio.
 Every program that reads or writes Windows Media files through the Format SDK
@@ -72,7 +78,8 @@ The Windows Media Format runtime is one unit: the installer registers its
 codecs, Format SDK, ASF filters and DRM client and writes the Format SDK's
 codec lists as XP's wmfsdk.inf does, and replaces Windows 2000's own
 drmclien.dll and drmstor.dll with XP's as a service pack replaces a protected
-file (the uninstaller puts Windows 2000's back); a runtime another program
+file (the uninstaller puts Windows 2000's back), as it does with MSXML 3.0's
+msxml3.dll when Windows 2000's is older; a runtime another program
 installed -- Windows Media Player 9 Series for Windows 2000, a Format runtime
 redistributable -- is left exactly as it is, and so is the DMO runtime of a
 DirectX redistributable.
@@ -84,11 +91,12 @@ Windows XP SP3 (x86) media with:
 
 The tool checks every file (an x86 image whose fixed file version is the
 expected release). Without them the package still builds and installs; only
-Office's ink components then miss msvcp60.dll and faultrep.dll, Outlook and
+the setup of Office 2010 then asks for MSXML 6.0, Office's ink components miss
+msvcp60.dll and faultrep.dll, Outlook and
 SharePoint Workspace cannot show their password prompt, PowerPoint does not
 start for want of Direct3D 9, WCF's registration and WPF's text input miss the
 HTTP Server API and the Text Services Framework, Device Central's Bluetooth
 plug-in does not load, and no program finds a Windows Media Format runtime
 (install the files from another Microsoft package that carries them -- for
-Windows Media, Windows Media Player 9 Series for Windows 2000 --, or copy XP's
-into system32).
+Windows Media, Windows Media Player 9 Series for Windows 2000; for MSXML 6.0,
+msxml6.msi --, or copy XP's into system32).

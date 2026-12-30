@@ -281,7 +281,7 @@ target that every module a program loads sits at the address it is linked for.
 | ExWmiPrv | WMI (a program: the provider host, system32\wbem\ExWmiPrv.exe) | -- | **The process Windows XP's WMI providers run in** -- Windows 2000's WMI service loads providers into itself; Windows XP's need its own framedyn.dll and cimwin32.dll, whose names are taken there, and are used to a host. Each side gets what it expects of the other: the namespace with the identity of the program that asks, a sink of the host's own for the answers, IWbemEventSink with restricted sinks and IsActive, lists written by a handle, the printer commands of Windows XP's printui.dll. It asks the programs that have a provider of their own (the .NET Framework's, WCF's, any that uses Windows XP's registrar) for their objects and hands on their events, those of programs without COM through a pipe (`exwmiprv_pipes.c`); one that hangs or ends holds nobody up. Each of them is asked whether somebody may listen (`exwmiprv_admission.c`). The consumers of `root\subscription`, which Windows XP runs inside its service, find here what they know from there; an object that comes from another computer is looked through before WMI reads it. It also puts the class files into WMI's database at the first start and takes them out at the uninstall. DEFERRED_LOWLEVEL.md A34; `test/xpwmiclassestest*.c` |
 | ExWmicookr | WMI (wmicookr.dll, a COM server in system32\wbem) | 1 class | **Windows XP's formatted performance classes** -- HiPerfCooker_v1, the provider of Win32_PerfFormattedData_*: a processor's load in percent, bytes a second, an average over the time between two samples; all 45 kinds of counters, in queries and in refreshers. Makes the classes out of Windows 2000's raw ones, in every language Windows has the counters' names in, whenever Windows 2000's own synchronizer has written those (ExWbem notices it) |
 | ExNcobjapi | ncobjapi.dll (Windows 2000 does not have it) | 10 | **Windows XP's WMI events from programs that do not use COM** -- WmiEventSourceConnect, WmiCreateObjectWithFormat, WmiSetAndCommitObject and the other seven: a program names a class and its properties and sends an event as if with printf. Nothing of COM comes into the program: as on Windows XP, a thread of the library's gives the events to the provider host through a pipe, at once or collected, and before WMI runs they are kept. The program is called back when somebody begins or ceases to listen, and asked before whether he may (ESM_ACCESS_CHECK). Every kind of value, lists, objects in objects as Windows XP's; `test/xpwmiclassestest_nocom.c` runs on both systems, `test/xpwmiclassestest_pipe.c` has the programs that do not keep to the rules (DEFERRED_LOWLEVEL.md, A34) |
-| ExVersion | kernel32 (version functions) | 5 | **The Windows version, answered by the module that asks** -- **GetVersion, GetVersionExA, GetVersionExW, VerifyVersionInfoA, VerifyVersionInfoW**, which the augmented kernel32 forwards here (the originals at its ordinal-only aliases 1132..1136). Office 2010's modules refuse Windows 2000 when they load -- MSO.DLL's DllMain wants at least Windows XP, SharePoint Workspace's shell extension GROOVEEX.DLL Windows XP SP3 -- also in programs that are not Office: Explorer loads GROOVEEX.DLL, and every program that sends mail through Simple MAPI loads Outlook's OLMAPI32.DLL and with it MSO.DLL (on Windows 2000 the delay-load exception 0xC06D007E ended that program). ExCompat's per-program version cannot reach them without lying to the whole program, so ExVersion decides per call: a module whose version resource gives the product the module entry `*` of ExCompat's AppCompat store names (`5.1.2600.3 product=14,49,6.0.5824`, written by `ExCompatCfg /preset office2010`, `/preset chrome49` and `/preset xpsep`: Office 2010's modules, Google Chrome 49's and the XPS Essentials Pack's -- a product named by the leading numbers of its product version, so `6.0.5824` is the pack's build alone and Internet Explorer 6's `6.0.2800` is not it) sees that version -- Windows XP SP3 -- in any program, while the program and its other modules keep Windows 2000's; a program ExCompat or ExSpoof gave another version keeps it in its own modules -- but **Windows' own modules**, those whose file lies in the system directory or the side-by-side store, are answered the running system's own version (read from the shared user data, ntdll.dll's file version and the kernel's CSDVersion, never from the PEB), as Windows XP's compatibility layers leave System32 and WinSxS modules out of their version lie (Internet Explorer 6's shlwapi.dll, told Windows XP, handed every file-association query to a class only Windows XP's shell32 has, and the file dialogs of such programs showed "My Documents" without a name -- DEFERRED_LOWLEVEL.md B39; the folders come from ntdll.dll's mapped-file name, no path written in; the program's executable stays its own, and a module the module policy names keeps the policy's version), and so is the Direct3D runtime (a module whose export directory names it `d3d9.dll` or `d3d8.dll`), which drives the kernel by the version it is told, so in PowerPoint it still takes its Windows 2000 paths; everything else gets Windows 2000's own functions, unchanged. Where the answer is not Windows 2000's it follows **Windows XP SP3's own code**, ported from its kernel32 and ntdll: RtlVerifyVersionInfo's comparisons (the suite only when asked about, the conditions of an unmarked mask, the minor version as decimal text, the conditions a major version hands down), RtlGetVersion's suite rule for workstations, GetVersionEx's empty service-pack text. Held to Windows XP's ntdll (22,000+ requests) and, as the shipped binary, to Windows XP's and Windows 2000's kernel32 in one emulator by `test/host/exversion_hosttest.py`, and on the target by `test/versiontest.c` (with three probe DLLs: product 14, product 11, and one whose export directory names it d3d9.dll). Imports kernel32 only, and none of the five functions it serves: advapi32 and msvcrt import them, so it runs in winlogon and lsass |
+| ExVersion | kernel32 (version functions) | 5 | **The Windows version, answered by the module that asks** -- **GetVersion, GetVersionExA, GetVersionExW, VerifyVersionInfoA, VerifyVersionInfoW**, which the augmented kernel32 forwards here (the originals at its ordinal-only aliases 1132..1136). Office 2010's modules refuse Windows 2000 when they load -- MSO.DLL's DllMain wants at least Windows XP, SharePoint Workspace's shell extension GROOVEEX.DLL Windows XP SP3 -- also in programs that are not Office: Explorer loads GROOVEEX.DLL, and every program that sends mail through Simple MAPI loads Outlook's OLMAPI32.DLL and with it MSO.DLL (on Windows 2000 the delay-load exception 0xC06D007E ended that program). ExCompat's per-program version cannot reach them without lying to the whole program, so ExVersion decides per call: a module whose version resource gives the product the module entry `*` of ExCompat's AppCompat store names (`5.1.2600.3 product=14,49,6.0.5824`, written by `ExCompatCfg /preset office2010`, `/preset chrome49` and `/preset xpsep`: Office 2010's modules, Google Chrome 49's and the XPS Essentials Pack's -- a product named by the leading numbers of its product version, so `6.0.5824` is the pack's build alone and Internet Explorer 6's `6.0.2800` is not it) sees that version -- Windows XP SP3 -- in any program, while the program and its other modules keep Windows 2000's; a program ExCompat or ExSpoof gave another version keeps it in its own modules -- but **Windows' own modules**, those whose file lies in the system directory or the side-by-side store, are answered the running system's own version (read from the shared user data, ntdll.dll's file version and the kernel's CSDVersion, never from the PEB), as Windows XP's compatibility layers leave System32 and WinSxS modules out of their version lie (Internet Explorer 6's shlwapi.dll, told Windows XP, handed every file-association query to a class only Windows XP's shell32 has, and the file dialogs of such programs showed "My Documents" without a name -- DEFERRED_LOWLEVEL.md B39; the folders come from ntdll.dll's mapped-file name, no path written in; the program's executable stays its own, a module the module policy names keeps the policy's version, and Windows Installer's engine msi.dll sees what the program sees, because what it is told is what it tells the packages it installs -- B52), and so is the Direct3D runtime (a module whose export directory names it `d3d9.dll` or `d3d8.dll`), which drives the kernel by the version it is told, so in PowerPoint it still takes its Windows 2000 paths; everything else gets Windows 2000's own functions, unchanged. Where the answer is not Windows 2000's it follows **Windows XP SP3's own code**, ported from its kernel32 and ntdll: RtlVerifyVersionInfo's comparisons (the suite only when asked about, the conditions of an unmarked mask, the minor version as decimal text, the conditions a major version hands down), RtlGetVersion's suite rule for workstations, GetVersionEx's empty service-pack text. Held to Windows XP's ntdll (22,000+ requests) and, as the shipped binary, to Windows XP's and Windows 2000's kernel32 in one emulator by `test/host/exversion_hosttest.py`, and on the target by `test/versiontest.c` (with three probe DLLs: product 14, product 11, and one whose export directory names it d3d9.dll). Imports kernel32 only, and none of the five functions it serves: advapi32 and msvcrt import them, so it runs in winlogon and lsass |
 | ExW2kSvc | lsass (LSA auth package) | 10 | **LSA authentication package for the XP service accounts** — a standalone DLL lsass loads at boot (not a Win32 shim over a host DLL), supplying the LocalService/NetworkService logon support W2K's own LSA lacks. The four AP entry points **LsaApInitializePackage / LsaApLogonUser / LsaApCallPackage / LsaApLogonTerminated**: `LsaApLogonUser` builds the `LSA_TOKEN_INFORMATION_V1` (user SID S-1-5-19/20, the well-known service logon LUID 0x3e5/0x3e4, the Everyone/BUILTIN\Users/SERVICE/Authenticated-Users/LOCAL/logon-SID group set and the XP privilege set) from fixed well-known SIDs and privilege LUIDs **only** — no LookupPrivilegeValue, so it never re-enters the LSA it runs inside and is identical on every language — establishes the logon session through the LSA dispatch table, and frees every allocation on every error path (validated alloc==free, the no-leak property that matters inside lsass). The dispatch-table layout and entry-point names were **RE-verified against the real W2K binaries** (msv1_0.dll uses AllocateLsaHeap at dispatch index [5]; lsasrv.dll resolves the classic `LsaApLogonUser` name), so the package is ABI-correct for live lsass, not just the documented contract. Caller-side helpers: **ExRegisterServiceAuthPackage** (idempotently registers the package under HKLM\…\Lsa\Authentication Packages), **ExUnregisterServiceAuthPackage** (its exact inverse, for the uninstall: every other package kept in its order, the value deleted when the package was all of it), **ExLogonServiceAccount** (drives LsaLogonUser through it), and **ExRunAsServiceAccount** (the LocalSystem-bridge primitive — obtains the token and launches a target under it with CreateProcessAsUserW, the user-mode way to run work as these accounts since the stock W2K SCM cannot; see DEFERRED_LOWLEVEL.md). All surface the genuine SeTcbPrivilege requirement, not faked. Imports only kernel32+advapi32, so it loads standalone inside lsass. |
 | ExWinlogon | winlogon (a notification package, Winlogon\\Notify\\ExWrapper) | -- | **Windows XP's session-change events and power button** -- the source of SERVICE_CONTROL_SESSIONCHANGE and WM_WTSSESSION_CHANGE: Windows 2000's winlogon tells the package about every logon, logoff, lock and unlock, and it records each with its session for ExAdvapi and ExUser (ExCore's session record, `core/exsession.c`, `include/exsession.h`); it also records who logged on to the session and when they log off -- what Windows XP's winlogon tells its terminal server (WinStationNotifyLogon) -- in a volatile key, from which ExAdvapi answers WTSEnumerateSessions / WTSQuerySessionInformation; and **the power button shuts down as on XP**: a window procedure in front of winlogon's SAS window turns the power policy's shutdown request -- which Windows 2000's winlogon executed at once with NtSetSystemPowerState, no program told, unsaved work lost -- into the request Start > Shut Down makes (WM_LOGONNOTIFY LOGON_LOGOFF, EWX_SHUTDOWN \| EWX_POWEROFF), so every program is asked and the user can cancel (`exwinlogon_power.c`, `test/powerbuttontest.c`); and **the logon waits only for what Windows XP waits for** (`exwinlogon_startup.c`, called by ExCompat before winlogon's own code runs): not for the network on a machine outside a domain (unless WaitForNetwork asks for it), not 3 seconds for the sound library's registration with Plug and Play and not for the sound card's drivers (`exwinlogon_sound.c`: Windows XP's queue for the sounds of windows), not 2 minutes in Safe Mode for a service that is not started there -- a machine that logs on by itself goes from winlogon's start to the user's programs in 1 second instead of 9.7 (DEFERRED_LOWLEVEL.md, "The logon waits only for what it needs"); and **the desktop does not wait for the services**: the installer starts Windows 2000's registry of event trace providers (the service Wmi) with the system, where Windows XP has it in the kernel, so that Office 2010's shell extension no longer holds Explorer up until the last automatic service runs (same section) |
 | ExConsrv | the console server in csrss (winsrv's ConServerDllInitialization, through the augmented ntdll) | -- | **Windows XP's AttachConsole, in the console server**: Windows 2000's console server could attach a process to a console only when it was created; ExConsrv, loaded into csrss by the augmented ntdll's routine ExConServerDllInitialization (winsrv's export forwards there; when ExConsrv.dll cannot be loaded the routine runs winsrv's own initialisation, so csrss always starts), adds XP's request number 0x252 to name the console a thread will join and answers that thread's AllocConsole request by attaching it as XP's SrvAttachConsole does -- the target locked and opened as the caller, CSR_PROCESS_CONSOLEAPP, the target's console data copied and the console server's own AddProcessRoutine and ConnectRoutine (handles inherited, the Ctrl and properties routines recorded, the console's events duplicated), XP's standard handles 3, 7 and 11 and XP's status for every refusal; ExKernel's AttachConsole names the target and lets Windows 2000's AllocConsole do the client's set-up (`modules/exconsrv/exconsrv.c`, `include/exconsole.h`, `test/attachconsoletest.c`) |
@@ -580,7 +580,7 @@ distinct preferred image base so that none has to be relocated at load time.
 ## Running Office 2010 on Windows 2000 — the Software Protection Platform stack
 
 > **For the step-by-step install procedure, see [`OFFICE_INSTALL.md`](OFFICE_INSTALL.md)** — the
-> complete ordered runbook (Rollup 1 → shims → MSXML 6.0 → osppsvc bring-up → the two-part
+> complete ordered runbook (Rollup 1 → shims, which bring MSXML 6.0 → osppsvc bring-up → the two-part
 > ExSpoof/ExCompat launch), including the gotchas (drive-letter auto-detect, `ose.exe` needs its
 > own spoof entry, `reg.exe` is absent on base W2K). This section explains the *mechanisms*.
 
@@ -685,6 +685,11 @@ are also listed for a spoof; nothing on disk changes.
   ose.exe and the Office apps all do; a pure console tool that does not link user32 won't be
   spoofed).
 - Entries persist in the registry across reboots until `/del`, `/clear` or `/baseline`.
+- **A setup that ends with 1603, or says itself that it is only for Windows XP, although it was started
+  as Windows XP:** its packages ask Windows Installer, whose service does the installing. Give
+  `msiexec.exe` the same (`/set msiexec.exe xpsp3`, `/relax msiexec.exe`, or "Remember it" in
+  ExSpoofGui), before the first installation since the last start of Windows: the service reads its
+  entry when it starts. The .NET Framework 3.0 is such a setup.
 - `EXCOMPAT.LOG` is written to the system drive's root for post-mortem of a batch run. All
   registry paths are resolved by the API (no hardcoded `C:\WINNT`); the spoof works on any
   localized W2K whatever the system drive or Windows-directory name.
@@ -1017,7 +1022,7 @@ reverse-engineering notes in `DEFERRED_LOWLEVEL.md`, "Office 2010 applications o
   interface).
 - **Windows XP's crypt32 behaviour** (ExCrypt): SharePoint Workspace protects its new account's
   secrets with `CryptProtectData` and no description, which Windows 2000 refuses and Windows XP
-  allows; with ExCrypt (and the MSXML 3.0 update below) its first-run wizard **creates the account
+  allows; with ExCrypt (and Windows XP's MSXML 3.0, below) its first-run wizard **creates the account
   and SharePoint Workspace opens its Launchbar**. ExCrypt also adds the binary ⇄ text conversions
   XP added to crypt32 (`CryptBinaryToStringW`, `CryptStringToBinaryW`, ...), which MSO.DLL
   imports, held to XP's own crypt32 case by case.
@@ -1090,18 +1095,18 @@ reverse-engineering notes in `DEFERRED_LOWLEVEL.md`, "Office 2010 applications o
   kernel32 starts the loader's shutdown: **OneNote closes cleanly**.
 
 Besides Update Rollup 1 and Internet Explorer 6 SP1 (which ExWrapper's own setup requires, see
-the top of this README), two prerequisites come from Microsoft and are supplied by the user
-(`OFFICE_INSTALL.md`): **Windows XP SP3's GDI+ assemblies, its `msvcp60.dll`, its error
+the top of this README), some files come from Microsoft and are supplied by the user, who takes
+them from a Windows XP SP3 CD into the package, for its installer to put in place
+(`OFFICE_INSTALL.md`): **MSXML 6.0** (`msxml6.dll`, `msxml6r.dll`), without which the setup of
+Office 2010 ends before its first window, and **MSXML 3.0 Service Pack 9** (`msxml3.dll`) in the
+place of Windows 2000's own Service Pack 5, which does not know the `MaxElementDepth` property
+SharePoint Workspace sets on every XML document it creates (its account wizard failed with
+"Property name is invalid."); **Windows XP SP3's GDI+ assemblies, its `msvcp60.dll`, its error
 reporting** (`faultrep.dll`, `dwwin.exe`, `dumprep.exe`), **its credential prompt** (`credui.dll`)
 **and its DirectX 9.0c core runtime** (`d3d9.dll`, `d3d8.dll`, `d3d8thk.dll`: PowerPoint's
 OfficeArt calls Direct3D 9, part of Windows on XP SP2 and later; PowerPoint needs the core runtime
-only and loads no D3DX library), taken from the user's own XP SP3 media before building the
-package (`tools/xp_winsxs_payload.py` and `tools/xp_system_payload.py <your XP SP3 CD image or
-folder>`), and **Microsoft's MSXML 3.0 update for Windows 2000
-SP4** (KB955069, MS08-069) for SharePoint Workspace: Windows 2000 SP4's MSXML 3.0 SP5 does not
-know the `MaxElementDepth` property that SharePoint Workspace sets on every XML document it
-creates, so its account wizard fails with "Property name is invalid." (Windows XP SP3 carries
-MSXML 3.0 post-SP9.)
+only and loads no D3DX library). `tools/xp_winsxs_payload.py` and
+`tools/xp_system_payload.py <your XP SP3 CD image or folder>` take them, before the package is built.
 
 ## Running Mypal 78 on Windows 2000 — the XP-era browser
 
@@ -1371,7 +1376,7 @@ know. With ExWrapper they are there, and answer as on Windows XP SP3:
 | Trace sessions and performance logs (`root\wmi`) | `TraceLogger` (begin, change, stop a session, switch a provider on for it), `SysmonLog` |
 | WMI itself | `Msft_Providers` (which providers are loaded, in which process, what they have been asked; suspend or unload one that makes trouble), `Msft_WmiProvider_Counters`, the events of `MSFT_WmiSelfEvent`; `SELECT * FROM MSFT_WmiEssEvent` tells who listens to what |
 | The scripting objects | `SWbemRefresher`, `SWbemDateTime`, `object.GetText_(2)` |
-| The command `wmic` | `wmic process get name,commandline /format:csv` |
+| The command `wmic` | `wmic process get name,commandline /format:csv`; also for other computers, a plain Windows 2000 among them: `wmic /node:OFFICE2 /user:Administrator service where "name like 's%'" get name,state` |
 
 The providers and `wmic.exe` are Windows XP's own files, which are not in this repository.
 To put them into the package, take them from your own Windows XP Professional SP3 CD before
@@ -1609,7 +1614,12 @@ installs):
    replaced by Windows XP's as a service pack replaces a protected file (this installation's
    catalog vouches for them; the uninstaller puts Windows 2000's back and registers them again).
    A Windows Media runtime another program installed (Windows Media Player 9 Series for
-   Windows 2000, a Format runtime redistributable) is left exactly as it is. With `faultrep.dll`
+   Windows 2000, a Format runtime redistributable) is left exactly as it is. **MSXML 6.0** is
+   registered as Windows XP's setup does it (Office 2010's setup asks for it first of all), and
+   **MSXML 3.0** goes from Windows 2000's Service Pack 5 to Windows XP SP3's Service Pack 9, a
+   protected file like the two above, unless a newer one is there (what Office and others have
+   added to the file types .xml and .xsl stays). The uninstall leaves the store of the user's
+   licences (`All Users\DRM`) where it is. With `faultrep.dll`
    the installer registers the event sources Windows XP registers for it ("Application Error",
    "Application Hang", "System Error"), each only where the machine has none of that name, and
    the uninstaller removes those it registered. With `httpapi.dll` and `drivers\http.sys` --
@@ -1670,7 +1680,7 @@ installs):
    the build's augmentation.
    The installer applies them to the DLLs it finds -- Windows' own files, in the machine's
    language and at its update level (on an upgrade, the backed-up originals) -- makes Windows
-   File Protection trust the results with a catalog signed under a root created for this one
+   File Protection know the results by a catalog signed under a root created for this one
    installation (its private keys are destroyed as soon as the catalog is signed), and swaps
    them in, backing up each original for the uninstaller. Every replacement is staged first
    (the new file copied beside its target, the only step that needs disk space) and then put
@@ -1792,29 +1802,26 @@ test machines run it `/silent /serial`); the GUI
 renders the welcome, progress and finish pages correctly; and the installer's self-check reports
 the honest Windows Installer version.
 
-**Windows File Protection — the augmented DLLs are now ACCEPTED, not fought (2026-12-03).** On a
-clean SP4 + Update Rollup 1 image, WFP is fully active and would restore any changed system DLL.
-Before replacing any DLL, the installer therefore installs **trusted catalogs** (run first in Step 2):
-the build's root and `exwrap.cat` (`InstallWfpTrust`: the Windows Installer 4.5 binaries, whose
-hashes are known when the package is built) and -- since the system DLLs are augmented on the
-machine itself (2026-12-08) -- a root and catalog made for the one installation
-(`exwrapsys.cat`, `modules/exsetupgui/exlocaltrust.c` + `excatalog.c`: two 2048-bit RSA key pairs
-from CryptoAPI in verify-only contexts, the certificates and the catalog of the augmented DLLs'
-Authenticode hashes, every signature checked before use, the private keys destroyed right
-after signing). Each catalog is registered with `CryptCATAdminAddCatalog` and signed by an
-**end-entity** cert that chains to its root in the machine ROOT store. Because the hashes
-are in a trusted catalog, WFP accepts the augmented files instead of reverting them — so **every
-augmented DLL survives the reboot**, the two hardest included: on-disk
-`ntdll.dll` = 508,416 and `kernel32.dll` = 722,944 after reboot, with MSI 4.5 live and `msiexec`
-starting with no `RtlRandomEx` error. The catalog signer **must** be a two-tier PKI (end-entity →
-root); a lone self-signed signer is rejected by Windows' Authenticode catalog policy with
-`TRUST_E_NOSIGNATURE`. A `/trustonly` mode installs just the trust root + catalog for diagnosis, and
-`catverify.exe` / `catq.exe` (in `modules/exsetupgui/`) report exactly how the catalog verifies.
-See `DEFERRED_LOWLEVEL.md` → "the trusted-catalog path" for the full format and cert details.
+**Windows File Protection knows the replaced files (2026-12-03; really since 2026-12-30).** On a
+clean SP4 + Update Rollup 1 machine, Windows File Protection (WFP) is active and puts back any
+protected system file it does not know. So the installer does what a service pack does: before the
+first file is replaced, it installs a **catalog** of all of them -- the augmented system DLLs, Windows
+Installer 4.5, MSXML 3.0, the Windows Media DRM client. The catalog and the certificates that vouch
+for it are made on the machine, for this one installation (`modules/exsetupgui/exlocaltrust.c` +
+`excatalog.c`: two 2048-bit RSA key pairs from CryptoAPI in verify-only contexts, every signature
+checked before use, the private keys gone right after signing); no key and no certificate of the build
+is in the package. The catalog is registered with `CryptCATAdminAddCatalog`
+(`exwrapsys.cat`), its root goes into the machine's ROOT store, and the uninstall removes both.
+What Windows 2000 wants of a catalog beyond a right signature -- its members in ascending order, the
+subject type of program images, a signer for the components of Windows, the attribute OSAttr, a signer
+that is not the root itself -- is told in `excatalog.c`, Section 5, and DEFERRED_LOWLEVEL.md B51.
+Then the installer asks WFP's own question about every file (`exwfpverdict.c`); `wfptrust.log` names
+one that would not be accepted, with the reason. `test/filetrusttest.c` (FILETRST.EXE) asks it about every
+protected file of a machine, and has WFP put damaged ones right again.
 
 With this in place, Office 2010's own XP-targeted `setup.exe` launches on the augmented W2K through
 `ExSpoof` (whose loader-gate relaxation was made SP4/Rollup1-independent, see DEFERRED_LOWLEVEL.md).
-Its remaining prerequisite, the MSXML 6.0 runtime, is installed separately (`OFFICE_INSTALL.md`
+Its first prerequisite, the MSXML 6.0 runtime, comes with the installer (`OFFICE_INSTALL.md`
 step 2), and the install then runs to completion — see "Result: Office 2010 Professional Plus
 installs completely on Windows 2000" above for the current status.
 
@@ -1829,7 +1836,7 @@ bash build.sh             # ExCore.dll + every Ex*.dll module, excrypto.lib, ExS
 bash build-excompat.sh    # ExCompat.dll (version-spoof resident) + ExCompatCfg.exe +
                           #   ExVersion.dll (kernel32's version functions, per module)
 bash build-gui.sh         # ExSpoof.exe + ExSpoofGui.exe
-bash build-setup.sh       # ExWrapperSetup.exe (embeds the WFP-trust catalog + root cert)
+bash build-setup.sh       # ExWrapperSetup.exe
 bash assemble_package.sh  # lays out ../dist/ExWrapperSetup (production builds only)
 ```
 
@@ -1964,13 +1971,14 @@ simplest option). An application uses the shimmed functions either by resolving 
   modules/exwsock/exwsock_nla.c, exwsock_nsquery.c  Windows XP's NLA name space provider and
                                 WSANSPIoctl over Windows 2000's name space queries (include/exnla.h:
                                 the provider's and the service's shared protocol)
-  modules/exsetupgui/           ExWrapperSetup.exe - the installer/uninstaller (+ catalog tools);
+  modules/exsetupgui/           ExWrapperSetup.exe - the installer/uninstaller;
                                 the machine's own system DLLs augmented at install time:
                                 exaugment.c applies the recipe of export-table edits to a DLL,
                                 excatalog.c lays out the certificates and the signed WFP catalog,
                                 exlocaltrust.c makes this installation's keys and signatures with
                                 CryptoAPI (DEFERRED_LOWLEVEL.md, "the shipped system DLLs carried
-                                one language ..."); exoidinfo.c registers Windows XP SP3's SHA-2
+                                one language ..."), exwfpverdict.c asks what Windows File
+                                Protection thinks of a file; exoidinfo.c registers Windows XP SP3's SHA-2
                                 entries in crypt32's algorithm table (CryptRegisterOIDInfo);
                                 exnlareg.c registers Windows XP's NLA name space provider
   modules/exwmiutils/           wbem\wmiutils.dll - XP's WMI object path parser (exwmiutils_path.c)
@@ -2000,7 +2008,9 @@ simplest option). An application uses the shimmed functions either by resolving 
                                 suspends and unloads (exwbem_loaded.c), as classes
                                 (exwbem_aboutproviders.c) and events (exwbem_providerevents.c,
                                 exwbem_selfevents.c); objects as text (exwbem_text.c); when
-                                the formatted performance classes are due (exwbem_performance.c); a
+                                the formatted performance classes are due (exwbem_performance.c); the
+                                folder of WMI's logs as Windows XP's programs read it
+                                (exwbem_logfolder.c); a
                                 program's own provider registered (exwbem_registrar.c, with
                                 exwmiprv_provider.c, _answers.c, _events.c and _sinksecurity.c of
                                 modules/exwmiprv),
@@ -2029,8 +2039,7 @@ simplest option). An application uses the shimmed functions either by resolving 
                                 include/exwmi.h: WMI's interfaces; include/exwmiclient.h,
                                 core/exwmiclient.c: WMI asked in a few calls;
                                 include/exwmidecoupled.h: how a program finds the host
-  build/*.sh                    the build pipeline (see "Building"); build/catsign/ holds the
-                                WFP-trust catalog and the public certificates
+  build/*.sh                    the build pipeline (see "Building")
   build/sysdlls.recipe          the system-DLL recipe the package carries (tools/sysdll_recipe.py)
   build/msi45_redist/,          Microsoft-binary inputs of the package (not in git;
   build/xp_winsxs/,               PLACEHOLDER.txt in each); build/sysrepl_rollup1/ (the same) is
@@ -2054,7 +2063,8 @@ simplest option). An application uses the shimmed functions either by resolving 
                                 Windows XP's own crypt32.dll case by case (pip install unicorn);
                                 exaugment_hosttest.py holds the installer's DLL augmenter to the
                                 build's augmented system DLLs, excatalog_hosttest.py its catalog
-                                builder to build/make_catalog.py (byte-identical catalogs) and
+                                builder to reference_catalog.py (byte-identical catalogs, every
+                                member found by a transcript of Windows 2000's own search) and
                                 exlocaltrust_hosttest.py its CryptoAPI glue (over a stand-in
                                 with Windows 2000's blob formats); exsvcauth_hosttest.py holds
                                 the LSA package-list editing (install and uninstall) to its
@@ -2189,7 +2199,24 @@ simplest option). An application uses the shimmed functions either by resolving 
                                 _eventtime_hosttest.py, WMI's events about itself
                                 _selfevents_hosttest.py, a sink's security
                                 exwmiprv_sinksecurity_hosttest.py, objects made to do harm
-                                exwmiprv_objectblock_hosttest.py
+                                exwmiprv_objectblock_hosttest.py, the folder of WMI's logs
+                                exwbem_logfolder_hosttest.py
+  test/xpwmicommandtest.vbs     on-target test of Windows XP's command wmic (on Windows XP and on
+                                Windows 2000 + ExWrapper): every output format, every alias with the
+                                number of objects it is to find, methods, files, commands through a
+                                pipe, wrong input, many at the same time; "/server:NAME" asks all of
+                                it of another computer
+  test/msxmltest.vbs            on-target test of MSXML 6.0 and MSXML 3.0 (on Windows XP SP3 and on
+                                Windows 2000 + ExWrapper): what Office 2010 asks for, every class,
+                                encodings, errors and their words, XPath, style sheets, schemas, the
+                                reader and writer, the way to a server, many and big documents
+  test/filetrusttest.c          on-target test of Windows File Protection (FILETRST.EXE): its own
+                                question about every protected file of the machine, ExWrapper's by
+                                the install record; "/damage" overwrites some of them and waits
+                                until Windows has put them right again
+  test/xpwmiremotetest.vbs      on-target test of the WMI of another computer: queries with LIKE,
+                                objects, a program started there, its event, an asynchronous query;
+                                between Windows 2000 with and without ExWrapper and Windows XP
   test/serviceaccounttest.c     on-target test of services that run as LocalService and
                                 NetworkService (SVCACCT.EXE, on Windows XP and on Windows 2000 +
                                 ExWrapper), as an installer handles them: made, changed, read and

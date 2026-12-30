@@ -86,10 +86,11 @@ case "$UNINSTALLER_MODE" in installed|current) ;; *) fail "EXW_UNINSTALLER must 
 [ -d "$PACKAGE_DIR/modules" ] || fail "no assembled package at $PACKAGE_DIR (run build/assemble_package.sh)"
 for tool in sfdisk mkfs.vfat mcopy mmd mtype; do command -v "$tool" >/dev/null || fail "missing host tool $tool"; done
 
-# The build's root: its thumbprint is the name the ROOT store files it under.
-BUILD_ROOT=$(sed -n 's/.*kExwrapCertThumb\[\] = L"\([0-9A-F]*\)".*/\1/p' \
-             "$REPO_DIR/modules/exsetupgui/exwrap_trust.h")
-[ -n "$BUILD_ROOT" ] || fail "cannot read the build root's thumbprint from exwrap_trust.h"
+# The root certificate packages before December 30, 2026 brought: its thumbprint
+# is the name the ROOT store files it under. It must be gone, too.
+BUILD_ROOT=$(sed -n 's/.*kEarlierBuildRootThumbprint\[\] = L"\([0-9A-F]*\)".*/\1/p' \
+             "$REPO_DIR/modules/exsetupgui/exwrapsetup.c")
+[ -n "$BUILD_ROOT" ] || fail "cannot read the earlier root's thumbprint from exwrapsetup.c"
 
 echo "== data disk $DATA_IMAGE (${DATA_SIZE_MIB} MiB, FAT32) =="
 rm -f "$DATA_IMAGE"

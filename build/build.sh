@@ -1602,6 +1602,15 @@ clang $CFLAGS ../test/serviceaccounttest.c -o serviceaccounttest.obj
 lld-link $LDEXE serviceaccounttest.obj kernel32.lib advapi32.lib excore.lib /out:serviceaccounttest.exe
 PES="$PES serviceaccounttest.exe"
 
+# FILETRST.EXE (test/filetrusttest.c): does Windows File Protection know every
+# protected file ExWrapper has replaced, in system32 and in its cache, and does
+# it put a damaged one right again? The question is Windows' own
+# (modules/exsetupgui/exwfpverdict.c, which the installer asks, too).
+clang $CFLAGS -I../modules/exsetupgui ../test/filetrusttest.c -o filetrusttest.obj
+clang $CFLAGS -I../modules/exsetupgui ../modules/exsetupgui/exwfpverdict.c -o exwfpverdict.obj
+lld-link $LDEXE filetrusttest.obj exwfpverdict.obj kernel32.lib advapi32.lib excore.lib /out:filetrusttest.exe
+PES="$PES filetrusttest.exe"
+
 # SYSPARAM.EXE (test/sysparamtest.c): Windows XP's six per-user DWORD system
 # parameters through SystemParametersInfo (the ClearType settings WPF 4 reads,
 # the focus border, ClickLockTime) and IsWindowInDestroy

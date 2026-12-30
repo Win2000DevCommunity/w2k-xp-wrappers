@@ -203,58 +203,20 @@ for imp in kernel32 user32 gdi32 advapi32 ole32 shell32 version comctl32 setupap
     llvm-dlltool -m i386 -k -d "$DEFDIR/$imp.def" -l "$DEFDIR/$imp.lib"
 done
 
-echo "== WFP-trust catalog: the protected files whose hashes the build knows =="
-# The build's catalog must list exactly the protected files the package carries
-# and the installer puts into system32 under Windows File Protection: the
-# Windows Installer 4.5 binaries (kMsiBins in exwrapsetup.c). A file missing
-# from it is restored to stock by WFP the moment WFP checks it. (The system DLLs
-# are not among them: the installer augments the machine's own and makes their
-# catalog there -- exwrapsetup.c Section 10d, exlocaltrust.c.) make_catalog.py
-# --check compares the catalog with the files; a stale catalog is re-signed when
-# the signing key is present here, and the build stops otherwise.
-CATALOG_MEMBERS=""
-for msi_binary in msi.dll msiexec.exe msihnd.dll msimsg.dll msisip.dll; do
-    CATALOG_MEMBERS="$CATALOG_MEMBERS msi45_redist/$msi_binary"
-done
-catalog_inputs_present=1
-for member in $CATALOG_MEMBERS; do [ -f "$member" ] || catalog_inputs_present=0; done
-if [ "$catalog_inputs_present" = 0 ]; then
-    echo "   (package inputs missing -- catalog not checked against them)"
-elif ! python3 make_catalog.py --check catsign/exwrap.cat $CATALOG_MEMBERS; then
-    if [ -f catsign/exwrap_key.pem ] && [ -f catsign/exwrap_bundle.pem ]; then
-        python3 make_catalog.py catsign/exwrap.cat catsign/exwrap_key.pem catsign/exwrap_bundle.pem \
-            $CATALOG_MEMBERS
-    else
-        echo "ERROR: catsign/exwrap.cat does not match the files the installer replaces, and the" >&2
-        echo "       signing key (catsign/exwrap_key.pem) is not here to re-sign it" >&2
-        exit 1
-    fi
-fi
-
-echo "== regenerate embedded WFP-trust header (cert + catalog) =="
-# The installer embeds the self-signed trust certificate and the signed catalog
-# of the augmented DLLs' Authenticode hashes (so Windows File Protection accepts
-# them). Both live under build/catsign; regenerate the C header from them so the
-# compiled-in bytes always match the shipped catalog. (Rebuild the catalog itself
-# with make_catalog.py whenever the augmented DLLs change -- see its header.)
-if [ -f catsign/exwrap_cert.der ] && [ -f catsign/exwrap.cat ]; then
-    python3 gen_trust_header.py catsign/exwrap_root_cert.der catsign/exwrap.cat \
-        "$SRC/exwrap_trust.h"
-else
-    echo "   (catsign/ inputs missing -- reusing existing exwrap_trust.h)"
-fi
-
 echo "== compile exwrapsetup.c and the install-time augmentation =="
 # exaugment.c applies the system-DLL recipe to the machine's own DLLs;
 # excatalog.c and exlocaltrust.c make this installation's WFP root and catalog
-# for them, with the SHA-1/RSA/PKCS#1 primitives of core/crypto (the same
-# sources as excrypto.lib, compiled here: the installer links nothing of the
-# suite it installs); exoidinfo.c registers Windows XP SP3's SHA-2 entries
+# for them and for every other protected file the package replaces, with the
+# SHA-1/RSA/PKCS#1 primitives of core/crypto (the same sources as excrypto.lib,
+# compiled here: the installer links nothing of the suite it installs) -- no
+# key and no certificate of the build is in it; exwfpverdict.c asks Windows
+# whether it accepts them; exoidinfo.c registers Windows XP SP3's SHA-2 entries
 # with crypt32's algorithm table; exnlareg.c lists Windows XP's Network
 # Location Awareness name space provider (ExWsock) in the Winsock catalog.
 clang $CFLAGS "$SRC/exwrapsetup.c" -o "$OUT/exwrapsetup.obj"
 SETUP_OBJECTS="$OUT/exwrapsetup.obj"
-for source in "$SRC/exaugment.c" "$SRC/excatalog.c" "$SRC/exlocaltrust.c" "$SRC/exoidinfo.c" "$SRC/exnlareg.c" \
+for source in "$SRC/exaugment.c" "$SRC/excatalog.c" "$SRC/exlocaltrust.c" "$SRC/exwfpverdict.c" \
+              "$SRC/exoidinfo.c" "$SRC/exnlareg.c" \
               ../core/crypto/excrypto_hash.c ../core/crypto/excrypto_rsa.c \
               ../core/crypto/excrypto_pkcs1.c ../core/crypto/excrypto_util.c; do
     object="$OUT/setup-$(basename "$source" .c).obj"

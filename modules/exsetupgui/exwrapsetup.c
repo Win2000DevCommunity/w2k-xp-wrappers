@@ -123,10 +123,10 @@
 #include "excore.h"     /* base Win32 scalar types and calling conventions   */
 #include "exlang.h"     /* OS-language-aware UI strings (needs excore.h first) */
 #include "resource.h"
-#include "exwrap_trust.h"  /* embedded trust certificate + build-time catalog       */
 #include "exaugment.h"     /* the system-DLL recipe applied to the machine's DLLs  */
-#include "excatalog.h"     /* Authenticode hashes of the augmented DLLs            */
+#include "excatalog.h"     /* Authenticode hashes of the files it replaces         */
 #include "exlocaltrust.h"  /* this installation's own WFP root + catalog           */
+#include "exwfpverdict.h"  /* what Windows File Protection thinks of a file        */
 #include "exoidinfo.h"     /* Windows XP SP3's SHA-2 entries for crypt32's OID table */
 #include "exnlareg.h"      /* Windows XP's NLA name space provider in Winsock's catalog */
 
@@ -393,24 +393,18 @@ __declspec(dllimport) DWORD  WINAPI ExpandEnvironmentStringsW(LPCWSTR source, LP
    so the installer still loads on a hypothetical WFP-less system). Prototype:
    DWORD SfcFileException(HANDLE RpcHandle, PCWSTR FileName, DWORD ExpectedChanges). */
 typedef DWORD (WINAPI *PFN_SfcFileException)(HANDLE, LPCWSTR, DWORD);
-/* sfc.dll!SfcTerminateWatcherThread stops Windows File Protection's watcher
-   thread (in winlogon) for the current boot session. With the watcher stopped,
-   the live KnownDLL replacements below are not restored mid-operation, and WFP
-   does not revert them until a fresh watcher starts at the next boot. Takes no
-   arguments; returns 0 on success. */
-typedef DWORD (WINAPI *PFN_SfcTerminateWatcherThread)(void);
 
 /* Windows catalog ("security catalog") administration -- wintrust.dll, present on
    stock Windows 2000. A catalog is a signed list of file Authenticode hashes;
    when a protected system file's hash is found in an installed, trusted catalog,
    Windows File Protection accepts the file as genuine and never restores it. This
    is the mechanism a Microsoft service pack / rollup uses to replace ntdll,
-   kernel32 and the rest; ExWrapper ships its own signed catalog (embedded, see
-   exwrap_trust.h) covering the forwarder-augmented DLLs and installs it the same
-   way. The functions are resolved dynamically so the installer still loads on a
-   hypothetical system without wintrust.dll. CryptCATAdminAddCatalog copies the
-   catalog into %SystemRoot%\system32\CatRoot and registers it with WFP; it
-   returns a catalog-info handle (0 on failure). */
+   kernel32 and the rest; ExWrapper makes a catalog of the protected files it
+   replaces and installs it the same way (Section 6b). The functions are resolved
+   dynamically so the installer still loads on a hypothetical system without
+   wintrust.dll. CryptCATAdminAddCatalog copies the catalog into
+   %SystemRoot%\system32\CatRoot and registers it with WFP; it returns a
+   catalog-info handle (0 on failure). */
 typedef BOOL   (WINAPI *PFN_CryptCATAdminAcquireContext)(HANDLE *phCatAdmin, const GUID *pgSubsystem, DWORD dwFlags);
 typedef HANDLE (WINAPI *PFN_CryptCATAdminAddCatalog)(HANDLE hCatAdmin, LPCWSTR pwszCatalogFile, LPCWSTR pwszSelectBaseName, DWORD dwFlags);
 typedef BOOL   (WINAPI *PFN_CryptCATAdminReleaseCatalogContext)(HANDLE hCatAdmin, HANDLE hCatInfo, DWORD dwFlags);
@@ -1056,39 +1050,23 @@ static void DiscoverTargets(void)
    piece that lets us replace a protected system DLL LIVE on Windows 2000 SP4,
    where the registry SFCDisable switch has no effect. The export is resolved once
    and cached; on a system without WFP (no sfc.dll) the call is simply skipped.
-   ExpectedChanges = -1 asks WFP to allow any number of changes to the file. */
-static PFN_SfcFileException          g_SfcFileException;    /* resolved lazily   */
-static PFN_SfcTerminateWatcherThread g_SfcTerminateWatcher; /* 0 = absent        */
+   ExpectedChanges = -1 has WFP let one change of each kind pass (the file
+   changed, renamed away, renamed in, ...). */
+static PFN_SfcFileException g_SfcFileException;             /* 0 = absent        */
 static BOOL g_sfcResolved;
-static void ResolveSfc(void)
-{
-    if (!g_sfcResolved) {
-        HANDLE sfc = LoadLibraryW(L"sfc.dll");               /* W2K: sfc.dll */
-        /* On Windows 2000 these entry points are exported from sfc.dll by
-           ORDINAL ONLY -- GetProcAddress by name returns NULL. Verified against
-           the W2K sfc.dll export table / disassembly:
-             ordinal 2 = SfcTerminateWatcherThread  (0 args)
-             ordinal 5 = SfcFileException           (3 args: handle, name, count)
-           GetProcAddress takes an ordinal when the "name" pointer is just the
-           ordinal in its low word (MAKEINTRESOURCE), i.e. a tiny integer cast to
-           const char*. */
-        g_SfcFileException    = sfc ? (PFN_SfcFileException)         GetProcAddress(sfc, (const char *)5) : 0;
-        g_SfcTerminateWatcher = sfc ? (PFN_SfcTerminateWatcherThread)GetProcAddress(sfc, (const char *)2) : 0;
-        g_sfcResolved = TRUE;
-    }
-}
 static void WfpAllow(const WCHAR *path)
 {
-    ResolveSfc();
+    if (!g_sfcResolved) {
+        /* Windows 2000's sfc.dll exports SfcFileException by ORDINAL ONLY, as
+           number 5 (its export table and code: three arguments, "ret 0xC").
+           GetProcAddress takes an ordinal when the "name" pointer is just the
+           ordinal in its low word (MAKEINTRESOURCE), i.e. a tiny integer cast
+           to const char*. */
+        HANDLE sfc = LoadLibraryW(L"sfc.dll");
+        g_SfcFileException = sfc ? (PFN_SfcFileException)GetProcAddress(sfc, (const char *)5) : 0;
+        g_sfcResolved = TRUE;
+    }
     if (g_SfcFileException) g_SfcFileException((HANDLE)0, path, (DWORD)-1);
-}
-/* Stop WFP's watcher thread for this session so the KnownDLL swaps that follow
-   are not restored out from under us while the installer runs. Safe to call when
-   WFP is absent (becomes a no-op). */
-static void WfpStopWatcher(void)
-{
-    ResolveSfc();
-    if (g_SfcTerminateWatcher) g_SfcTerminateWatcher();
 }
 
 /* Forward declarations: the WFP-trust diagnostic logger (Section 6b) and the
@@ -1482,16 +1460,70 @@ static BOOL PathIsInDirectoryWithSuffix(const WCHAR *path, const WCHAR *director
     return WSameFileName(folder, directory);
 }
 
+/* Defined with the crash handler (Section 10i). */
+static BOOL ReadHklmText(const WCHAR *subKey, const WCHAR *name, WCHAR *value, DWORD capacity);
+
+/* The path of Windows File Protection's own copy of a protected file. An
+   administrator can have moved the folder with these copies, to a drive with
+   more room for example: Windows File Protection looks for SFCDllCacheDir in
+   its policy, then among Winlogon's settings; without one, and when that folder
+   is not on a drive of this computer, it uses system32\dllcache (sfc.dll,
+   _SfcInitializeDllLists). */
+static void WfpCachePath(WCHAR *path, const WCHAR *fileName)
+{
+    static const WCHAR *const kSettings[] = {
+        L"SOFTWARE\\Policies\\Microsoft\\Windows NT\\Windows File Protection",
+        L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon"
+    };
+    static WCHAR setting[520], folder[520];
+    unsigned int i;
+    for (i = 0; i < sizeof(kSettings) / sizeof(kSettings[0]); i++) {
+        DWORD length;
+        if (!ReadHklmText(kSettings[i], L"SFCDllCacheDir", setting, 520)) continue;
+        length = ExpandEnvironmentStringsW(setting, folder, 520);
+        if (length > 3 && length <= 520 && folder[1] == L':' && DirExists(folder)) {
+            PathJoin(path, folder, fileName);
+            return;
+        }
+        break;                                      /* the first one that is there counts */
+    }
+    PathJoin(folder, g_sysDir, L"dllcache");
+    PathJoin(path, folder, fileName);
+}
+
+/* The folder in which the replacement of a cache copy waits for the restart when
+   Windows File Protection holds that copy open (UpdateDllCache): the one above the
+   cache. In the cache itself nobody can make a file while Windows runs; and
+   ExWrapper's own folder may be on another drive, while Windows' start moves
+   files only within one. */
+static void WfpCacheStageFolder(WCHAR *folder)
+{
+    ULONG length;
+    WfpCachePath(folder, L"");                      /* "<cache>\" */
+    length = WLen(folder) - 1;
+    while (length > 3 && folder[length - 1] != L'\\') length--;
+    folder[length > 3 ? length - 1 : 2] = 0;         /* "<folder above>", or "D:" */
+}
+
+/* What a cache copy's replacement is called while it waits (UpdateDllCache):
+   an install's, and the uninstall's. */
+#define CACHE_STAGE_INSTALL   ".cachenew"
+#define CACHE_STAGE_UNINSTALL ".cacheback"
+
 /* An install's restart-time swap: a move INTO place of a file an ExWrapper
    install staged -- "<system32 file>.new" (a module, ReplaceModuleAtRestart;
-   earlier versions also a protected system file) or "<install dir>\<file>
-   .cachenew" (UpdateDllCacheStagedIn). The uninstall's own restart-time
-   operations are deletes and ".exnew" moves; never these. */
+   earlier versions also a protected system file) or "<file>.cachenew" beside
+   Windows File Protection's cache (earlier versions: in ExWrapper's folder).
+   The uninstall's own restart-time operations are deletes, ".exnew" and
+   ".cacheback" moves; never these. */
 static BOOL VisitIsInstallSwap(const WCHAR *source, const WCHAR *target)
 {
+    static WCHAR stageFolder[520];
     if (target[0] == 0) return FALSE;
+    WfpCacheStageFolder(stageFolder);
     return PathIsInDirectoryWithSuffix(source, g_sysDir, ".new") ||
-           PathIsInDirectoryWithSuffix(source, g_installDir, ".cachenew");
+           PathIsInDirectoryWithSuffix(source, stageFolder, CACHE_STAGE_INSTALL) ||
+           PathIsInDirectoryWithSuffix(source, g_installDir, CACHE_STAGE_INSTALL);
 }
 
 /* Is an install's restart still due? Then the uninstall must not run: the
@@ -1507,8 +1539,8 @@ static BOOL InstallRestartPending(void)
 /* Point Windows File Protection's own cache at a new file (the augmented DLL
    at install, Windows' own original again at uninstall).
 
-   Windows 2000 keeps a signed copy of every protected system file in
-   %windir%\system32\dllcache. When a protected file in system32 changes, WFP
+   Windows 2000 keeps a signed copy of every protected system file in its
+   cache (WfpCachePath). When a protected file in system32 changes, WFP
    copies the cached version back over it -- so unless the cached copy is the
    augmented file too, WFP reverts our DLL to stock. We therefore replace the
    cached copy as well; then WFP's own restore source IS the augmented file.
@@ -1516,36 +1548,33 @@ static BOOL InstallRestartPending(void)
    Most dllcache copies can be overwritten directly while Windows runs. The two
    core KnownDLLs, ntdll.dll and kernel32.dll, are the exception: WFP holds their
    cache copies open for the life of the session, so a direct overwrite fails with
-   a sharing violation. For those we stage the augmented file beside the cached
-   copy and queue a PendingFileRenameOperations swap, which smss applies at the
-   next boot BEFORE WFP starts.
-
-   stageDir is where a locked cache copy's replacement waits for the boot (a
-   folder nothing deletes before then).
+   a sharing violation. For those we stage the augmented file beside the cache
+   (WfpCacheStageFolder; stageSuffix is CACHE_STAGE_INSTALL or
+   CACHE_STAGE_UNINSTALL) and queue a PendingFileRenameOperations swap, which
+   smss applies at the next boot BEFORE WFP starts.
 
    Returns TRUE if the cached copy now holds the new file, FALSE if it can
    only be updated at the next boot. Either way system32's copy is swapped
-   live (CommitSystemFile): this installation's catalog makes WFP accept the
-   new file, its watcher is stopped for the session, and at the restart the
+   live (CommitSystemFile): WFP lets the announced change pass (WfpAllow), this
+   installation's catalog makes it accept the new file, and at the restart the
    queued move puts the new file in the cache before WFP starts. */
-static BOOL UpdateDllCacheStagedIn(const WCHAR *srcNew, const WCHAR *sysName, const WCHAR *stageDir)
+static BOOL UpdateDllCache(const WCHAR *srcNew, const WCHAR *sysName, const char *stageSuffix)
 {
-    static WCHAR cacheDir[520], cache[520], cstage[520];
+    static WCHAR cache[520], stageFolder[520], cstage[520];
     ULONG p;
-    PathJoin(cacheDir, g_sysDir, L"dllcache");
-    PathJoin(cache, cacheDir, sysName);
+    WfpCachePath(cache, sysName);
     if (!FileExists(cache)) return TRUE;            /* not WFP-cached: nothing to do */
     WfpAllow(cache);                                /* WFP also guards its cache     */
     SetFileAttributesW(cache, FILE_ATTRIBUTE_NORMAL);
     if (CopyFileDurably(srcNew, cache, FALSE)) return TRUE;   /* overwrote the cache now */
 
     /* Locked by WFP (ntdll/kernel32): WFP keeps these two cache copies open AND
-       blocks creating files inside the dllcache folder, so stage the augmented
-       file OUTSIDE dllcache (under the install directory) and pending-rename it
-       INTO the cache at the next boot -- before WFP starts, when the cache copy is
-       no longer held. */
-    PathJoin(cstage, stageDir, sysName);            /* <stage dir>\<name>            */
-    p = WLen(cstage); WAppendAscii(cstage, &p, ".cachenew");
+       blocks creating files inside the dllcache folder, so stage the new file
+       OUTSIDE dllcache and pending-rename it INTO the cache at the next boot --
+       before WFP starts, when the cache copy is no longer held. */
+    WfpCacheStageFolder(stageFolder);
+    PathJoin(cstage, stageFolder, sysName);
+    p = WLen(cstage); WAppendAscii(cstage, &p, stageSuffix);
     if (PendingRenameQueuedFrom(cstage)) {
         /* An earlier run queued this move and the restart has not happened yet:
            refresh what it will move, queue nothing more. */
@@ -1568,13 +1597,6 @@ static BOOL UpdateDllCacheStagedIn(const WCHAR *srcNew, const WCHAR *sysName, co
         TrustLog("dllcache: FAILED to stage/schedule boot-swap for locked cache");
     }
     return FALSE;                                   /* cache updated only at boot    */
-}
-
-/* The installer's case: a locked cache copy's replacement waits in the
-   install directory. */
-static BOOL UpdateDllCache(const WCHAR *srcNew, const WCHAR *sysName)
-{
-    return UpdateDllCacheStagedIn(srcNew, sysName, g_installDir);
 }
 
 /* An installer's PE image check: is this file a plausible executable image
@@ -1728,9 +1750,8 @@ static BOOL KeepValidBackup(const WCHAR *systemPath, const WCHAR *backupPath, co
    kernel32.dll as for any DLL; running processes keep the images they have,
    and new ones too until the restart (the KnownDLLs sections and the kernel's
    own ntdll section are made at boot), so the new files take effect together
-   at the restart. Windows File Protection accepts them -- this installation's
-   catalog lists them (Section 10d) -- and its watcher is stopped for this
-   session first (WfpStopWatcher).
+   at the restart. Windows File Protection accepts them: this installation's
+   catalog lists them (Sections 6b and 10d).
 
    Earlier versions deferred the system32 swap of a file whose cache copy WFP
    holds open to the restart, as "rename the target aside, move the staged
@@ -1757,7 +1778,7 @@ static BOOL CommitSystemFile(const WCHAR *source, const WCHAR *sysName)
 {
     static WCHAR dstSys[520];
     PathJoin(dstSys, g_sysDir, sysName);
-    UpdateDllCache(source, sysName);            /* now, or one queued move at the restart */
+    UpdateDllCache(source, sysName, CACHE_STAGE_INSTALL);   /* now, or one queued move at the restart */
     if (!CommitReplacement(dstSys)) {
         DiscardReplacement(dstSys);
         return FALSE;
@@ -1822,6 +1843,49 @@ static LONG RegDeleteKeyTree(HKEY root, const WCHAR *subKey)
     return RegDeleteKeyW(root, subKey);
 }
 
+/* Copy everything in one open registry key into another: its values and, with
+   everything below them, its subkeys (RegCopyTree arrived with Windows Vista).
+   FALSE when something could not be read or written. */
+static BOOL RegCopyKeyTree(HKEY source, HKEY target)
+{
+    DWORD subkeyCount = 0, valueCount = 0, longestName = 0, longestData = 0, index;
+    DWORD nameBytes, dataBytes;
+    BYTE *buffer;
+    BOOL ok = TRUE;
+
+    if (RegQueryInfoKeyW(source, 0, 0, 0, &subkeyCount, 0, 0, &valueCount, &longestName, &longestData, 0, 0) !=
+        ERROR_SUCCESS)
+        return FALSE;
+    nameBytes = (longestName + 1) * sizeof(WCHAR);
+    dataBytes = longestData;
+    buffer = (BYTE *)VirtualAlloc(0, nameBytes + dataBytes + 1, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (buffer == 0) return FALSE;
+    for (index = 0; index < valueCount; index++) {
+        DWORD nameLength = longestName + 1, dataLength = dataBytes, type;
+        WCHAR *name = (WCHAR *)buffer;
+        BYTE *data = buffer + nameBytes;
+        if (RegEnumValueW(source, index, name, &nameLength, 0, &type, data, &dataLength) != ERROR_SUCCESS ||
+            RegSetValueExW(target, name, 0, type, data, dataLength) != ERROR_SUCCESS)
+            ok = FALSE;
+    }
+    VirtualFree(buffer, 0, MEM_RELEASE);
+
+    for (index = 0; index < subkeyCount; index++) {
+        WCHAR name[256];                                     /* a key's name has at most 255 characters */
+        DWORD nameLength = sizeof(name) / sizeof(name[0]), disposition;
+        HKEY from = 0, to = 0;
+        if (RegEnumKeyExW(source, index, name, &nameLength, 0, 0, 0, 0) != ERROR_SUCCESS ||
+            RegOpenKeyExW(source, name, 0, KEY_READ, &from) != ERROR_SUCCESS ||
+            RegCreateKeyExW(target, name, 0, 0, REG_OPTION_NON_VOLATILE, KEY_WRITE, 0, &to, &disposition) !=
+                ERROR_SUCCESS ||
+            !RegCopyKeyTree(from, to))
+            ok = FALSE;
+        if (from) RegCloseKey(from);
+        if (to) RegCloseKey(to);
+    }
+    return ok;
+}
+
 /* Windows File Protection and the swaps -- what the installer does, and what it
    no longer does.
 
@@ -1834,29 +1898,38 @@ static LONG RegDeleteKeyTree(HKEY root, const WCHAR *subKey)
    kernel debugger is attached -- so it is no longer written, and the uninstall
    gives the value back Windows' default (RestoreWfpSettings, Section 12).
 
-   What does work is per-session and per-file: WfpStopWatcher() halts WFP's
-   watcher for this session before the KnownDLL swaps (SfcFileException alone
-   was not enough for them in testing), WfpAllow() accepts each change, and the
-   per-installation catalog (Section 10d) makes WFP accept the augmented files
-   for good, at every later boot. */
+   What does work is a catalog (Section 6b): WFP then knows the new files, now
+   and at every later boot. WfpAllow() spares it the look at each of the changes
+   the installer makes itself.
+
+   (Earlier versions also called sfc.dll's SfcTerminateWatcherThread to stop
+   WFP's watcher for the session. It never did: the watcher runs in winlogon,
+   and the function ends the one of the process that calls it, which has
+   none.) */
 
 /*===========================================================================
-  Section 6b -- Windows File Protection trust via a signed catalog.
+  Section 6b -- Windows File Protection's trust, by a signed catalog.
 
-  On a clean Windows 2000 SP4 image WFP restores any protected system file whose
-  Authenticode hash is not found in an installed, trusted catalog -- which is why
-  a live swap of ntdll/kernel32/... reverts to stock moments later. (A swap
-  queued for the restart never even happens: the Session Manager refuses it
-  unless that boot is allowed protected renames -- AllowProtectedBootRenames.)
-  Rather than fight WFP file by file, ExWrapper does exactly what a Microsoft
-  service pack or rollup does: it ships a catalog listing the augmented DLLs'
-  Authenticode hashes, signed by a certificate it anchors in the machine's
-  trusted root, installs both, and then lets the ordinary replacement land every
-  augmented DLL -- INCLUDING ntdll -- with WFP accepting the result as genuine.
+  Windows File Protection knows a protected system file by its Authenticode
+  hash, which has to be in an installed catalog somebody trusted has signed. A
+  protected file it knows is in good hands: when something damages it, WFP puts
+  the copy from its cache back. One it does not know is a stranger: it is
+  replaced by the cache's copy, and when that is a stranger, too, Windows asks
+  for its CD.
 
-  The certificate and the catalog are both embedded in this binary (see
-  exwrap_trust.h), so installation needs nothing from the setup media and makes
-  no assumption about the system drive or the Windows directory name.
+  So ExWrapper does what a Microsoft service pack does: it installs a catalog
+  of all protected files it replaces -- the system DLLs augmented on this
+  machine, Windows Installer 4.5, MSXML 3.0 and the Windows Media DRM client --
+  before the first one is replaced. The catalog is made and signed on this
+  machine, for this one installation, under a root certificate of its own
+  (Section 10d, exlocaltrust.c); nobody can sign anything else with it, for its
+  private keys are gone before it is installed. Then the installer asks WFP's
+  own question about every one of the files (exwfpverdict.c), and
+  wfptrust.log says which one it would not accept, and why.
+
+  (A protected file whose replacement waits for the restart is another matter:
+  the Session Manager refuses it unless that boot is allowed protected renames,
+  see AllowProtectedBootRenames.)
 ===========================================================================*/
 
 /* CERT_CERT_PROP_ID is the serialized-store property that carries a DER
@@ -1912,9 +1985,8 @@ static void TrustLogError(const char *msg, DWORD error)
 /* Add a root certificate (DER; its SHA-1 thumbprint as upper-case hex, the name
    the store files it under) to the machine's trusted ROOT store via the proper
    crypt32 API, so a catalog's signature chains to a trusted root. Falls back to a
-   hand-written registry blob only if crypt32 cannot be used. Used for the
-   build's root (embedded) and for this installation's own (exlocaltrust.c).
-   Returns TRUE on success. */
+   hand-written registry blob only if crypt32 cannot be used. Returns TRUE on
+   success. */
 static BOOL InstallRootCertificate(const BYTE *certificate, DWORD certificateBytes, const WCHAR *thumbprint)
 {
     HANDLE crypt32;
@@ -1987,8 +2059,7 @@ static BOOL WriteWholeFile(const WCHAR *path, const unsigned char *data, DWORD l
 }
 
 /* Install a catalog (its bytes, and the name it gets in the store) into the
-   Windows 2000 catalog store so WFP trusts the hashes it lists -- the build's
-   embedded catalog (exwrap.cat) or this installation's own (exwrapsys.cat).
+   Windows 2000 catalog store so WFP trusts the hashes it lists.
 
    The catalog is first written to a STAGING path (under the install directory),
    then registered with CryptCATAdminAddCatalog, which copies it INTO the CatRoot
@@ -2056,21 +2127,15 @@ static BOOL InstallCatalogBytes(const BYTE *catalog, DWORD catalogBytes, const W
     return TRUE;
 }
 
-/* The catalog names in the store: the build's (files whose hashes are known
-   when the package is built: the Windows Installer 4.5 binaries) and this
-   installation's (the system DLLs augmented on this machine, Section 10d). */
-static const WCHAR kBuildCatalogName[]   = L"exwrap.cat";
+/* This installation's catalog in the store. */
 static const WCHAR kMachineCatalogName[] = L"exwrapsys.cat";
 
-/* Install the build's trust certificate and catalog together; it must run
-   before the files it covers are replaced. Logs a single pass/fail line. */
-static void InstallWfpTrust(void)
-{
-    BOOL ok = InstallRootCertificate(kExwrapCertDer, kExwrapCertDer_len, kExwrapCertThumb);
-    ok = InstallCatalogBytes(kExwrapCatalog, kExwrapCatalog_len, kBuildCatalogName) && ok;
-    LogResult(EX_STR_V_WFPTRUST, ok);
-    if (!ok) g_problems++;
-}
+/* Until December 2026 the package brought a second catalog, for Windows
+   Installer 4.5, and with it the root certificate of the build, whose private
+   key existed. Both go: with the first installation of this version, and with
+   the uninstall. */
+static const WCHAR kEarlierBuildCatalogName[]    = L"exwrap.cat";
+static const WCHAR kEarlierBuildRootThumbprint[] = L"88420F2EDD491C5C638059EBDEDC6697C3177F04";
 
 /* Remove a root certificate from the machine's ROOT store by its thumbprint
    (its key's only value is "Blob", so the key has no subkeys and RegDeleteKeyW
@@ -2100,16 +2165,24 @@ static void RemoveCatalogFile(const WCHAR *catalogName)
 /* Forward declaration: the install record's string reader (defined below). */
 static BOOL RegGetExWrapperSz(const WCHAR *name, WCHAR *out, DWORD cchOut);
 
-/* Reverse the install's WFP trust: both catalogs, the build's root and this
-   installation's root (its thumbprint is in the install record, "SysAugRoot").
-   Called from the uninstaller before the record is deleted. Best-effort. */
+static void RemoveEarlierBuildTrust(void)
+{
+    static WCHAR staged[520];
+    RemoveCatalogFile(kEarlierBuildCatalogName);
+    RemoveRootCertificate(kEarlierBuildRootThumbprint);
+    PathJoin(staged, g_installDir, kEarlierBuildCatalogName);
+    DeleteFileW(staged);                                    /* InstallCatalogBytes' own copy */
+}
+
+/* Reverse the install's WFP trust: the catalog and the root certificate (its
+   thumbprint is in the install record, "SysAugRoot"). Called from the
+   uninstaller before the record is deleted. Best-effort. */
 static void RemoveWfpTrust(void)
 {
     static WCHAR machineRoot[64];
-    RemoveCatalogFile(kBuildCatalogName);
     RemoveCatalogFile(kMachineCatalogName);
-    RemoveRootCertificate(kExwrapCertThumb);
     if (RegGetExWrapperSz(L"SysAugRoot", machineRoot, 64)) RemoveRootCertificate(machineRoot);
+    RemoveEarlierBuildTrust();
 }
 
 /* Read a REG_SZ from HKLM\SOFTWARE\ExWrapper into out (empty string if absent). */
@@ -2718,17 +2791,20 @@ static void RemoveSideBySideAssemblies(void)
       the Format SDK needs: After Effects CS4's Windows Media importer, Adobe
       Media Encoder's WMV exporter, editors and games of the Windows XP era.
       It is installed, registered and removed as ONE unit, the way Windows
-      XP's wmfsdk.inf sets it up ("The Windows Media Format runtime" below).
+      XP's wmfsdk.inf sets it up ("The Windows Media Format runtime" below);
+    * MSXML 6.0 (msxml6.dll, msxml6r.dll), which the setup of Office 2010
+      asks for before anything else, and MSXML 3.0 at Windows XP SP3's level
+      ("MSXML, the XML parser" below).
   tools/xp_system_payload.py takes such files from the user's own Windows XP
   SP3 media into the media's xpsys\ folder; this step puts each into system32
   under its own name. (Checked against a stock Windows 2000 SP4: none of them
   is there, none is in Windows File Protection's list (sfcfiles.dll) -- but
-  the Windows Media DRM client's drmclien.dll and drmstor.dll, Windows 2000's
-  own, which Section 10d replaces --, and every other function their XP SP3
-  copies import exists in Windows 2000 with Internet Explorer 6 SP1 -- but
-  for credui.dll's delay-loaded secur32!SetContextAttributesW, which it calls
-  only for a caller's own SSPI context, a parameter Windows XP documents as
-  reserved.)
+  the Windows Media DRM client's drmclien.dll and drmstor.dll and MSXML 3.0's
+  msxml3.dll, Windows 2000's own, which Section 10d replaces --, and every
+  other function their XP SP3 copies import exists in Windows 2000 with
+  Internet Explorer 6 SP1 -- but for credui.dll's delay-loaded
+  secur32!SetContextAttributesW, which it calls only for a caller's own SSPI
+  context, a parameter Windows XP documents as reserved.)
 
   msvcp60.dll is also the classic SHARED runtime: many programs' installers
   put their own copy into system32. ExWrapper follows the convention every
@@ -2767,7 +2843,7 @@ static void RemoveSideBySideAssemblies(void)
   name another program registered is left alone. The uninstaller removes the
   recorded ones -- only while they still are as ExWrapper wrote them.
 ===========================================================================*/
-#define XPSYS_MAX_FILES 48               /* the payload carries 37 files today */
+#define XPSYS_MAX_FILES 48               /* the payload carries 40 files today */
 
 static const WCHAR kSharedDllsKey[] =
     L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\SharedDLLs";
@@ -2905,6 +2981,7 @@ static BOOL InstallSharedFile(const WCHAR *sourcePath, const WCHAR *targetPath, 
       its classes (the thread manager, the input processor profiles, the
       category and display-attribute managers, the language bar managers)
       and its text-service categories under HKLM\SOFTWARE\Microsoft\CTF;
+    * msxml6.dll, MSXML 6.0 (syssetup.inf's RegisterDlls, too);
     * the Windows Media Format runtime, as wmfsdk.inf registers it (from
       RunOnce, after the restart, in this order): the network manager, each
       codec -- whose DllRegisterServer registers it with the DMO runtime
@@ -2942,6 +3019,7 @@ typedef struct _XP_COM_SERVER {
 
 static const XP_COM_SERVER kXpComServers[] = {
     { L"msctf.dll",    FALSE },
+    { L"msxml6.dll",   FALSE },
     /* the Windows Media Format runtime, in wmfsdk.inf's order */
     { L"wmnetmgr.dll", FALSE },
     { L"wmvdmod.dll",  FALSE },
@@ -3103,6 +3181,9 @@ static BOOL XpSystemFileWillGo(const WCHAR *name, const WCHAR *countedVersion)
     return SharedDllGetCount(path, &count) && count == 1 && XpSystemFileIsCountedVersion(path, countedVersion);
 }
 
+/* Defined with "MSXML, the XML parser" below. */
+static void AfterXpComServerKept(const WCHAR *name);
+
 /* Give back ExWrapper's reference to system32\name and remove the file when no
    other program uses it (at the next restart when it is in use) and it is
    still the version ExWrapper counted (countedVersion; an empty text -- a
@@ -3115,8 +3196,11 @@ static void ReleaseXpSystemFile(const WCHAR *name, const WCHAR *countedVersion, 
 {
     static WCHAR path[520];
     PathJoin(path, g_sysDir, name);
-    if (!SharedDllReleaseReference(path)) return;          /* another program uses it: kept */
-    if (!XpSystemFileIsCountedVersion(path, countedVersion)) return;   /* replaced since: kept */
+    if (!SharedDllReleaseReference(path) ||                 /* another program uses it, */
+        !XpSystemFileIsCountedVersion(path, countedVersion)) {   /* or has replaced it: kept */
+        AfterXpComServerKept(name);
+        return;
+    }
     if (unregister && IsXpComServerFile(name)) UnregisterXpComServer(name);
     SetFileAttributesW(path, FILE_ATTRIBUTE_NORMAL);
     if (!DeleteFileW(path)) ScheduleDelete(path);
@@ -3128,6 +3212,229 @@ static BOOL IsDirect3DRuntimeFile(const WCHAR *name)
 {
     return WSameFileName(name, L"d3d9.dll") || WSameFileName(name, L"d3d8.dll") ||
            WSameFileName(name, L"d3d8thk.dll");
+}
+
+/*---------------------------------------------------------------------------
+  MSXML, the XML parser.
+
+  The first thing the setup of Office 2010 does is to make an XML document of
+  MSXML 6.0. Without it the setup ends: "This product installation requires
+  that MSXML version 6.10.1129.0 be installed on your computer". SharePoint
+  Workspace, one of Office's programs, sets a property of its MSXML 3.0
+  documents (MaxElementDepth) that Windows 2000's MSXML 3.0 does not know, and
+  cannot make an account. Every Windows XP SP3 has both, and so has Windows
+  2000 now:
+    * MSXML 6.0 -- msxml6.dll 6.20 (Service Pack 2) with its texts in
+      msxml6r.dll -- is new to Windows 2000: two shared files like those above,
+      registered as Windows XP's setup registers them. A copy somebody has put
+      there already, by hand or with Microsoft's own package for Windows 2000
+      (msxml6.msi), is kept, or updated when it is older, and stays after the
+      uninstall;
+    * MSXML 3.0 -- msxml3.dll 8.90 (Service Pack 9) -- takes the place of
+      Windows 2000's own 8.50 (Service Pack 5), a protected file: as a service
+      pack replaces one, like the Windows Media DRM client below (Section 10d).
+      A newer one stays, from an update for Windows 2000 for instance.
+      Its texts stay in any case: msxml3r.dll is the same version in both
+      systems, message by message, and Windows 2000's speaks the machine's
+      language.
+  Both import nothing but what Windows 2000 SP4 itself exports. They work, and
+  are registered, at once, without the restart.
+
+  Windows XP's setup also writes HKLM\SOFTWARE\Microsoft\MSXML60\Setup, by
+  which Microsoft's package for MSXML 6.0 knows that Windows itself has it and
+  that it may not touch it. Here it may: nothing is written there.
+
+  The registration of MSXML 3.0 also makes Internet Explorer the program for
+  .xml and .xsl files. Windows XP's deletes these file types first, with every
+  command, icon handler and association other programs have added to them, and
+  so does its unregistration. Windows XP runs it on a system nobody has worked
+  with yet; here it would take away what the user and the programs have set. So
+  the file types are kept aside while MSXML 3.0 is registered, unregistered and
+  registered again, and put back as they were.
+
+  The versions of MSXML count their registrations, each its own and all
+  together, to know whether another version still needs what they share. Every
+  registration adds one; an unregistration takes the version away, however often
+  it was registered. The numbers are to say what is there: one MSXML 3.0 takes
+  the place of the other, none is added; MSXML 6.0 is one more, but not again
+  with every update of ExWrapper.
+---------------------------------------------------------------------------*/
+static const WCHAR kMsxml3[] = L"msxml3.dll";
+static const WCHAR kMsxml6[] = L"msxml6.dll";
+static const WCHAR *const kXmlFileTypes[] = { L".xml", L"xmlfile", L".xsl", L"xslfile" };
+#define XML_FILE_TYPE_COUNT (sizeof(kXmlFileTypes) / sizeof(kXmlFileTypes[0]))
+
+/* Where file types are: the machine's, and the user's own, which come first. */
+static const struct { HKEY Root; const WCHAR *Classes; const WCHAR *KeptAs; } kFileTypePlaces[] = {
+    { HKEY_LOCAL_MACHINE, L"SOFTWARE\\Classes", L"Machine" },
+    { HKEY_CURRENT_USER,  L"Software\\Classes", L"User" }
+};
+#define FILE_TYPE_PLACE_COUNT (sizeof(kFileTypePlaces) / sizeof(kFileTypePlaces[0]))
+
+static const WCHAR kKeptXmlTypes[]   = L"SOFTWARE\\ExWrapper\\KeptXmlTypes";    /* only while it is needed */
+static const WCHAR kKeptCompletely[] = L"Complete";
+static const WCHAR kMsxmlVersionsKey[] =
+    L"SOFTWARE\\Classes\\CLSID\\{2933BF90-7B36-11D2-B20E-00C04F983E60}\\SideBySide";
+static const WCHAR kMsxml3Registrations[]   = L"Version30RefCount";
+static const WCHAR kMsxml6Registrations[]   = L"Version60RefCount";
+static const WCHAR kMsxmlAllRegistrations[] = L"RefCount";
+
+/* What only Windows XP's MSXML 3.0 describes in its type library, and its
+   unregistration leaves behind: IXMLDOMDocument3, IXMLDOMParseError2,
+   IXMLDOMParseErrorCollection, IMXXMLFilter and IXMLDocument2. */
+static const WCHAR *const kXpMsxml3Interfaces[] = {
+    L"{2933BF96-7B36-11D2-B20E-00C04F983E60}", L"{3EFAA428-272F-11D2-836F-0000F87A7782}",
+    L"{3EFAA429-272F-11D2-836F-0000F87A7782}", L"{C90352F7-643C-4FBC-BB23-E996EB2D51FD}",
+    L"{2B8DE2FE-8D2D-11D1-B2FC-00C04FD915A9}"
+};
+static const WCHAR kMsxmlTypeLibrary[] = L"{F5078F18-C551-11D3-89B9-0000F81FE221}";
+
+/* <place's classes>\<type>, or its kept copy. */
+static void XmlTypeKey(WCHAR *key, unsigned int place, unsigned int type, BOOL kept)
+{
+    ULONG p = 0;
+    WAppend(key, &p, kept ? kKeptXmlTypes : kFileTypePlaces[place].Classes);
+    if (kept) { WAppendAscii(key, &p, "\\"); WAppend(key, &p, kFileTypePlaces[place].KeptAs); }
+    WAppendAscii(key, &p, "\\");
+    WAppend(key, &p, kXmlFileTypes[type]);
+}
+
+/* Copy root\source to root\target, which is made anew. FALSE when there is no source, or not all of it could
+   be copied. */
+static BOOL CopyKeyTreeTo(HKEY sourceRoot, const WCHAR *source, HKEY targetRoot, const WCHAR *target)
+{
+    HKEY from, to;
+    DWORD disposition;
+    BOOL ok = FALSE;
+    if (RegOpenKeyExW(sourceRoot, source, 0, KEY_READ, &from) != ERROR_SUCCESS) return FALSE;
+    RegDeleteKeyTree(targetRoot, target);
+    if (RegCreateKeyExW(targetRoot, target, 0, 0, REG_OPTION_NON_VOLATILE, KEY_WRITE, 0, &to, &disposition) ==
+        ERROR_SUCCESS) {
+        ok = RegCopyKeyTree(from, to);
+        RegCloseKey(to);
+    }
+    RegCloseKey(from);
+    return ok;
+}
+
+/* A number in an open key; FALSE when there is none. */
+static BOOL ReadKeyDword(HKEY key, const WCHAR *name, DWORD *number)
+{
+    DWORD type = 0, size = sizeof(*number);
+    return RegQueryValueExW(key, name, 0, &type, (BYTE *)number, &size) == ERROR_SUCCESS && type == REG_DWORD;
+}
+
+/* How often one version of MSXML is registered (`version`: kMsxml3Registrations, kMsxml6Registrations); FALSE when
+   nothing says so. */
+static BOOL ReadMsxmlRegistrations(const WCHAR *version, DWORD *registrations)
+{
+    HKEY versions;
+    BOOL found;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, kMsxmlVersionsKey, 0, KEY_READ, &versions) != ERROR_SUCCESS) return FALSE;
+    found = ReadKeyDword(versions, version, registrations);
+    RegCloseKey(versions);
+    return found;
+}
+
+/* Correct it; the number for all versions changes with it. */
+static void WriteMsxmlRegistrations(const WCHAR *version, DWORD registrations)
+{
+    HKEY versions;
+    DWORD now, all;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, kMsxmlVersionsKey, 0, KEY_READ | KEY_WRITE, &versions) != ERROR_SUCCESS) return;
+    if (ReadKeyDword(versions, version, &now) && ReadKeyDword(versions, kMsxmlAllRegistrations, &all)) {
+        RegSetDword(versions, version, registrations);
+        RegSetDword(versions, kMsxmlAllRegistrations, all - now + registrations);
+    }
+    RegCloseKey(versions);
+}
+
+/* ExWrapper's registration of a server that stays for another program: MSXML 6.0 has counted it. */
+static void AfterXpComServerKept(const WCHAR *name)
+{
+    DWORD registrations;
+    if (WSameFileName(name, kMsxml6) && ReadMsxmlRegistrations(kMsxml6Registrations, &registrations) && registrations > 1)
+        WriteMsxmlRegistrations(kMsxml6Registrations, registrations - 1);
+}
+
+/* Are the file types kept, all of them? */
+static BOOL XmlFileTypesAreKept(void)
+{
+    HKEY store;
+    DWORD isComplete = 0;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, kKeptXmlTypes, 0, KEY_READ, &store) != ERROR_SUCCESS) return FALSE;
+    if (!ReadKeyDword(store, kKeptCompletely, &isComplete)) isComplete = 0;
+    RegCloseKey(store);
+    return isComplete != 0;
+}
+
+/* Before MSXML 3.0 is registered or unregistered. What an interrupted run has
+   kept, completely, is how things were before it: that stays. */
+static void KeepXmlFileTypes(void)
+{
+    static WCHAR key[300], kept[300];
+    HKEY store;
+    DWORD registrations;
+    unsigned int place, type;
+    if (XmlFileTypesAreKept()) return;
+    RegDeleteKeyTree(HKEY_LOCAL_MACHINE, kKeptXmlTypes);
+    if (!OpenHklmWrite(kKeptXmlTypes, &store)) return;
+    for (place = 0; place < FILE_TYPE_PLACE_COUNT; place++) {
+        for (type = 0; type < XML_FILE_TYPE_COUNT; type++) {
+            XmlTypeKey(key, place, type, FALSE);
+            XmlTypeKey(kept, place, type, TRUE);
+            /* A copy that is not whole must never take the place of the original. */
+            if (!CopyKeyTreeTo(kFileTypePlaces[place].Root, key, HKEY_LOCAL_MACHINE, kept))
+                RegDeleteKeyTree(HKEY_LOCAL_MACHINE, kept);
+        }
+    }
+    if (ReadMsxmlRegistrations(kMsxml3Registrations, &registrations))
+        RegSetDword(store, kMsxml3Registrations, registrations);
+    RegSetDword(store, kKeptCompletely, 1);
+    RegCloseKey(store);
+}
+
+/* Once the right MSXML 3.0 is registered again. */
+static void RestoreXmlFileTypes(void)
+{
+    static WCHAR key[300], kept[300];
+    HKEY store;
+    DWORD registrations;
+    unsigned int place, type;
+    if (!XmlFileTypesAreKept() ||
+        RegOpenKeyExW(HKEY_LOCAL_MACHINE, kKeptXmlTypes, 0, KEY_READ, &store) != ERROR_SUCCESS)
+        return;
+    for (place = 0; place < FILE_TYPE_PLACE_COUNT; place++) {
+        for (type = 0; type < XML_FILE_TYPE_COUNT; type++) {
+            XmlTypeKey(key, place, type, FALSE);
+            XmlTypeKey(kept, place, type, TRUE);
+            CopyKeyTreeTo(HKEY_LOCAL_MACHINE, kept, kFileTypePlaces[place].Root, key);
+        }
+    }
+    if (ReadKeyDword(store, kMsxml3Registrations, &registrations))
+        WriteMsxmlRegistrations(kMsxml3Registrations, registrations);
+    RegCloseKey(store);
+    RegDeleteKeyTree(HKEY_LOCAL_MACHINE, kKeptXmlTypes);
+}
+
+/* Uninstall, once Windows 2000's MSXML 3.0 has registered its own type library again: the interfaces it does
+   not have. One that belongs to another version of MSXML by now stays. */
+static void RemoveXpMsxml3Interfaces(void)
+{
+    static WCHAR interfaceKey[200], library[80], version[20];
+    unsigned int i;
+    for (i = 0; i < sizeof(kXpMsxml3Interfaces) / sizeof(kXpMsxml3Interfaces[0]); i++) {
+        ULONG p = 0, interfaceLength;
+        WAppendAscii(interfaceKey, &p, "SOFTWARE\\Classes\\Interface\\");
+        WAppend(interfaceKey, &p, kXpMsxml3Interfaces[i]);
+        interfaceLength = p;
+        WAppendAscii(interfaceKey, &p, "\\TypeLib");
+        if (!ReadHklmText(interfaceKey, L"", library, 80) || !WSameFileName(library, kMsxmlTypeLibrary) ||
+            !ReadHklmText(interfaceKey, L"Version", version, 20) || !WSameFileName(version, L"3.0"))
+            continue;
+        interfaceKey[interfaceLength] = 0;
+        RegDeleteKeyTree(HKEY_LOCAL_MACHINE, interfaceKey);
+    }
 }
 
 /*---------------------------------------------------------------------------
@@ -3180,8 +3487,9 @@ static const WCHAR *const kWindowsMediaFormatFiles[] = {
 static const WCHAR kWindowsMediaFormatSdk[] = L"wmvcore.dll";   /* the unit's sign */
 static const WCHAR kDmoRuntime[]            = L"msdmo.dll";
 
-/* Windows 2000's own files the runtime replaces (Section 10d). */
-static const WCHAR *const kXpProtectedReplacementFiles[] = { L"drmstor.dll", L"drmclien.dll" };
+/* Windows 2000's own files that give way to Windows XP's (Section 10d): the
+   Windows Media DRM client, with the runtime, and MSXML 3.0. */
+static const WCHAR *const kXpProtectedReplacementFiles[] = { L"drmstor.dll", L"drmclien.dll", kMsxml3 };
 #define XP_PROTECTED_REPLACEMENT_COUNT \
     (sizeof(kXpProtectedReplacementFiles) / sizeof(kXpProtectedReplacementFiles[0]))
 #define XP_PROTECTED_RUNONCE_PREFIX "ExWrapperRegisterWindows_"
@@ -3235,15 +3543,24 @@ static void ProtectedRegistrationRunOnceName(WCHAR *valueName, const WCHAR *name
     valueName[p] = 0;
 }
 
-/* Register system32\name with regsvr32 after the restart -- the restart that
-   puts a replacement in place, or Windows' own copy back. */
-static void ScheduleProtectedRegistration(const WCHAR *name)
+/* Register system32\name, which has just got Windows XP's copy or Windows' own
+   back: at once when it loads (MSXML 3.0 does), otherwise with regsvr32 after
+   the restart that gives it the system DLLs it needs. A copy this process has
+   loaded before would answer for the new one: that waits for the restart, too. */
+static void RegisterProtectedFile(const WCHAR *name)
 {
     static WCHAR path[520], command[1200], valueName[MAX_PATH];
+    BOOL isMsxml = WSameFileName(name, kMsxml3);
     PathJoin(path, g_sysDir, name);
     ProtectedRegistrationRunOnceName(valueName, name);
-    XpComServerRegistrationCommand(command, path, FALSE);
-    ScheduleRunOnceCommand(valueName, command);
+    if (isMsxml) KeepXmlFileTypes();
+    if (GetModuleHandleW(name) == 0 && CallComServerRegistration(path, TRUE)) {
+        WithdrawRunOnceCommand(valueName);                   /* an earlier one is not needed now */
+    } else {
+        XpComServerRegistrationCommand(command, path, FALSE);
+        ScheduleRunOnceCommand(valueName, command);
+    }
+    if (isMsxml) RestoreXmlFileTypes();
 }
 
 /*---------------------------------------------------------------------------
@@ -3864,18 +4181,19 @@ static void LogXpSystemFileLine(const WCHAR *name, const WCHAR *versionPath, BOO
     LogAppend(g_line);
 }
 
-/* A protected Windows 2000 file the payload replaces (the Windows Media DRM
-   client): noted for Section 10d while the Windows Media Format runtime is
-   ExWrapper's, when the payload's copy is newer than system32's -- or the
-   same version, put there by an earlier ExWrapper whose backup of Windows'
-   own copy is kept. Windows' own copy of the same or a newer version stays. */
+/* A protected Windows 2000 file the payload replaces (kXpProtectedReplacement-
+   Files): noted for Section 10d when the payload's copy is newer than
+   system32's -- or the same version, put there by an earlier ExWrapper whose
+   backup of Windows' own copy is kept. Windows' own copy of the same or a
+   newer version stays, and so does the Windows Media DRM client while the
+   Windows Media Format runtime is another program's. */
 static void NoteXpProtectedReplacement(const WCHAR *sourcePath, const WCHAR *name)
 {
     static WCHAR target[520], backup[520];
     XP_PROTECTED_REPLACEMENT *replacement;
     int comparison;
-    if (g_windowsMediaFormatIsAnotherPrograms || g_xpProtectedReplacementCount >= XP_PROTECTED_REPLACEMENT_COUNT)
-        return;
+    if (g_windowsMediaFormatIsAnotherPrograms && IsWindowsMediaFormatFile(name)) return;
+    if (g_xpProtectedReplacementCount >= XP_PROTECTED_REPLACEMENT_COUNT) return;
     PathJoin(target, g_sysDir, name);
     PathJoin(backup, g_backupDir, name);
     if (!FileExists(target)) return;                         /* every Windows 2000 has it */
@@ -4029,8 +4347,16 @@ static void InstallXpSystemFiles(HKEY record)
        and the Format SDK's lists of codecs are written as wmfsdk.inf writes
        them. */
     if (formatSdkIndex >= 0 && state.ComServerHeld[formatSdkIndex]) RecordWindowsMediaPriorState(record);
-    for (server = 0; server < XP_COM_SERVER_COUNT; server++)
-        if (state.ComServerHeld[server]) RegisterXpComServer(kXpComServers[server].Name);
+    for (server = 0; server < XP_COM_SERVER_COUNT; server++) {
+        const WCHAR *name = kXpComServers[server].Name;
+        DWORD registrations;
+        BOOL countsAlready;
+        if (!state.ComServerHeld[server]) continue;
+        countsAlready = WSameFileName(name, kMsxml6) && EarlierInstallHolds(&state, name) &&
+                        ReadMsxmlRegistrations(kMsxml6Registrations, &registrations);
+        RegisterXpComServer(name);
+        if (countsAlready) WriteMsxmlRegistrations(kMsxml6Registrations, registrations);
+    }
     if (formatSdkIndex >= 0 && state.ComServerHeld[formatSdkIndex]) {
         InstallWindowsMediaCodecLists(record);
     } else if (!g_windowsMediaFormatIsAnotherPrograms) {
@@ -4143,13 +4469,17 @@ static void RemoveXpSystemFiles(void)
        and user32 never move -- Windows keeps them at one address in every
        process -- so when one of them collides, the DLL in its way moves,
        provided it is one this installer writes;
-    2. Windows File Protection is made to trust the results: a catalog of
-       their hashes, signed under a root made for this one installation, whose
+    2. Windows File Protection is made to know the results (Section 6b): a
+       catalog of their hashes, and of every other protected file the package
+       replaces -- the payload's (Section 10c) and Windows Installer 4.5's
+       (Step 6) --, signed under a root made for this one installation, whose
        private keys are destroyed as soon as the catalog is signed
-       (exlocaltrust.c, excatalog.c). The root goes into the machine's ROOT
-       store (its thumbprint into the install record, "SysAugRoot", so the
-       uninstaller and the next upgrade remove exactly it), the catalog into
-       the catalog store as exwrapsys.cat;
+       (exlocaltrust.c, excatalog.c). What an earlier installation has put into
+       system32 is listed, too: should nothing be replaced this time, WFP still
+       knows what is there. The root goes into the machine's ROOT store (its
+       thumbprint into the install record, "SysAugRoot", so the uninstaller and
+       the next upgrade remove exactly it), the catalog into the catalog store
+       as exwrapsys.cat;
     3. the staged DLLs replace the system32 files as one set: every file is
        prepared first -- its original backed up, the new copy staged beside
        its target, both flushed to the disk -- and only when all are prepared
@@ -4199,9 +4529,6 @@ typedef struct _SYSAUG_IMAGE {
 } SYSAUG_IMAGE;
 
 static SYSAUG_DLL g_sysAugDlls[SYSAUG_MAX_DLLS];
-/* The hashes of this installation's catalog: the augmented DLLs and the
-   protected files the payload replaces (Section 10c). */
-static BYTE       g_sysAugHashes[(SYSAUG_MAX_DLLS + XP_PROTECTED_REPLACEMENT_COUNT) * EXCAT_SHA1_BYTES];
 static SYSAUG_IMAGE g_systemImages[SYSAUG_MAX_SYSTEM_IMAGES];
 static EXA_RANGE    g_systemImageRanges[SYSAUG_MAX_SYSTEM_IMAGES + 1];   /* + ExWrapper's block */
 static BOOL       g_sysAugComplete;   /* every recipe DLL augmented and trusted (verify line) */
@@ -4246,6 +4573,13 @@ static BOOL IsWindowsInstallerBinary(const WCHAR *fileName)
     int i;
     for (i = 0; i < MSI45_BINARY_COUNT; i++) if (WSameFileName(fileName, kMsiBins[i])) return TRUE;
     return FALSE;
+}
+
+/* The package's copy of one of them. */
+static void WindowsInstallerBinaryOnMedia(WCHAR *path, int binary)
+{
+    PathJoin(path, g_mediaDir, L"msi45");
+    PathJoin(path, path, kMsiBins[binary]);
 }
 
 /* Windows Installer registers itself after the restart, whichever version is in system32 then. */
@@ -4311,6 +4645,17 @@ static BOOL RecordedFingerprint(const WCHAR *fileName, BYTE *fingerprint)
         found = TRUE;
     RegCloseKey(key);
     return found;
+}
+
+/* Does system32 still hold the copy an earlier installation has put there in
+   the place of Windows' own? */
+static BOOL HoldsRecordedReplacement(const WCHAR *fileName)
+{
+    static WCHAR path[520];
+    BYTE recorded[EXCAT_SHA1_BYTES], present[EXCAT_SHA1_BYTES];
+    PathJoin(path, g_sysDir, fileName);
+    return RecordedFingerprint(fileName, recorded) && FileFingerprint(path, present) &&
+           SameBytes(present, recorded, EXCAT_SHA1_BYTES);
 }
 
 /* One line of the installer's diagnostic log (wfptrust.log):
@@ -4654,18 +4999,79 @@ static void PlaceAugmentedDlls(const WCHAR *stageDir, unsigned int dllCount)
     }
 }
 
-/* Step 1c: the Authenticode hash of one staged DLL, for this installation's
-   catalog. TRUE when computed. */
-static BOOL HashStagedDll(const SYSAUG_DLL *dll, const WCHAR *stageDir, BYTE *hash)
+/* Step 2: what this installation's catalog lists -- each file once as it will be
+   in system32 and, on an upgrade, once as it is there now. */
+#define CATALOG_MAX_MEMBERS (2 * (SYSAUG_MAX_DLLS + XP_PROTECTED_REPLACEMENT_COUNT + MSI45_BINARY_COUNT))
+
+typedef struct _CATALOG_MEMBER {
+    const WCHAR *Name;       /* the protected file's name */
+    WCHAR        Path[520];  /* where the bytes are that count */
+} CATALOG_MEMBER;
+
+static CATALOG_MEMBER g_catalogMembers[CATALOG_MAX_MEMBERS];
+static BYTE           g_catalogHashes[CATALOG_MAX_MEMBERS * EXCAT_SHA1_BYTES];
+static unsigned int   g_catalogMemberCount;
+static BOOL           g_catalogTrusted;      /* the catalog and its root are installed */
+
+/* `name` has to stay valid. FALSE, and a line in the log, when the file cannot be read. */
+static BOOL AddCatalogMember(const WCHAR *name, const WCHAR *path)
 {
-    static WCHAR stagePath[520];
-    PathJoin(stagePath, stageDir, dll->name);
-    return FileFingerprint(stagePath, hash);
+    if (g_catalogMemberCount >= CATALOG_MAX_MEMBERS ||
+        !FileFingerprint(path, g_catalogHashes + EXCAT_SHA1_BYTES * g_catalogMemberCount)) {
+        SysAugLog(name, "cannot be read for the catalog", 0);
+        return FALSE;
+    }
+    g_catalogMembers[g_catalogMemberCount].Name = name;
+    WCopy(g_catalogMembers[g_catalogMemberCount].Path, path);
+    g_catalogMemberCount++;
+    return TRUE;
 }
 
-/* Step 2: this installation's root and catalog for the staged DLLs, installed.
-   Replaces (after the new one is in) the root an earlier install made. */
-static BOOL InstallMachineTrust(HKEY record, unsigned int stagedCount)
+/* The copy that is in system32 now, when an earlier ExWrapper has put it there. */
+static void AddPresentCatalogMember(const WCHAR *name, BOOL isExWrappers)
+{
+    static WCHAR path[520];
+    if (!isExWrappers) return;
+    PathJoin(path, g_sysDir, name);
+    AddCatalogMember(name, path);
+}
+
+static void CollectCatalogMembers(const WCHAR *stageDir, unsigned int dllCount)
+{
+    static WCHAR path[520];
+    unsigned int i;
+
+    g_catalogMemberCount = 0;
+    /* What will be there: the augmented system DLLs ... */
+    for (i = 0; i < dllCount; i++) {
+        SYSAUG_DLL *dll = &g_sysAugDlls[i];
+        if (!dll->staged) continue;
+        PathJoin(path, stageDir, dll->name);
+        dll->staged = AddCatalogMember(dll->name, path);
+    }
+    /* ... Windows XP's copies of protected files the payload brings (Section 10c, "The Windows Media
+       Format runtime", "MSXML") ... */
+    for (i = 0; i < g_xpProtectedReplacementCount; i++)
+        g_xpProtectedReplacements[i].Hashed =
+            AddCatalogMember(g_xpProtectedReplacements[i].Name, g_xpProtectedReplacements[i].Source);
+    /* ... and Windows Installer 4.5 (Step 6). */
+    for (i = 0; i < MSI45_BINARY_COUNT; i++) {
+        WindowsInstallerBinaryOnMedia(path, (int)i);
+        if (FileExists(path)) AddCatalogMember(kMsiBins[i], path);
+    }
+
+    /* What an earlier installation has put there. It stays when this one cannot replace it, or brings
+       no file for it, and the catalog this one takes the place of is the only one that lists it. */
+    for (i = 0; i < dllCount; i++) AddPresentCatalogMember(g_sysAugDlls[i].name, g_sysAugDlls[i].wasAugmented);
+    for (i = 0; i < XP_PROTECTED_REPLACEMENT_COUNT; i++)
+        AddPresentCatalogMember(kXpProtectedReplacementFiles[i], HoldsRecordedReplacement(kXpProtectedReplacementFiles[i]));
+    for (i = 0; i < MSI45_BINARY_COUNT; i++)
+        AddPresentCatalogMember(kMsiBins[i], HoldsRecordedReplacement(kMsiBins[i]));
+}
+
+/* This installation's root and catalog, made and installed. Replaces (after the
+   new one is in) the root an earlier install made. */
+static BOOL InstallMachineTrust(HKEY record)
 {
     static EXLT_TRUST trust;
     static WCHAR thumbprint[2 * EXLT_THUMBPRINT_BYTES + 1], previous[64];
@@ -4674,7 +5080,7 @@ static BOOL InstallMachineTrust(HKEY record, unsigned int stagedCount)
 
     catalog = (BYTE *)VirtualAlloc(0, SYSAUG_CATALOG_BYTES, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (catalog == 0) return FALSE;
-    if (!ExLocalTrustBuild(g_sysAugHashes, stagedCount, catalog, SYSAUG_CATALOG_BYTES, &trust)) {
+    if (!ExLocalTrustBuild(g_catalogHashes, g_catalogMemberCount, catalog, SYSAUG_CATALOG_BYTES, &trust)) {
         SysAugLog(0, "this installation's trust could not be made", trust.detail);
     } else {
         SysAugLog(0, "this installation's root and catalog made", trust.detail);
@@ -4685,10 +5091,33 @@ static BOOL InstallMachineTrust(HKEY record, unsigned int stagedCount)
         if (ok) {
             if (record) RegSetSz(record, L"SysAugRoot", thumbprint);
             if (previous[0] && !WSameFileName(previous, thumbprint)) RemoveRootCertificate(previous);
+            RemoveEarlierBuildTrust();
+        } else {
+            RemoveRootCertificate(thumbprint);                /* a root without its catalog is of no use */
         }
     }
     VirtualFree(catalog, 0, MEM_RELEASE);
     return ok;
+}
+
+/* Ask Windows File Protection's own question about every file the catalog
+   lists. The log names each one it does not accept, with the reason
+   (wintrust.dll's error). */
+static BOOL WindowsFileProtectionAcceptsAll(void)
+{
+    BOOL acceptsAll = TRUE;
+    unsigned int i;
+    ExWfpForgetCatalog();                                     /* an earlier installation's */
+    for (i = 0; i < g_catalogMemberCount; i++) {
+        LONG verdict = ExWfpVerdict(g_catalogMembers[i].Path, g_catalogMembers[i].Name);
+        char reason[11];
+        if (verdict == 0) continue;
+        HexAddressText((EXA_UINT32)verdict, reason);
+        SysAugLog(g_catalogMembers[i].Name, "Windows File Protection would not accept it", reason);
+        acceptsAll = FALSE;
+    }
+    ExWfpForgetCatalog();
+    return acceptsAll;
 }
 
 /* Steps 1-3 (see the section header). Problems are counted, never hidden. */
@@ -4698,10 +5127,11 @@ static void AugmentSystemDlls(HKEY record)
     static char recipeName[64];
     BYTE *recipe = 0;
     DWORD recipeSize = 0;
-    unsigned int dllCount = 0, stagedCount = 0, replacedCount = 0, index, i;
+    unsigned int dllCount = 0, replacedCount = 0, index, i;
     BOOL trusted, allPrepared = TRUE;
 
     g_sysAugComplete = FALSE;
+    g_catalogTrusted = FALSE;
     PathJoin(recipePath, g_mediaDir, L"sysaug");
     PathJoin(recipePath, recipePath, L"sysdlls.recipe");
     if (!ReadFileData(recipePath, &recipe, &recipeSize)) {
@@ -4731,46 +5161,26 @@ static void AugmentSystemDlls(HKEY record)
     PlaceAugmentedDlls(stageDir, dllCount);
     Pump();
 
-    /* 1c. Their hashes, as they will be installed. */
-    for (i = 0; i < dllCount; i++) {
-        SYSAUG_DLL *dll = &g_sysAugDlls[i];
-        if (!dll->staged) continue;
-        if (HashStagedDll(dll, stageDir, g_sysAugHashes + EXCAT_SHA1_BYTES * stagedCount)) {
-            stagedCount++;
-        } else {
-            dll->staged = FALSE;
-            SysAugLog(dll->name, "cannot read the staged copy back", 0);
-        }
-    }
-
-    /* 1d. Windows XP's copies of the protected Windows 2000 files the payload
-       replaces -- the Windows Media DRM client (Section 10c, "The Windows
-       Media Format runtime") -- join the same catalog: the payload's files,
-       as they will be installed. */
-    for (i = 0; i < g_xpProtectedReplacementCount; i++) {
-        XP_PROTECTED_REPLACEMENT *replacement = &g_xpProtectedReplacements[i];
-        replacement->Hashed = FileFingerprint(replacement->Source, g_sysAugHashes + EXCAT_SHA1_BYTES * stagedCount);
-        if (replacement->Hashed) stagedCount++;
-        else SysAugLog(replacement->Name, "cannot read the payload's copy", 0);
-    }
-
-    /* 2. Make Windows File Protection trust exactly those files. */
-    trusted = stagedCount > 0 && InstallMachineTrust(record, stagedCount);
-    if (stagedCount > 0) {
-        LogResult(EX_STR_V_WFPTRUST_LOCAL, trusted);
-        if (!trusted) g_problems++;
+    /* 2. Make Windows File Protection know them, and every other protected file
+       the package replaces, before the first one is in place. That it would not
+       accept one after all is a problem to report, but no reason to stop: such
+       a file works, and only what happens to it later goes unseen. */
+    CollectCatalogMembers(stageDir, dllCount);
+    trusted = g_catalogMemberCount > 0 && InstallMachineTrust(record);
+    g_catalogTrusted = trusted;
+    if (g_catalogMemberCount > 0) {
+        BOOL accepted = trusted && WindowsFileProtectionAcceptsAll();
+        LogResult(EX_STR_V_WFPTRUST, accepted);
+        if (!accepted) g_problems++;
     }
 
     /* 3. Put them in place (the ordinary replacement) -- only with WFP's trust:
-       a protected file WFP does not accept would be "restored" from a cache
-       copy it does not accept either, and Windows would ask for its CD. Where
-       no trusted augmentation can be put in place, an earlier ExWrapper's
+       a protected file WFP does not know would be "restored" from a cache copy
+       it does not know either, and Windows would ask for its CD. Where no
+       trusted augmentation can be put in place, an earlier ExWrapper's
        augmentation goes too and Windows' own original comes back (Microsoft's
-       catalogs vouch for it), so the machine is always in a state WFP accepts.
-       WFP's watcher is halted for this session first (see the note above
-       Section 6b on what the installer does to WFP, and what it no longer
-       does). */
-    WfpStopWatcher();
+       catalogs vouch for it), so the machine is always in a state WFP
+       accepts. */
 
     /* 3a. Prepare the whole set -- every system DLL that has a trusted
        augmentation (or, where none could be made, an earlier ExWrapper's
@@ -4845,8 +5255,8 @@ static void AugmentSystemDlls(HKEY record)
     /* 3b. The protected files the payload replaces, committed with the set
        and only with the same trust. Each is recorded with its fingerprint --
        the uninstall puts Windows' own copy back only while system32 still
-       holds this very file (BackupStillApplies) -- and registered after the
-       restart that puts it in place, as Windows XP's wmp.inf registers it. */
+       holds this very file (BackupStillApplies) -- and registered, as Windows
+       XP's setup registers it (syssetup.inf, wmp.inf). */
     for (i = 0; i < g_xpProtectedReplacementCount; i++) {
         XP_PROTECTED_REPLACEMENT *replacement = &g_xpProtectedReplacements[i];
         BOOL ok = replacement->Prepared && CommitSystemFile(replacement->Source, replacement->Name);
@@ -4854,7 +5264,7 @@ static void AugmentSystemDlls(HKEY record)
             RecordInstalledFingerprint(record, replacement->Name, replacement->Source);
             if (record) RegRecordItem(record, "Replaced", (int)replacedCount, replacement->Name);
             replacedCount++;
-            ScheduleProtectedRegistration(replacement->Name);
+            RegisterProtectedFile(replacement->Name);
         }
         LogXpSystemFileLine(replacement->Name, replacement->Source, ok);
         if (!ok) g_problems++;
@@ -8091,6 +8501,26 @@ static void RemoveXpWmiNotes(void)
     for (index = 0; index < sizeof(emptiedKeys) / sizeof(emptiedKeys[0]); index++) RemoveKeyIfEmpty(emptiedKeys[index]);
 }
 
+/* The folder of WMI's logs as Windows 2000's setup has entered it. The WMI service has
+   made plain text of it, with a backslash at its end (modules/exwbem/exwbem_logfolder.c), as
+   Windows XP's providers do, too. A folder somebody has chosen stays: Windows 2000 reads both
+   forms. */
+static void RestoreLogFolderSetting(void)
+{
+    static const WCHAR settingsKey[] = L"SOFTWARE\\Microsoft\\WBEM\\CIMOM", valueName[] = L"Logging Directory";
+    static WCHAR folder[520], usualFolder[520];
+    ULONG length;
+    HKEY key;
+    if (!ReadHklmText(settingsKey, valueName, folder, 520)) return;
+    length = WLen(folder);
+    if (length == 0 || folder[length - 1] != L'\\') return;
+    folder[--length] = 0;
+    PathJoin(usualFolder, g_wbemDir, L"Logs");
+    if (!WSameFileName(folder, usualFolder) || !OpenHklmWrite(settingsKey, &key)) return;
+    RegSetValueExW(key, valueName, 0, REG_EXPAND_SZ, (const BYTE *)folder, (length + 1) * sizeof(WCHAR));
+    RegCloseKey(key);
+}
+
 /* Uninstall: the host and the files; WMI may still hold them, then they go at
    the restart. */
 static void RemoveXpWmi(void)
@@ -8108,6 +8538,7 @@ static void RemoveXpWmi(void)
     PathJoin(path, g_wbemDir, L"xp");
     if (DirExists(path) && !RemoveDirectoryW(path)) ScheduleDelete(path);    /* a file in it goes at the restart, and then it */
     RemoveXpWmiNotes();
+    RestoreLogFolderSetting();
     UnprotectDriverBlocks();
 }
 
@@ -8615,14 +9046,10 @@ static void DoInstall(void)
 
     /* ---- Step 2: the machine's own system DLLs, augmented -> system32 ---- */
     LogStr(EX_STR_STEP_SYSDLL);
-    /* Windows File Protection must TRUST every protected file before it is
-       replaced, or it restores the stock copy (the only mechanism that works for
-       ntdll on Windows 2000 SP4): the build's embedded root and catalog cover the
-       files known when the package was built (the Windows Installer 4.5
-       binaries, Step 6); the system DLLs augmented on this machine get their own
-       catalog and root, made here (Section 10d, which also stops the WFP watcher
-       for this session). */
-    InstallWfpTrust();
+    /* Windows File Protection must KNOW every protected file before it is
+       replaced, or it restores the stock copy: the catalog made here (Sections
+       6b and 10d) lists the augmented DLLs, the payload's protected files and
+       the Windows Installer 4.5 binaries of Step 6. */
     AugmentSystemDlls(rec);
     /* ... and Windows XP SP3's SHA-2 algorithms for crypt32, verified through
        the augmented advapi32's PROV_RSA_AES provider (Section 10e). */
@@ -8780,13 +9207,15 @@ static void DoInstall(void)
            rename-aside (CommitSystemFile, Section 5). They are not in use
            during setup (the Windows Installer service is stopped); the 4.5
            engine runs after the restart that activates the augmented system
-           DLLs it imports. */
+           DLLs it imports. Like those, they go in only with WFP's trust
+           (Step 2): without it system32 keeps Windows' own system DLLs, and
+           the 4.5 engine would not even load. */
         {
             BOOL present[MSI45_BINARY_COUNT];
             BOOL prepared[MSI45_BINARY_COUNT];
-            BOOL allPrepared = TRUE;
+            BOOL allPrepared = g_catalogTrusted;
             for (bi = 0; bi < MSI45_BINARY_COUNT; bi++) {
-                PathJoin(src, msiFolder, kMsiBins[bi]);
+                WindowsInstallerBinaryOnMedia(src, bi);
                 present[bi] = FileExists(src);
                 prepared[bi] = present[bi] && allPrepared && PrepareSystemFile(src, kMsiBins[bi]);
                 if (present[bi] && !prepared[bi]) allPrepared = FALSE;
@@ -8794,12 +9223,14 @@ static void DoInstall(void)
             if (!allPrepared) {
                 for (bi = 0; bi < MSI45_BINARY_COUNT; bi++)
                     if (prepared[bi]) DiscardSystemFile(kMsiBins[bi]);
-                TrustLog("msi45: a binary cannot be prepared (backup and staged copy); the in-box Windows Installer stays");
+                TrustLog(g_catalogTrusted
+                         ? "msi45: a binary cannot be prepared (backup and staged copy); the in-box Windows Installer stays"
+                         : "msi45: Windows File Protection does not know the binaries; the in-box Windows Installer stays");
             }
             for (bi = 0; bi < MSI45_BINARY_COUNT; bi++) {
                 BOOL ok;
                 if (!present[bi]) continue;
-                PathJoin(src, msiFolder, kMsiBins[bi]);
+                WindowsInstallerBinaryOnMedia(src, bi);
                 ok = allPrepared && CommitSystemFile(src, kMsiBins[bi]);
                 if (ok) RecordInstalledFingerprint(rec, kMsiBins[bi], src);
                 {
@@ -8996,8 +9427,8 @@ static void LogFileResult(const WCHAR *fileName, BOOL ok)
        fingerprint the install recorded (an install by an older ExWrapper,
        which recorded none, put Windows Installer 4.5 there: back it goes);
      * Windows XP's copy of a protected file the payload replaces (the
-       Windows Media DRM client): likewise the very file, by its recorded
-       fingerprint;
+       Windows Media DRM client, MSXML 3.0): likewise the very file, by its
+       recorded fingerprint;
      * any other file is Windows' own, put there after the install -- or there
        all along, when an augmentation failed and system32 kept the original
        the backup copies. It stays, whatever its version: Windows put it there
@@ -9059,22 +9490,21 @@ static BOOL BackupStillApplies(const WCHAR *fileName)
    cache copy that is still ExWrapper's augmentation becomes a copy of
    Windows' file in system32, so WFP can never "restore" an augmentation
    forwarding into modules this uninstall removes (now, or -- for the two
-   cache copies WFP holds open -- at the restart, staged in restoreDir). Any
-   other cache copy is Windows' own business and stays. */
-static void ReplaceAugmentedCacheCopy(const WCHAR *fileName, const WCHAR *restoreDir)
+   cache copies WFP holds open -- at the restart). Any other cache copy is
+   Windows' own business and stays. */
+static void ReplaceAugmentedCacheCopy(const WCHAR *fileName)
 {
-    static WCHAR cacheDir[520], cachePath[520], systemPath[520];
+    static WCHAR cachePath[520], systemPath[520];
     BYTE *image = 0;
     DWORD size = 0;
     BOOL augmented;
 
-    PathJoin(cacheDir, g_sysDir, L"dllcache");
-    PathJoin(cachePath, cacheDir, fileName);
+    WfpCachePath(cachePath, fileName);
     PathJoin(systemPath, g_sysDir, fileName);
     if (!ReadFileData(cachePath, &image, &size)) return;       /* not cached (or unreadable): nothing to do */
     augmented = ExAugmentIsAugmented(image, size) == 1;
     FreeFileData(image);
-    if (augmented) UpdateDllCacheStagedIn(systemPath, fileName, restoreDir);
+    if (augmented) UpdateDllCache(systemPath, fileName, CACHE_STAGE_UNINSTALL);
 }
 
 /* A backup that is not an executable image -- an install that crashed
@@ -9083,9 +9513,8 @@ static void ReplaceAugmentedCacheCopy(const WCHAR *fileName, const WCHAR *restor
    is a valid image and not ExWrapper's, the backup is made again from it. */
 static BOOL RepairBackupFromCache(const WCHAR *fileName, const WCHAR *backupPath)
 {
-    static WCHAR cacheDir[520], cachePath[520];
-    PathJoin(cacheDir, g_sysDir, L"dllcache");
-    PathJoin(cachePath, cacheDir, fileName);
+    static WCHAR cachePath[520];
+    WfpCachePath(cachePath, fileName);
     if (!FileIsExecutableImage(cachePath) || FileIsExWrappers(cachePath, fileName)) return FALSE;
     if (!RefreshBackupDurably(cachePath, backupPath)) return FALSE;
     TrustLog("backup: a damaged backup was made again from WFP's cache copy");
@@ -9166,25 +9595,14 @@ static BOOL StageWindowsFiles(void)
    backups are kept). */
 static unsigned int CommitWindowsFiles(void)
 {
-    static WCHAR restoreDir[520], backup[520], target[520];
+    static WCHAR backup[520], target[520];
     unsigned int i, failures = 0;
-
-    /* Where a cache copy WFP holds open gets its original at the restart
-       (UpdateDllCacheStagedIn); nothing deletes this folder before then. */
-    PathJoin(restoreDir, g_installDir, L"restore");
-    CreateDirectoryW(restoreDir, 0);
-
-    /* As the install does before its swaps: stop WFP's watcher for this
-       session, so no change is "restored" while it is being made. (Windows'
-       own files are what WFP would restore anyway; this only keeps it out of
-       the way.) */
-    WfpStopWatcher();
 
     for (i = 0; i < g_windowsFileCount; i++) {
         BOOL ok;
         PathJoin(backup, g_backupDir, g_windowsFileNames[i]);
         PathJoin(target, g_sysDir, g_windowsFileNames[i]);
-        UpdateDllCacheStagedIn(backup, g_windowsFileNames[i], restoreDir);
+        UpdateDllCache(backup, g_windowsFileNames[i], CACHE_STAGE_UNINSTALL);
         ok = CommitReplacement(target);
         if (ok) {
             SetFileAttributesW(backup, FILE_ATTRIBUTE_NORMAL);
@@ -9200,7 +9618,7 @@ static unsigned int CommitWindowsFiles(void)
        ExWrapper's augmentation. */
     for (i = 0; i < g_staleBackupCount; i++) {
         ULONG p = 0;
-        ReplaceAugmentedCacheCopy(g_staleBackupNames[i], restoreDir);
+        ReplaceAugmentedCacheCopy(g_staleBackupNames[i]);
         PathJoin(backup, g_backupDir, g_staleBackupNames[i]);
         SetFileAttributesW(backup, FILE_ATTRIBUTE_NORMAL);
         if (!DeleteFileW(backup)) ScheduleDelete(backup);
@@ -9211,10 +9629,8 @@ static unsigned int CommitWindowsFiles(void)
         LogAppend(g_line);
     }
 
-    /* The folders go once empty: now, or after the restart has moved what
-       waits in them (the queue runs in order). One still holding a backup
-       that could not be put back is kept. */
-    if (!RemoveDirectoryW(restoreDir)) MoveFileExW(restoreDir, 0, MOVEFILE_DELAY_UNTIL_REBOOT);
+    /* The folder goes once empty: now, or at the restart. One still holding a
+       backup that could not be put back is kept. */
     if (failures == 0 && !RemoveDirectoryW(g_backupDir))
         MoveFileExW(g_backupDir, 0, MOVEFILE_DELAY_UNTIL_REBOOT);
 
@@ -9259,27 +9675,34 @@ static void UnregisterReplacedXpFiles(void)
         ProtectedRegistrationRunOnceName(valueName, g_windowsFileNames[i]);
         WithdrawRunOnceCommand(valueName);                   /* a registration still waiting */
         PathJoin(path, g_sysDir, g_windowsFileNames[i]);
+        if (WSameFileName(g_windowsFileNames[i], kMsxml3)) KeepXmlFileTypes();   /* RegisterProtectedFile restores them */
         CallComServerRegistration(path, FALSE);
     }
 }
 
 /* Uninstall, once Windows' own files are back (or queued for the restart):
    each of them that Windows 2000's setup registers (syssetup.inf's
-   RegisterDlls: drmstor.dll, drmclien.dll; Windows Installer) is registered
-   again after the restart, as Windows 2000 had it. Before that, what only
-   Windows Installer 4.5 registers goes: its interfaces Product and Patch, the
-   class it marks its registration with, a version of the class Installer. */
+   RegisterDlls: drmstor.dll, drmclien.dll, msxml3.dll; Windows Installer) is
+   registered again, at once or after the restart, as Windows 2000 had it.
+   What only Windows XP's MSXML 3.0 and Windows Installer 4.5 register goes --
+   the latter's interfaces Product and Patch, a version of the class Installer.
+
+   The class {8D8763AB-E93B-4812-964E-F04E0008FD50} stays, although nothing in
+   Windows 2000 has it: it is no registration. Windows XP's DRM client writes
+   it, on Windows XP as here, in the moment it makes the store of the licences
+   (All Users\DRM: drmv2.lic, drmv2.sst), and lets nobody delete it. Licences
+   belong to the user and stay; the class says that there is a store. */
 static void RegisterRestoredWindowsFiles(void)
 {
     static const WCHAR *const kInstaller45Keys[] = {
         L"SOFTWARE\\Classes\\Interface\\{000C10A0-0000-0000-C000-000000000046}",
         L"SOFTWARE\\Classes\\Interface\\{000C10A1-0000-0000-C000-000000000046}",
-        L"SOFTWARE\\Classes\\CLSID\\{8D8763AB-E93B-4812-964E-F04E0008FD50}",
         L"SOFTWARE\\Classes\\CLSID\\{000C1090-0000-0000-C000-000000000046}\\Version",
     };
     unsigned int i, keyIndex;
     for (i = 0; i < g_windowsFileCount; i++) {
-        if (IsXpProtectedReplacementFile(g_windowsFileNames[i])) ScheduleProtectedRegistration(g_windowsFileNames[i]);
+        if (IsXpProtectedReplacementFile(g_windowsFileNames[i])) RegisterProtectedFile(g_windowsFileNames[i]);
+        if (WSameFileName(g_windowsFileNames[i], kMsxml3)) RemoveXpMsxml3Interfaces();
         if (!WSameFileName(g_windowsFileNames[i], L"msiexec.exe")) continue;
         for (keyIndex = 0; keyIndex < sizeof(kInstaller45Keys) / sizeof(kInstaller45Keys[0]); keyIndex++)
             RegDeleteKeyTree(HKEY_LOCAL_MACHINE, kInstaller45Keys[keyIndex]);
@@ -9405,7 +9828,7 @@ static void DoUninstall(void)
     RemoveXpAlgorithmEntries();
     RemoveNetworkLocationAwareness();
 
-    /* ... the WFP trust (both catalogs, both roots) and the switch earlier
+    /* ... the WFP trust (the catalog and its root) and the switch earlier
        versions set, the augmented copies made on this machine (<install
        dir>\sysaug, Section 10d) and the registry footprint (install record +
        Add/Remove Programs) ... */
@@ -9665,24 +10088,6 @@ void start(void)
     DiscoverTargets();                  /* system32 + Program Files (locale-safe)*/
     OpenSetupLog();                     /* ExWrapperSetup.log, every mode        */
     WatchForHangingPrograms();          /* Section 2b: before Setup uses the shell */
-
-    /* "/trustonly": install ONLY the WFP trust root + catalog, then stop. This
-       isolates the catalog/trust step for diagnostics (run catverify.exe after
-       it) without performing the DLL replacement or the restart. The staging
-       directory used by InstallCatalog must exist first. */
-    if (HasOption(cmd, "/trustonly") || HasOption(cmd, "-trustonly")) {
-        if (!HaveAdmin()) {
-            MessageBoxW(0, L"Administrator rights are required.", L"ExWrapper trust", 0x10);
-            ExitProcess(5);
-        }
-        CreateDirectoryW(g_installDir, 0);          /* ensure the staging dir exists */
-        InstallWfpTrust();
-        MessageBoxW(0,
-            g_problems ? L"Trust/catalog install reported a problem (see wfptrust.log)."
-                       : L"Trust root + catalog installed. Run catverify.exe now.",
-            L"ExWrapper trust", g_problems ? 0x10 : 0x40);
-        ExitProcess((UINT)g_problems);
-    }
 
     /* ---- Prerequisite gate: Windows 2000 SP4 Update Rollup 1 (KB891861). ----
        ExWrapper's system DLLs are built on Rollup 1 (see Rollup1IsInstalled), so

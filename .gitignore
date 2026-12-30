@@ -64,7 +64,7 @@ dist/ExWrapperSetup/xpwmi/*
 build/sysrepl/
 build/msi_consistent_31.dll
 
-# code-signing PRIVATE keys -- never commit (generate your own; see build/catsign/)
+# code-signing PRIVATE keys -- never commit (the project needs none: the installer makes each installation's own)
 *_key.pem
 *.pvk
 *.pfx

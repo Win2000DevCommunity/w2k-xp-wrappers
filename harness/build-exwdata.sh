@@ -408,6 +408,8 @@
 #                      event consumers, the formatted performance classes; and
 #                      all of it from many threads at once
 #   XPWMIS.VBS         the same for Windows XP's scripting objects
+#   XPWMICMD.VBS       the same for Windows XP's command wmic: every output
+#                      format, every alias, a pipe, wrong input
 #   XPPNPT.EXE         on-target test of Windows XP's rule for a Plug and Play
 #   XPPNPP.SYS         driver started before any device uses it, which
 #   XPPNP0.SYS         ExNtos.sys gives the drivers built for Windows XP: the
@@ -458,16 +460,12 @@
 #                      is test lab only (staged from $EXW_XP_DBGHELP when that
 #                      file exists, never part of the package); the dumps of a
 #                      case that differs are kept in \MDUMPS
-#   MSXML6.DLL         the MSXML 6.0 runtime Office's prerequisite check needs
-#   MSXML6R.DLL        (>= 6.10.1129.0) and its resource DLL
-#   \XPMSXML3\         test lab only: Windows XP SP3's msxml3.dll (MSXML 3.0
-#                      post-SP9, 8.90.1101.0) and its resource DLL msxml3r.dll,
-#                      staged from $EXW_XP_MSXML3 (and the msxml3r.dll beside it)
-#                      when that file exists -- the stand-in for Microsoft's
-#                      MSXML 3.0 update for Windows 2000 SP4 (KB955069), which
-#                      SharePoint Workspace needs; GOFFAES3.BAT registers it from
-#                      the data disk. msxml3.dll loads msxml3r.dll from its own
-#                      folder and refuses to load without it.
+#   MSXMLT.VBS         on-target test of the XML parsers the installer brings:
+#                      MSXML 6.0, which Office's prerequisite check needs, and
+#                      MSXML 3.0 SP9, which SharePoint Workspace needs
+#   FILETRST.EXE       on-target test of Windows File Protection: does it accept
+#                      every protected file, ExWrapper's among them, and does it
+#                      put damaged ones right again?
 #   MSILOG.REG         Windows Installer verbose-logging policy
 #   USERENV.REG        userenv verbose logging (LoadUserProfile diagnostics)
 #   \LOGS\             where phase B writes every log (FAT32: readable offline)
@@ -503,7 +501,6 @@
 # Inputs (override with environment variables):
 #   EXW_PACKAGE_DIR    default: <repo>/dist/ExWrapperSetup
 #   EXW_OFFICE_DIR     default: /home/claude/vm/media/office/OFF
-#   EXW_MSXML_DIR      default: /home/claude/vm/media/msxml/runtime
 # Requires: sfdisk (fdisk), mkfs.vfat (dosfstools), mtools.
 #============================================================================
 set -euo pipefail
@@ -511,7 +508,6 @@ set -euo pipefail
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 PACKAGE_DIR="${EXW_PACKAGE_DIR:-$REPO_DIR/dist/ExWrapperSetup}"
 OFFICE_SOURCE_DIR="${EXW_OFFICE_DIR:-/home/claude/vm/media/office/OFF}"
-MSXML_RUNTIME_DIR="${EXW_MSXML_DIR:-/home/claude/vm/media/msxml/runtime}"
 OUTPUT_IMAGE="/home/claude/vm/exwdata.img"
 IMAGE_SIZE_GIB=6
 STAGE_TRACE_EXADVAPI=0
@@ -554,9 +550,8 @@ else
 
     [ -f "$OFFICE_SOURCE_DIR/setup.exe" ] || fail "no Office source (setup.exe) at $OFFICE_SOURCE_DIR"
 fi
-for msxml_file in msxml6.dll msxml6r.dll; do
-    [ -f "$MSXML_RUNTIME_DIR/$msxml_file" ] || fail "MSXML 6 runtime file missing: $MSXML_RUNTIME_DIR/$msxml_file"
-done
+[ -f "$PACKAGE_DIR/xpsys/msxml6.dll" ] \
+    || fail "the package has no MSXML 6.0, which Office's setup asks for: run tools/xp_system_payload.py and assemble it again"
 AESTEST_BINARY="$REPO_DIR/build/aesprovtest.exe"
 [ -f "$AESTEST_BINARY" ] || fail "missing $AESTEST_BINARY (run build/build.sh)"
 OFFSMOKE_BINARY="$REPO_DIR/build/officesmoke.exe"
@@ -716,6 +711,8 @@ ACCOUNT_NAME_TEST_BINARY="$REPO_DIR/build/acctnametest.exe"
 [ -f "$ACCOUNT_NAME_TEST_BINARY" ] || fail "missing $ACCOUNT_NAME_TEST_BINARY (run build/build.sh)"
 SERVICE_ACCOUNT_TEST_BINARY="$REPO_DIR/build/serviceaccounttest.exe"
 [ -f "$SERVICE_ACCOUNT_TEST_BINARY" ] || fail "missing $SERVICE_ACCOUNT_TEST_BINARY (run build/build.sh)"
+FILE_TRUST_TEST_BINARY="$REPO_DIR/build/filetrusttest.exe"
+[ -f "$FILE_TRUST_TEST_BINARY" ] || fail "missing $FILE_TRUST_TEST_BINARY (run build/build.sh)"
 SAFER_TOKEN_TEST_BINARY="$REPO_DIR/build/safertokentest.exe"
 [ -f "$SAFER_TOKEN_TEST_BINARY" ] || fail "missing $SAFER_TOKEN_TEST_BINARY (run build/build.sh)"
 SERVICE_PROFILE_TEST_BINARY="$REPO_DIR/build/svcprofiletest.exe"
@@ -795,8 +792,6 @@ VERSION_PROBEI6_BINARY="$REPO_DIR/build/verprbi6.dll"
 MINIDUMP_TEST_BINARY="$REPO_DIR/build/minidumptest.exe"
 [ -f "$MINIDUMP_TEST_BINARY" ] || fail "missing $MINIDUMP_TEST_BINARY (run build/build.sh)"
 XP_DBGHELP_REFERENCE="${EXW_XP_DBGHELP:-/tmp/claude-0/xpdbghelp/DBGHELP.DLL}"
-XP_MSXML3_STANDIN="${EXW_XP_MSXML3:-/tmp/claude-0/xpmsxml/msxml3.dll}"
-XP_MSXML3_RESOURCES="$(dirname "$XP_MSXML3_STANDIN")/msxml3r.dll"
 if [ "$STAGE_TRACE_EXADVAPI" = 1 ]; then
     TRACE_EXADVAPI_BINARY="${EXW_TRACE_EXADVAPI:-$REPO_DIR/build/ExAdvapi-trace.dll}"
     [ -f "$TRACE_EXADVAPI_BINARY" ] || fail "--trace-exadvapi: missing $TRACE_EXADVAPI_BINARY"
@@ -859,7 +854,7 @@ if [ -z "$REFRESH_BASE_IMAGE" ]; then
     mcopy -s -i "$FAT_TARGET" "$OFFICE_SOURCE_DIR" "::/OFF"
 fi
 
-echo "== test batches, helpers and MSXML 6 runtime -> disk root =="
+echo "== test batches and helpers -> disk root =="
 DIAGNOSTICS_DIR="$REPO_DIR/diagnostics"
 copy_text_crlf "$DIAGNOSTICS_DIR/GINST.src.bat"    GINST.BAT
 copy_text_crlf "$DIAGNOSTICS_DIR/GOFFAES3.src.bat" GOFFAES3.BAT
@@ -867,6 +862,8 @@ copy_text_crlf "$DIAGNOSTICS_DIR/OFFCHECK.src.bat" OFFCHECK.BAT
 copy_text_crlf "$DIAGNOSTICS_DIR/CLEANUP.BAT"      CLEANUP.BAT
 copy_text_crlf "$DIAGNOSTICS_DIR/EVTDUMP.crlf.vbs" EVTDUMP.VBS
 copy_text_crlf "$DIAGNOSTICS_DIR/OFFDOC.src.vbs"   OFFDOC.VBS
+copy_text_crlf "$REPO_DIR/test/msxmltest.vbs"      MSXMLT.VBS
+copy_text_crlf "$REPO_DIR/test/xpwmicommandtest.vbs" XPWMICMD.VBS
 copy_text_crlf "$DIAGNOSTICS_DIR/MSILOG.reg"       MSILOG.REG
 copy_text_crlf "$DIAGNOSTICS_DIR/USERENV.crlf.reg" USERENV.REG
 mcopy -o -i "$FAT_TARGET" "$AESTEST_BINARY"                  "::/AESTEST.EXE"
@@ -954,6 +951,7 @@ mcopy -o -i "$FAT_TARGET" "$PRINT_DRIVER_TEST_BINARY"        "::/PRNDRV.EXE"
 mcopy -o -i "$FAT_TARGET" "$SSE2_MATH_TEST_BINARY"           "::/SSE2MATH.EXE"
 mcopy -o -i "$FAT_TARGET" "$ACCOUNT_NAME_TEST_BINARY"        "::/ACCTNAME.EXE"
 mcopy -o -i "$FAT_TARGET" "$SERVICE_ACCOUNT_TEST_BINARY"     "::/SVCACCT.EXE"
+mcopy -o -i "$FAT_TARGET" "$FILE_TRUST_TEST_BINARY"          "::/FILETRST.EXE"
 mcopy -o -i "$FAT_TARGET" "$SAFER_TOKEN_TEST_BINARY"         "::/SAFERTOK.EXE"
 mcopy -o -i "$FAT_TARGET" "$SERVICE_PROFILE_TEST_BINARY"     "::/SVCPROFT.EXE"
 mcopy -o -i "$FAT_TARGET" "$KASPERSKY_USER_TEST_BINARY"      "::/KAVUTEST.EXE"
@@ -999,17 +997,9 @@ if [ -f "$XP_DBGHELP_REFERENCE" ]; then
     echo "   test lab: staging XPDBGHL.DLL (Windows XP's dbghelp, the minidump reference)"
     mcopy -o -i "$FAT_TARGET" "$XP_DBGHELP_REFERENCE"        "::/XPDBGHL.DLL"
 fi
-mdel -i "$FAT_TARGET" "::/XPMSXML3/msxml3.dll" >/dev/null 2>&1 || true
-mdel -i "$FAT_TARGET" "::/XPMSXML3/msxml3r.dll" >/dev/null 2>&1 || true
-if [ -f "$XP_MSXML3_STANDIN" ]; then
-    [ -f "$XP_MSXML3_RESOURCES" ] || fail "missing $XP_MSXML3_RESOURCES (msxml3.dll does not load without it)"
-    echo "   test lab: staging XPMSXML3\\msxml3.dll + msxml3r.dll (MSXML 3.0 post-SP9, stand-in for KB955069)"
-    mmd -i "$FAT_TARGET" "::/XPMSXML3" >/dev/null 2>&1 || true
-    mcopy -o -i "$FAT_TARGET" "$XP_MSXML3_STANDIN"           "::/XPMSXML3/msxml3.dll"
-    mcopy -o -i "$FAT_TARGET" "$XP_MSXML3_RESOURCES"         "::/XPMSXML3/msxml3r.dll"
-fi
-mcopy -o -i "$FAT_TARGET" "$MSXML_RUNTIME_DIR/msxml6.dll"    "::/MSXML6.DLL"
-mcopy -o -i "$FAT_TARGET" "$MSXML_RUNTIME_DIR/msxml6r.dll"   "::/MSXML6R.DLL"
+# MSXML comes with the installer: the copies earlier disks carried would hide it when it does not
+mdeltree -i "$FAT_TARGET" "::/XPMSXML3" >/dev/null 2>&1 || true
+mdel -i "$FAT_TARGET" "::/MSXML6.DLL" "::/MSXML6R.DLL" >/dev/null 2>&1 || true
 if [ "$STAGE_TRACE_EXADVAPI" = 1 ]; then
     echo "   DIAGNOSTIC run: staging EXADVAES.DLL (trace ExAdvapi overlay)"
     mcopy -o -i "$FAT_TARGET" "$TRACE_EXADVAPI_BINARY" "::/EXADVAES.DLL"

@@ -1,25 +1,26 @@
 /*===========================================================================
   excatalog.h -- build, on the user's machine, the signed security catalog
-                 that makes Windows File Protection accept ExWrapper's
-                 augmented system DLLs (ExWrapperSetup, install time).
+                 that makes Windows File Protection accept the protected
+                 system files ExWrapper replaces (ExWrapperSetup, install
+                 time).
 
-  Windows 2000's WFP restores any protected system file whose Authenticode
-  hash is not listed in an installed catalog that chains to a trusted root
-  (see build/make_catalog.py for everything WFP checks, reverse-engineered).
-  When the installer augments the machine's OWN system DLLs (exaugment.h),
-  their hashes exist only on that machine, so the catalog is made there:
+  Windows File Protection knows a protected system file by its Authenticode
+  hash: it must be listed in an installed catalog whose signature chains to a
+  root the machine trusts. Service packs bring such a catalog. ExWrapper's
+  installer augments the machine's OWN system DLLs (exaugment.h), so their
+  hashes exist only on that machine, and the catalog is made there:
 
     * two RSA key pairs made for this one installation -- a root authority and
-      the catalog signer it certifies (WFP's policy wants a real chain, not a
+      the catalog signer it certifies (the policy wants a real chain, not a
       lone self-signed certificate); the installer generates and uses them
       through Windows' own CryptoAPI and never stores the private keys;
-    * the two certificates, laid out exactly like the build's
-      (build/catsign/certcfg.cnf: root CA:TRUE + keyCertSign/cRLSign; signer
-      CA:FALSE + digitalSignature + codeSigning; key identifiers);
+    * the two certificates: the root with CA:TRUE, keyCertSign and cRLSign;
+      the signer with CA:FALSE, digitalSignature and the two purposes of
+      Microsoft's own signer of Windows 2000's catalogs; key identifiers;
     * the catalog: a certificate trust list (CTL) of the files' Authenticode
-      SHA-1 hashes with Windows 2000's OSAttr "2:5.0", inside a PKCS#7
-      SignedData with the Authenticode signed attributes -- byte-for-byte the
-      layout build/make_catalog.py writes, which WFP is proven to accept.
+      SHA-1 hashes inside a PKCS#7 SignedData with the Authenticode signed
+      attributes, as Windows 2000 reads it (what it asks for that nobody
+      documents: Section 5 of excatalog.c).
 
   This module only lays out the DER and computes digests; signing goes
   through the caller's callback (CryptoAPI in the installer, a test key in the
@@ -78,12 +79,11 @@ int ExCatBuildCertificate(const EXCAT_CERTIFICATE_SPEC *spec, EXCAT_SIGN_DIGEST 
                           EXCAT_KEY signingKey, EXCAT_BYTE *output, EXCAT_UINT32 capacity,
                           EXCAT_UINT32 *outputBytes);
 
-/* The catalog. */
+/* The catalog. The hashes may come in any order, and more than once. */
 typedef struct _EXCAT_CATALOG_SPEC {
     const EXCAT_BYTE *memberHashes;         /* memberCount x 20 bytes        */
     EXCAT_UINT32      memberCount;
     EXCAT_BYTE        identifier[16];       /* random                        */
-    char              catalogGuid[39];      /* "{8-4-4-4-12}" + NUL, random  */
     char              effectiveTime[14];    /* UTCTime "YYMMDDHHMMSSZ" + NUL  */
     const EXCAT_BYTE *signerCertificate;    /* DER                           */
     EXCAT_UINT32      signerCertificateBytes;

@@ -593,6 +593,12 @@ if exist %SRC%\XPWMIC.EXE %SRC%\XPWMIC.EXE /stress 60
 if exist %SRC%\XPWMIC.EXE echo GAES3-XPWMIC-STRESS-RC=%errorlevel% >COM1
 if exist %SRC%\XPWMIS.VBS cscript //nologo %SRC%\XPWMIS.VBS >COM1
 if exist %SRC%\XPWMIS.VBS echo GAES3-XPWMIS-RC=%errorlevel% >COM1
+rem     Windows XP's command wmic, as somebody at the keyboard uses it
+if exist %SRC%\XPWMICMD.VBS cscript //nologo %SRC%\XPWMICMD.VBS > %LOGS%\XPWMICMD.TXT 2>&1
+if exist %SRC%\XPWMICMD.VBS echo GAES3-XPWMICMD-RC=%errorlevel% >COM1
+if exist %LOGS%\XPWMICMD.TXT find "FAIL" < %LOGS%\XPWMICMD.TXT >COM1
+if exist %LOGS%\XPWMICMD.TXT find "RESULT" < %LOGS%\XPWMICMD.TXT >COM1
+echo GAES3-XPWMICMD-DONE >COM1
 rem     Windows XP's rule for a Plug and Play driver started before any device
 rem     uses it (ExNtos.sys): XPPNPP.SYS, built for Windows XP, sets AddDevice
 rem     and makes a control device, and stays loaded; XPPNP0.SYS, built for
@@ -654,12 +660,22 @@ rem     dbghelp.dll when the test lab staged it (a differing pair stays in \MDUM
 if exist %SRC%\MDUMPT.EXE %SRC%\MDUMPT.EXE
 if exist %SRC%\MDUMPT.EXE echo GAES3-MDUMP-RC=%errorlevel% >COM1
 
-rem --- 4. (full run) MSXML 6.0 (idempotent), Installer logging policy, Office
-rem        config, the silent install, and its Installer logs ---
+rem     MSXML 6.0, which Office's setup asks for first of all, and MSXML 3.0 as
+rem     SharePoint Workspace needs it: the installer has put both in place; nothing
+rem     here installs them
+if exist %SRC%\MSXMLT.VBS cscript //nologo %SRC%\MSXMLT.VBS > %LOGS%\MSXMLT.TXT 2>&1
+if exist %SRC%\MSXMLT.VBS echo GAES3-MSXML-RC=%errorlevel% >COM1
+if exist %LOGS%\MSXMLT.TXT find "FAIL" < %LOGS%\MSXMLT.TXT >COM1
+
+rem     Windows File Protection: its own question about every protected file, and
+rem     damaged files -- of Windows 2000's and of ExWrapper's -- that it is to put
+rem     right again
+if exist %SRC%\FILETRST.EXE %SRC%\FILETRST.EXE /damage
+if exist %SRC%\FILETRST.EXE echo GAES3-FILETRST-RC=%errorlevel% >COM1
+
+rem --- 4. (full run) Installer logging policy, Office config, the silent
+rem        install, and its Installer logs ---
 if /i "%MODE%"=="CHECK" goto state
-copy /y %SRC%\MSXML6.DLL  %SystemRoot%\system32\msxml6.dll >nul
-copy /y %SRC%\MSXML6R.DLL %SystemRoot%\system32\msxml6r.dll >nul
-regsvr32 /s %SystemRoot%\system32\msxml6.dll
 regedit /s %SRC%\MSILOG.REG
 rem     userenv's own verbose log (%SystemRoot%\Debug\UserMode\userenv.log) records
 rem     every LoadUserProfile -- including the ones the Service Control Manager makes
@@ -711,13 +727,6 @@ if exist %SRC%\VERSIONT.EXE echo GAES3-VERSIONGIVEN-RC=%errorlevel% >COM1
 if exist %SRC%\VERSIONT.EXE "%EXW%\ExCompatCfg.exe" /del VERSIONT.EXE >nul 2>&1
 
 rem --- 6. the installed Office, checked: licensing, applications, logs ---
-rem     SharePoint Workspace needs MSXML 3.0 SP9 or later (Microsoft's MSXML 3.0
-rem     update for Windows 2000 SP4, KB955069). Test lab: when the data disk
-rem     carries Windows XP SP3's msxml3.dll (8.90.1101.0) -- with msxml3r.dll,
-rem     its resource DLL, beside it -- it stands in for that update, registered
-rem     from the data disk (system32's file stays untouched)
-if exist %SRC%\XPMSXML3\msxml3.dll regsvr32 /s %SRC%\XPMSXML3\msxml3.dll
-if exist %SRC%\XPMSXML3\msxml3.dll echo GAES3-XPMSXML3-REGISTERED rc=%errorlevel% >COM1
 call %SRC%\OFFCHECK.BAT
 echo GAES3-DONE >COM1
 :end

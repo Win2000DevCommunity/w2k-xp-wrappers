@@ -33,9 +33,11 @@
 #       xpsys\                  Windows XP SP3's own system32 files Windows 2000
 #                               does not ship (msvcp60.dll, faultrep.dll, dwwin.exe,
 #                               dumprep.exe, credui.dll, the DirectX 9.0c core:
-#                               d3d9.dll, d3d8.dll, d3d8thk.dll, the Bluetooth API
-#                               bthprops.cpl, ...) -> system32, as shared files
-#                               (optional: user-supplied)
+#                               d3d9.dll, d3d8.dll, d3d8thk.dll, MSXML 6.0, the
+#                               Bluetooth API bthprops.cpl, ...) -> system32, as
+#                               shared files; and newer ones that replace Windows
+#                               2000's own (MSXML 3.0, the Windows Media DRM
+#                               client) (optional: user-supplied)
 #       tabletpc\               InkBall and the Tablet PC ink platform from the
 #                               Tablet PC Edition 2005's Disc 2 (inkball.exe,
 #                               inkball.chm, wisptis.exe, InkObj.dll, TpcPs.dll)
@@ -63,8 +65,8 @@
 #   build/xp_winsxs/         XP SP3's GDI+ + system default assemblies (XP_WINSXS_SRC),
 #                            laid out by tools/xp_winsxs_payload.py from XP SP3 media
 #   build/xp_system/         XP SP3's system32 files Windows 2000 lacks: msvcp60.dll,
-#                            faultrep.dll, dwwin.exe, dumprep.exe (XP_SYSTEM_SRC),
-#                            taken by tools/xp_system_payload.py from XP SP3 media
+#                            faultrep.dll, msxml6.dll, ... (XP_SYSTEM_SRC), taken by
+#                            tools/xp_system_payload.py from XP SP3 media
 #   build/xp_tabletpc/       InkBall and the Tablet PC ink platform (XP_TABLETPC_SRC),
 #                            taken by tools/tabletpc_payload.py from the Tablet PC
 #                            Edition 2005's Disc 2
@@ -351,9 +353,9 @@ done
 if [ "$xp_system_count" -gt 0 ]; then
     echo "   xpsys: $xp_system_count files"
 else
-    echo "   (none: msvcp60.dll for Office's ink components and faultrep.dll for its ink"
-    echo "    analysis are not included; see $XP_SYSTEM/PLACEHOLDER.txt and"
-    echo "    tools/xp_system_payload.py)"
+    echo "   (none: MSXML 6.0 for the setup of Office 2010, msvcp60.dll for its ink"
+    echo "    components and faultrep.dll for its ink analysis are not included; see"
+    echo "    $XP_SYSTEM/PLACEHOLDER.txt and tools/xp_system_payload.py)"
 fi
 [ -f "$XP_SYSTEM/PLACEHOLDER.txt" ] && cp -f "$XP_SYSTEM/PLACEHOLDER.txt" "$DIST/xpsys/"
 # Windows XP's drivers (xpsys\drivers\ -> system32\drivers, each with its

@@ -39,8 +39,8 @@ machine is not as Windows had it before ExWrapper:
     * the AeDebug key (Windows' crash handler, which the install points at
       ExWerFault.exe -- Windows Vista's application recovery and restart)
       no longer names ExWerFault;
-    * neither root (the build's, nor the one the installation made) is left
-      in the machine's ROOT store;
+    * neither root (the one the installation made, nor the one earlier
+      packages brought) is left in the machine's ROOT store;
   files:
     * the ExWrapper modules (the package's modules\\*.dll in system32,
       wbem\\*.dll in system32\\wbem) are gone;
@@ -48,14 +48,16 @@ machine is not as Windows had it before ExWrapper:
       ExNtos.sys) is gone from system32\\drivers;
     * the Windows XP system files the install added (the package's xpsys\\
       payload: msvcp60.dll, faultrep.dll, dwwin.exe, dumprep.exe, credui.dll,
-      d3d9.dll, d3d8.dll, d3d8thk.dll, the Windows Media Format runtime, ...)
+      d3d9.dll, d3d8.dll, d3d8thk.dll, msxml6.dll, msxml6r.dll, the Windows
+      Media Format runtime, ...)
       are gone from system32, and so are their SharedDLLs counts -- but for
-      the two the payload put in place of Windows 2000's own (the Windows
-      Media DRM client, drmclien.dll and drmstor.dll), which must be Windows
+      the three the payload put in place of Windows 2000's own (the Windows
+      Media DRM client, drmclien.dll and drmstor.dll, and MSXML 3.0,
+      msxml3.dll), which must be Windows
       2000's copies again (with --reference-image: byte for byte, in system32
       and dllcache);
     * no file a replacement leaves beside its target (*.exnew, *.exwold,
-      *.exwold1-9, *.new, *.cachenew) remains in system32 or its dllcache;
+      *.exwold1-9, *.new, *.cachenew, *.cacheback) remains in system32 or its dllcache;
     * InkBall and the Tablet PC ink platform the install set up (the
       package's tabletpc\\ payload, installer Section 10l: inkball.exe and
       wisptis.exe in system32, inkball.chm in <Windows>\\Help, InkObj.dll and
@@ -152,9 +154,9 @@ SECTOR = 512
 NTFS_PARTITION_TYPES = (0x07,)
 # The first bytes of a qcow2 image: "QFI" 0xFB.
 QCOW2_SIGNATURE = b"QFI\xfb"
-REPLACEMENT_SUFFIXES = (".exnew", ".new", ".cachenew", ".exwold") + tuple(".exwold%d" % i for i in range(1, 10))
+REPLACEMENT_SUFFIXES = (".exnew", ".new", ".cachenew", ".cacheback", ".exwold") + tuple(".exwold%d" % i for i in range(1, 10))
 CATALOG_STORE = ("system32", "CatRoot", "{F750E6C3-38EE-11D1-85E5-00C04FC295EE}")
-CATALOG_NAMES = ("exwrap.cat", "exwrapsys.cat")
+CATALOG_NAMES = ("exwrapsys.cat", "exwrap.cat")          # the second one came with earlier packages
 SERVICE_NAME = "ExW2kServiceAccountHost"
 # The kernel driver the install registers as a system-start service
 # (modules/exsetupgui/exwrapsetup.c, Section 10g).
@@ -169,8 +171,9 @@ SFCDISABLE_WRITTEN_BY_EARLIER_VERSIONS = 0xFFFFFF9D
 # the one it adds.
 WINDOWS_INSTALLER_FILES = ("msi.dll", "msiexec.exe", "msihnd.dll", "msimsg.dll", "msisip.dll")
 # The payload's files that replace Windows 2000's own (the Windows Media DRM
-# client; installer Section 10c/10d): the uninstall puts Windows' copies back.
-XP_REPLACES_WINDOWS_FILES = ("drmclien.dll", "drmstor.dll")
+# client, MSXML 3.0; installer Section 10c/10d): the uninstall puts Windows'
+# copies back.
+XP_REPLACES_WINDOWS_FILES = ("drmclien.dll", "drmstor.dll", "msxml3.dll")
 # The Format SDK's lists of codecs the install writes while it holds the
 # Windows Media Format runtime (HKCR\Windows Media\WMSDK).
 WINDOWS_MEDIA_CLASSES_KEY = "Classes\\Windows Media"

@@ -8,7 +8,7 @@
 #
 # Usage:
 #   fat32tool.py <image> ls <PATH>                 (PATH like /EXWRAP or /)
-#   fat32tool.py <image> put <PATH> <localfile>    (PATH like /EXWRAP/catverify.exe)
+#   fat32tool.py <image> put <PATH> <localfile>    (PATH like /EXWRAP/msxmltest.vbs)
 import sys, struct
 
 SECTOR = 512

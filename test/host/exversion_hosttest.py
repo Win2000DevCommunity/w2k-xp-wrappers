@@ -62,6 +62,9 @@ PART 2 -- THE SHIPPED ExVersion.dll
       Windows 2000's own answers. (NtQueryVirtualMemory, information class
       MemorySectionName, is served here with the file names each case lays
       out.)
+    * Windows Installer's engine -- an image in the system directory whose
+      export directory names it msi.dll -- sees what the program sees: it
+      asks for the packages it installs.
 
 The Windows DLLs are the user's own files (never part of this repository):
   EXW_XP_NTDLL, EXW_XP_KERNEL32     Windows XP SP3, 5.1.2600.5512
@@ -107,6 +110,8 @@ CALLER_NO_VERSION = 0x42000000      # an image with no version resource
 CALLER_D3D9 = 0x43000000            # export name "d3d9.dll" (Direct3D 9), no version resource
 CALLER_D3D8 = 0x44000000            # export name "D3D8.DLL" (Direct3D 8), product 5
 CALLER_NEAR_D3D = 0x45000000        # export name "d3d9x.dll": not the runtime
+CALLER_INSTALLER = 0x46000000       # export name "MSI.dll": Windows Installer's engine
+CALLER_NEAR_INSTALLER = 0x47000000  # export name "msip.dll": one of Windows' other modules
 CALLER_PRIVATE = None               # not an image at all
 
 # The keys ExVersion reads (NT paths, compared without case).
@@ -542,7 +547,9 @@ class ExVersionWorld:
         product5 = images.resource_section({16: [(1, [(0x409, images.version_block(5, 3))])]})
         for base, image in ((CALLER_D3D9, images.pe_image_with_exports(b"d3d9.dll\0")),
                             (CALLER_D3D8, images.pe_image_with_exports(b"D3D8.DLL\0", resources=product5)),
-                            (CALLER_NEAR_D3D, images.pe_image_with_exports(b"d3d9x.dll\0"))):
+                            (CALLER_NEAR_D3D, images.pe_image_with_exports(b"d3d9x.dll\0")),
+                            (CALLER_INSTALLER, images.pe_image_with_exports(b"MSI.dll\0")),
+                            (CALLER_NEAR_INSTALLER, images.pe_image_with_exports(b"msip.dll\0"))):
             self._map_image_bytes(base, image)
 
     def _map_image_bytes(self, base, image):
@@ -857,6 +864,17 @@ def exversion_part(arguments):
         if expected == "running":
             compare_world(world, "product 11 module in %s, program that sees Windows 2000" % placement_label,
                           w2k_machine, "w2k", w2k_machine, rng, 10)
+
+    # Windows Installer's engine lies in the system directory, but asks for the packages: it sees
+    # what the program sees. Its neighbours there see the running system.
+    for caller, file_name, label, reference_machine in (
+            (CALLER_INSTALLER, system32 + "msi.dll", "Windows Installer's engine", xp_sp3(suite, product_type)),
+            (CALLER_NEAR_INSTALLER, system32 + "msip.dll", "a module with a similar name", running)):
+        world = ExVersionWorld(Policy())
+        world.caller = caller
+        world.caller_files[caller] = file_name
+        compare_world(world, "%s, program given XP SP3" % label, given_xp, "xp", reference_machine, rng, 20)
+        compare_world(world, "%s, program that sees Windows 2000" % label, w2k_machine, "w2k", w2k_machine, rng, 10)
 
     # Windows on another drive in a folder called "Windows": the folders come from ntdll's own file.
     world = ExVersionWorld(Policy(), ntdll_file="\\Device\\HarddiskVolume3\\Windows\\System32\\ntdll.dll")

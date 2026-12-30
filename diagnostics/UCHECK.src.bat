@@ -8,10 +8,11 @@ rem   * every system DLL ExWrapper augmented is Windows' own original again --
 rem     in system32 AND in Windows File Protection's cache (system32\dllcache),
 rem     compared byte for byte with the originals staged on this data disk
 rem     (\PRISTINE\*.DLL and *.DRV: the test lab's Windows 2000 files, never shipped);
-rem   * ExWrapper's modules, catalogs (exwrap.cat, exwrapsys.cat) and both of
-rem     its roots (the build's, whose thumbprint the harness wrote to BROOT.TXT,
-rem     and the one this installation made, whose thumbprint phase A noted in
-rem     UROOT.TXT) are gone, and so is %ProgramFiles%\ExWrapper.
+rem   * ExWrapper's modules, its catalog (exwrapsys.cat) and the root this
+rem     installation made, whose thumbprint phase A noted in UROOT.TXT, are gone,
+rem     and so are the catalog (exwrap.cat) and the root earlier packages
+rem     brought, whose thumbprint the harness wrote to BROOT.TXT, and
+rem     %ProgramFiles%\ExWrapper.
 rem Every finding is one COM1 line; UCHECK-DONE ends the run.
 rem ===========================================================================
 echo UCHECK-START >COM1
@@ -46,7 +47,7 @@ type "%TEMP%\UROOTS.REG" > "%TEMP%\UROOTS.TXT"
 set BUILDROOT=
 for /f %%t in (%DATA%\BROOT.TXT) do set BUILDROOT=%%t
 if "%BUILDROOT%"=="" echo UCHECK-NO-BUILD-ROOT-NOTED >COM1
-if not "%BUILDROOT%"=="" find /i "%BUILDROOT%" "%TEMP%\UROOTS.TXT" >nul && echo UCHECK-ROOT-LEFT build >COM1
+if not "%BUILDROOT%"=="" find /i "%BUILDROOT%" "%TEMP%\UROOTS.TXT" >nul && echo UCHECK-ROOT-LEFT earlier-package >COM1
 set MACHINEROOT=
 for /f %%t in (%DATA%\UROOT.TXT) do set MACHINEROOT=%%t
 if "%MACHINEROOT%"=="" echo UCHECK-NO-MACHINE-ROOT-NOTED >COM1

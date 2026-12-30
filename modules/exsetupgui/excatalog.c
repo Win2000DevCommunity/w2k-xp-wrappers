@@ -7,9 +7,9 @@
     Section 3 -- the Authenticode PE hash;
     Section 4 -- certificates;
     Section 5 -- the catalog (CTL + PKCS#7 SignedData).
-  Every structure follows build/make_catalog.py (the catalog) and the
-  certificates OpenSSL made from build/catsign/certcfg.cnf, which Windows
-  2000's WFP accepts; the host test holds this file to both byte for byte.
+  test/host/reference_catalog.py lays out the same structures independently;
+  the host tests hold this file to it byte for byte, and test/filetrusttest.c
+  asks Windows 2000 itself about every file.
 ===========================================================================*/
 #include "excatalog.h"
 #include "excrypto.h"
@@ -154,15 +154,23 @@ static const EXCAT_BYTE kOidKeyUsage[] = { 0x06, 0x03, 0x55, 0x1d, 0x0f };      
 static const EXCAT_BYTE kOidExtendedKeyUsage[] = { 0x06, 0x03, 0x55, 0x1d, 0x25 };        /* 2.5.29.37 */
 static const EXCAT_BYTE kOidSubjectKeyIdentifier[] = { 0x06, 0x03, 0x55, 0x1d, 0x0e };    /* 2.5.29.14 */
 static const EXCAT_BYTE kOidAuthorityKeyIdentifier[] = { 0x06, 0x03, 0x55, 0x1d, 0x23 };  /* 2.5.29.35 */
-static const EXCAT_BYTE kOidCodeSigning[] = { 0x06, 0x08, 0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03, 0x03 };  /* 1.3.6.1.5.5.7.3.3 */
 static const EXCAT_BYTE kNull[] = { 0x05, 0x00 };
 
-/* Fixed extension values (the OCTET STRING contents), as OpenSSL encodes
-   build/catsign/certcfg.cnf's v3 sections. */
+/* Fixed extension values (the OCTET STRING contents). */
 static const EXCAT_BYTE kBasicConstraintsAuthority[] = { 0x30, 0x03, 0x01, 0x01, 0xff };  /* CA:TRUE  */
 static const EXCAT_BYTE kBasicConstraintsEndEntity[] = { 0x30, 0x00 };                    /* CA:FALSE */
 static const EXCAT_BYTE kKeyUsageAuthority[] = { 0x03, 0x02, 0x01, 0x06 };   /* keyCertSign, cRLSign */
 static const EXCAT_BYTE kKeyUsageSigner[] = { 0x03, 0x02, 0x07, 0x80 };      /* digitalSignature     */
+/* What the signer may sign, the two purposes of Microsoft's own "Microsoft
+   Windows 2000 Publisher": code (1.3.6.1.5.5.7.3.3) and the components of
+   Windows (1.3.6.1.4.1.311.10.3.6, "Windows System Component Verification").
+   Windows File Protection asks for the second: the driver policy refuses a
+   signer without it (CERT_E_WRONG_USAGE, 0x800B0110). */
+static const EXCAT_BYTE kExtendedKeyUsageSigner[] = {
+    0x30, 0x16,
+    0x06, 0x08, 0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03, 0x03,
+    0x06, 0x0a, 0x2b, 0x06, 0x01, 0x04, 0x01, 0x82, 0x37, 0x0a, 0x03, 0x06
+};
 static const char kOrganization[] = "ExWrapper";
 static const char kNotBefore[] = "000101000000Z";                 /* 1 January 2000   */
 static const char kNotAfter[] = "491231235959Z";                  /* 31 December 2049 */
@@ -171,6 +179,10 @@ static const char kNotAfter[] = "491231235959Z";                  /* 31 December
 static const char kOsAttrName[] = "OSAttr";
 static const char kOsAttrValue[] = "2:5.0";
 #define CRYPTCAT_ATTR_AUTHENTICATED_ASCII 0x10010001u
+/* What kind of file a catalog's member is: the GUID of the subject interface
+   package that reads it (below HKLM\SOFTWARE\Microsoft\Cryptography\OID\
+   EncodingType 0, CryptSIPDll...) -- here Windows' own for program images. */
+static const char kProgramImageSubject[] = "{C689AAB8-8E78-11D0-8C47-00C04FC295EE}";
 /* SpcLink file string of a catalog member: "<<<Obsolete>>>". */
 static const char kObsoleteMoniker[] = "<<<Obsolete>>>";
 /* The program name in the signer's SpcSpOpusInfo attribute. */
@@ -182,8 +194,8 @@ static void DerAlgorithm(DER_WRITER *der, const EXCAT_BYTE *oid, EXCAT_UINT32 oi
 }
 
 /*===========================================================================
-  Section 3 -- the Authenticode PE hash (build/make_catalog.py,
-  authenticode_sha1, validated against Microsoft's sp5.cat).
+  Section 3 -- the Authenticode PE hash (validated against the hashes in
+  Microsoft's own sp5.cat).
 ===========================================================================*/
 static EXCAT_UINT32 Read16(const EXCAT_BYTE *p) { return (EXCAT_UINT32)p[0] | ((EXCAT_UINT32)p[1] << 8); }
 static EXCAT_UINT32 Read32(const EXCAT_BYTE *p)
@@ -277,7 +289,6 @@ int ExCatBuildCertificate(const EXCAT_CERTIFICATE_SPEC *spec, EXCAT_SIGN_DIGEST 
     static const EXCAT_BYTE version3[] = { 0xa0, 0x03, 0x02, 0x01, 0x02 };
     EXCAT_BYTE subjectId[EXCAT_SHA1_BYTES], issuerId[EXCAT_SHA1_BYTES], digest[EXCAT_SHA1_BYTES];
     EXCAT_BYTE identifierValue[2 + EXCAT_SHA1_BYTES], authorityValue[4 + EXCAT_SHA1_BYTES];
-    EXCAT_BYTE codeSigningUsage[2 + sizeof(kOidCodeSigning)];          /* SEQUENCE { codeSigning } */
     EXCAT_UINT32 signatureBytes = 0, tbsBytes, i;
     DER_WRITER der;
     EXCRYPTO_HASH hash;
@@ -288,8 +299,6 @@ int ExCatBuildCertificate(const EXCAT_CERTIFICATE_SPEC *spec, EXCAT_SIGN_DIGEST 
         return 0;
     /* SubjectKeyIdentifier value: OCTET STRING keyid; AuthorityKeyIdentifier
        value: SEQUENCE { [0] keyid }. */
-    codeSigningUsage[0] = 0x30; codeSigningUsage[1] = (EXCAT_BYTE)sizeof(kOidCodeSigning);
-    for (i = 0; i < sizeof(kOidCodeSigning); i++) codeSigningUsage[2 + i] = kOidCodeSigning[i];
     identifierValue[0] = 0x04; identifierValue[1] = EXCAT_SHA1_BYTES;
     authorityValue[0] = 0x30; authorityValue[1] = EXCAT_SHA1_BYTES + 2;
     authorityValue[2] = 0x80; authorityValue[3] = EXCAT_SHA1_BYTES;
@@ -326,7 +335,7 @@ int ExCatBuildCertificate(const EXCAT_CERTIFICATE_SPEC *spec, EXCAT_SIGN_DIGEST 
                      kBasicConstraintsEndEntity, sizeof(kBasicConstraintsEndEntity));
         DerExtension(&der, kOidKeyUsage, sizeof(kOidKeyUsage), 1, kKeyUsageSigner, sizeof(kKeyUsageSigner));
         DerExtension(&der, kOidExtendedKeyUsage, sizeof(kOidExtendedKeyUsage), 0,
-                     codeSigningUsage, sizeof(codeSigningUsage));
+                     kExtendedKeyUsageSigner, sizeof(kExtendedKeyUsageSigner));
         DerExtension(&der, kOidSubjectKeyIdentifier, sizeof(kOidSubjectKeyIdentifier), 0,
                      identifierValue, sizeof(identifierValue));
         DerExtension(&der, kOidAuthorityKeyIdentifier, sizeof(kOidAuthorityKeyIdentifier), 0,
@@ -357,6 +366,24 @@ int ExCatBuildCertificate(const EXCAT_CERTIFICATE_SPEC *spec, EXCAT_SIGN_DIGEST 
 
 /*===========================================================================
   Section 5 -- the catalog.
+
+  Beyond a right signature, Windows 2000 has demands of a catalog that no
+  documentation names. Windows File Protection (sfc.dll) computes a protected
+  file's hash, finds the catalogs that list it and asks WinVerifyTrust about
+  each, with the policy for drivers (DRIVER_ACTION_VERIFY). wintrust.dll then
+    * looks the member up by its tag, the hash in hexadecimal digits, with a
+      BINARY SEARCH through the members as they stand in the file: they have
+      to be in ascending order of their tags. In any other order it misses
+      most of them (TRUST_E_NOSIGNATURE, 0x800B0100) although each is there;
+    * loads the subject interface package the member's information names: it
+      has to be the one for program images (TRUST_E_PROVIDER_UNKNOWN,
+      0x800B0001, otherwise);
+    * wants a signer for the components of Windows (kExtendedKeyUsageSigner);
+    * and the version of Windows in the attribute OSAttr (kOsAttrValue;
+      ERROR_APP_WRONG_OS, 0x47F, otherwise).
+  A file whose catalog fails in one of them is an unknown one to Windows File
+  Protection: it is not put right again when something damages it, and when
+  something replaces it, Windows asks for its CD.
 ===========================================================================*/
 /* Read the tag/length header of the element at data[offset]: returns the
    offset of its content and sets *contentLength; 0 when malformed. */
@@ -416,8 +443,8 @@ static void HexUpper(EXCAT_BYTE value, char *two)
     two[0] = digits[value >> 4]; two[1] = digits[value & 15];
 }
 
-/* One catalog member (make_catalog.py, ctl_member). */
-static void DerCatalogMember(DER_WRITER *der, const EXCAT_BYTE *fileHash, const char *catalogGuid)
+/* One catalog member. */
+static void DerCatalogMember(DER_WRITER *der, const EXCAT_BYTE *fileHash)
 {
     static const EXCAT_BYTE peImageFlags[] = { 0x03, 0x02, 0x05, 0x80 };   /* BIT STRING, 5 unused: 0x80 */
     char hex[2 * EXCAT_SHA1_BYTES];
@@ -430,11 +457,11 @@ static void DerCatalogMember(DER_WRITER *der, const EXCAT_BYTE *fileHash, const 
       DerByte(der, 0); DerByte(der, 0);
       DerEnd(der);
       DerBegin(der, 0x31);
-        /* CAT_MEMBERINFO { BMPString catalog GUID, INTEGER 0x200 } */
+        /* CAT_MEMBERINFO { BMPString subject GUID, INTEGER 0x200 (the certificate version) } */
         DerBegin(der, 0x30);
           DerBytes(der, kOidCatMemberInfo, sizeof(kOidCatMemberInfo));
           DerBegin(der, 0x31); DerBegin(der, 0x30);
-            DerBmpString(der, 0x1e, catalogGuid);
+            DerBmpString(der, 0x1e, kProgramImageSubject);
             DerSmallUnsigned(der, 0x200);
           DerEnd(der); DerEnd(der);
         DerEnd(der);
@@ -461,9 +488,34 @@ static void DerCatalogMember(DER_WRITER *der, const EXCAT_BYTE *fileHash, const 
     DerEnd(der);
 }
 
-/* The CTL (make_catalog.py, build_ctl). */
+/* Compare two byte strings (byte order, the shorter first when one is a prefix
+   of the other): the order of a DER SET OF's encodings, and of hashes. */
+static int CompareBytes(const EXCAT_BYTE *a, EXCAT_UINT32 aBytes, const EXCAT_BYTE *b, EXCAT_UINT32 bBytes)
+{
+    EXCAT_UINT32 i;
+    for (i = 0; i < aBytes && i < bBytes; i++)
+        if (a[i] != b[i]) return a[i] < b[i] ? -1 : 1;
+    return aBytes == bBytes ? 0 : (aBytes < bBytes ? -1 : 1);
+}
+
+/* The hash that follows `previous` in ascending order (0: the first one), 0
+   after the last. Two files with the same hash are one member. */
+static const EXCAT_BYTE *NextMemberHash(const EXCAT_CATALOG_SPEC *spec, const EXCAT_BYTE *previous)
+{
+    const EXCAT_BYTE *next = 0;
+    EXCAT_UINT32 i;
+    for (i = 0; i < spec->memberCount; i++) {
+        const EXCAT_BYTE *hash = spec->memberHashes + EXCAT_SHA1_BYTES * i;
+        if (previous && CompareBytes(hash, EXCAT_SHA1_BYTES, previous, EXCAT_SHA1_BYTES) <= 0) continue;
+        if (next == 0 || CompareBytes(hash, EXCAT_SHA1_BYTES, next, EXCAT_SHA1_BYTES) < 0) next = hash;
+    }
+    return next;
+}
+
+/* The CTL. */
 static void DerCatalogTrustList(DER_WRITER *der, const EXCAT_CATALOG_SPEC *spec)
 {
+    const EXCAT_BYTE *hash;
     EXCAT_UINT32 i;
     DerBegin(der, 0x30);
       DerBegin(der, 0x30); DerBytes(der, kOidCatalogList, sizeof(kOidCatalogList)); DerEnd(der);
@@ -474,8 +526,7 @@ static void DerCatalogTrustList(DER_WRITER *der, const EXCAT_CATALOG_SPEC *spec)
         DerBytes(der, kNull, sizeof(kNull));
       DerEnd(der);
       DerBegin(der, 0x30);
-      for (i = 0; i < spec->memberCount; i++)
-          DerCatalogMember(der, spec->memberHashes + EXCAT_SHA1_BYTES * i, spec->catalogGuid);
+      for (hash = NextMemberHash(spec, 0); hash; hash = NextMemberHash(spec, hash)) DerCatalogMember(der, hash);
       DerEnd(der);
       DerBegin(der, 0xa0); DerBegin(der, 0x30);               /* catalog attributes */
         DerBegin(der, 0x30);
@@ -491,16 +542,6 @@ static void DerCatalogTrustList(DER_WRITER *der, const EXCAT_CATALOG_SPEC *spec)
         DerEnd(der);
       DerEnd(der); DerEnd(der);
     DerEnd(der);
-}
-
-/* Compare two DER encodings for SET OF ordering (byte order, the shorter
-   first when one is a prefix of the other). */
-static int CompareEncodings(const EXCAT_BYTE *a, EXCAT_UINT32 aBytes, const EXCAT_BYTE *b, EXCAT_UINT32 bBytes)
-{
-    EXCAT_UINT32 i;
-    for (i = 0; i < aBytes && i < bBytes; i++)
-        if (a[i] != b[i]) return a[i] < b[i] ? -1 : 1;
-    return aBytes == bBytes ? 0 : (aBytes < bBytes ? -1 : 1);
 }
 
 int ExCatBuildCatalog(const EXCAT_CATALOG_SPEC *spec, EXCAT_SIGN_DIGEST sign, void *context,
@@ -559,9 +600,9 @@ int ExCatBuildCatalog(const EXCAT_CATALOG_SPEC *spec, EXCAT_SIGN_DIGEST sign, vo
         order[i] = i;
     }
     for (i = 1; i < 4; i++)                                 /* insertion sort of four */
-        for (j = i; j > 0 && CompareEncodings(attributes + attributeStart[order[j]], attributeBytes[order[j]],
-                                              attributes + attributeStart[order[j - 1]],
-                                              attributeBytes[order[j - 1]]) < 0; j--) {
+        for (j = i; j > 0 && CompareBytes(attributes + attributeStart[order[j]], attributeBytes[order[j]],
+                                          attributes + attributeStart[order[j - 1]],
+                                          attributeBytes[order[j - 1]]) < 0; j--) {
             EXCAT_UINT32 swap = order[j]; order[j] = order[j - 1]; order[j - 1] = swap;
         }
 

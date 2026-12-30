@@ -4,15 +4,17 @@
 
   The system DLLs the installer augments on the machine (exaugment.h) have
   hashes that exist only there, so the catalog that makes Windows File
-  Protection accept them is made there too (excatalog.h), and its signature
-  must chain to a root the machine trusts. No private key of the build can be
-  shipped, so the installation makes its own -- with Windows' own CryptoAPI:
+  Protection accept them is made there too (excatalog.h), for them and for
+  every other protected file the package replaces. Its signature must chain to
+  a root the machine trusts. A root whose private key somebody keeps would be
+  a danger to every machine that trusts it, so there is none: the installation
+  makes its own, with Windows' own CryptoAPI:
 
     * two RSA key pairs of 2048 bits, each generated in a verify-only
       context: ephemeral keys that never reach a key container or the disk
       and are gone when the context is released -- the root authority and
-      the catalog signer it certifies (WFP's policy wants a chain, not a
-      lone self-signed certificate);
+      the catalog signer it certifies (the policy wants a chain, not a lone
+      self-signed certificate);
     * the two certificates and the signed catalog of the given members
       (excatalog.c lays out the DER), every signature checked against its
       public key before it is used;

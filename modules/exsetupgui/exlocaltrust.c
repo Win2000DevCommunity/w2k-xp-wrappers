@@ -137,16 +137,6 @@ static void SetDetail(EXLT_TRUST *trust, const char *first, const char *second)
     AppendDetail(trust, second);
 }
 
-static void AppendHex(char *text, unsigned int *at, const BYTE *data, unsigned int count, int upper)
-{
-    const char *digits = upper ? "0123456789ABCDEF" : "0123456789abcdef";
-    unsigned int i;
-    for (i = 0; i < count; i++) {
-        text[(*at)++] = digits[data[i] >> 4];
-        text[(*at)++] = digits[data[i] & 15];
-    }
-}
-
 /*---------------------------------------------------------------------------
   The key pairs.
 ---------------------------------------------------------------------------*/
@@ -275,27 +265,6 @@ static int SignDigest(void *context, EXCAT_KEY which, const EXCAT_BYTE *sha1Dige
     return 1;
 }
 
-/*---------------------------------------------------------------------------
-  The catalog's identity: random GUID and list identifier, and the time.
----------------------------------------------------------------------------*/
-/* "{xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx}" from 16 random bytes (RFC 4122
-   version 4: random, with the version and variant bits set). */
-static void FormatRandomGuid(BYTE *random16, char *guid)
-{
-    static const unsigned int kGroupBytes[] = { 4, 2, 2, 2, 6 };
-    unsigned int group, at = 0, used = 0;
-    random16[6] = (BYTE)((random16[6] & 0x0F) | 0x40);
-    random16[8] = (BYTE)((random16[8] & 0x3F) | 0x80);
-    guid[at++] = '{';
-    for (group = 0; group < 5; group++) {
-        if (group) guid[at++] = '-';
-        AppendHex(guid, &at, random16 + used, kGroupBytes[group], 0);
-        used += kGroupBytes[group];
-    }
-    guid[at++] = '}';
-    guid[at] = 0;
-}
-
 /* UTCTime "YYMMDDHHMMSSZ" of the current UTC time (UTCTime covers 1950-2049;
    a clock outside that range is held to its nearest end). */
 static void FormatUtcTime(char *text)
@@ -333,15 +302,14 @@ static int BuildWithKeys(const unsigned char *memberHashes, unsigned int memberC
     static BYTE signerCertificate[EXLT_MAX_CERTIFICATE_BYTES];
     static EXCAT_CERTIFICATE_SPEC certificate;
     static EXCAT_CATALOG_SPEC catalogSpec;
-    BYTE rootSerial[8], signerSerial[8], guidBytes[16];
+    BYTE rootSerial[8], signerSerial[8];
     EXCAT_UINT32 signerBytes = 0, rootBytes = 0, catalogBytes = 0;
     HCRYPTPROV random = g_keyPairs[ExCatRootKey].provider;
     unsigned int i;
 
     /* Serial numbers: 64 random bits each, kept positive. */
     if (!CryptGenRandom(random, sizeof(rootSerial), rootSerial) ||
-        !CryptGenRandom(random, sizeof(signerSerial), signerSerial) ||
-        !CryptGenRandom(random, sizeof(guidBytes), guidBytes)) {
+        !CryptGenRandom(random, sizeof(signerSerial), signerSerial)) {
         SetDetail(trust, "CryptGenRandom failed", 0);
         return 0;
     }
@@ -377,7 +345,6 @@ static int BuildWithKeys(const unsigned char *memberHashes, unsigned int memberC
         SetDetail(trust, "CryptGenRandom failed", 0);
         return 0;
     }
-    FormatRandomGuid(guidBytes, catalogSpec.catalogGuid);
     FormatUtcTime(catalogSpec.effectiveTime);
     catalogSpec.signerCertificate = signerCertificate;
     catalogSpec.signerCertificateBytes = signerBytes;

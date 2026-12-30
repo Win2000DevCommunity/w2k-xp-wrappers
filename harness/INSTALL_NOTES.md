@@ -91,10 +91,11 @@ interrupted command ended). `harness/run-acceptance.sh` therefore starts QEMU wi
 2. `harness/build-exwdata.sh` — one FAT32 data disk (`/home/claude/vm/exwdata.img`) with
    `\ExWrapperSetup\` (the package), `\OFF\` (Office 2010 ProPlus source, unpacked from
    `14.0.4734.1000_ProfessionalPlus_volume_x86_en-us.iso`), the test batches
-   (`GINST.BAT`, `GOFFAES3.BAT`, `CLEANUP.BAT`, …, CRLF), `AESTEST.EXE` and the MSXML 6
-   runtime. **MSXML 6 runtime source:** `I386\MSXML6.DL_` / `MSXML6R.DL_` of the XP SP3
-   CD (`msxml6.dll` 6.20.1076.0 ≥ Office's 6.10.1129.0). `msxml6_SDK.msi` is the MSXML 6
-   *SDK* (headers, docs, import library) and contains no runtime DLL.
+   (`GINST.BAT`, `GOFFAES3.BAT`, `CLEANUP.BAT`, …, CRLF), `AESTEST.EXE` and the other
+   on-target tests. **MSXML 6** comes with the package (`xpsys\msxml6.dll` 6.20.1076.0 ≥
+   Office's 6.10.1129.0, from the XP SP3 CD by `tools/xp_system_payload.py`); the run
+   installs nothing of it by hand. `msxml6_SDK.msi` is the MSXML 6 *SDK* (headers, docs,
+   import library) and contains no runtime DLL.
 3. `harness/run-acceptance.sh` — boots a fresh sparse copy of
    `w2kinstall/w2kclean-ru1.img` (SP4 + Rollup 1, never booted itself) with the data
    disk, logs on, runs `GINST.BAT` from whichever drive letter the data disk received,

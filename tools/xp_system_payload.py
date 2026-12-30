@@ -82,6 +82,24 @@ tools/xp_winsxs_payload.py does for XP's side-by-side GDI+:
                   restart that makes those exports active) and unregisters it
                   before it removes the file.
 
+    msxml6.dll, msxml6r.dll
+                  MSXML 6.0 (6.20.1076.0, Service Pack 2) and its texts. The
+                  setup of Office 2010 makes a document of it before anything
+                  else and ends without it ("This product installation requires
+                  that MSXML version 6.10.1129.0 be installed on your
+                  computer"). They import nothing Windows 2000 SP4 does not
+                  export itself; the installer registers the parser as Windows
+                  XP's setup does. A copy that is there already -- Microsoft's
+                  package for Windows 2000, msxml6.msi, puts it in the same
+                  place -- is kept, or updated when it is older.
+    msxml3.dll    MSXML 3.0 (8.90.1101.0, Service Pack 9), which SharePoint
+                  Workspace 2010 needs (its MaxElementDepth property). It
+                  replaces Windows 2000's own, protected copy (8.50.2162.0,
+                  Service Pack 5) as a service pack replaces a system file; a
+                  newer one stays. Its texts, msxml3r.dll, are the same version
+                  in both systems (8.20.8730.1): Windows 2000's stay, in the
+                  machine's language.
+
     bthprops.cpl  Windows XP's Bluetooth API and its control panel applet
                   (5.1.2600.5512): BluetoothFindFirstRadio and the rest of the
                   Bluetooth radio, device, SDP and authentication functions.
@@ -153,10 +171,10 @@ uninstaller removes the file only when no other program counts on it. (The
 installer also registers the event sources XP names faultrep.dll for when it
 puts faultrep.dll there, and registers the Windows Media Format runtime's
 codecs and lists as XP's wmfsdk.inf does; see Section 10c of
-modules/exsetupgui/exwrapsetup.c. drmclien.dll and drmstor.dll are not shared
-files but Windows 2000's own: they are replaced as a service pack replaces a
-protected system file, and the uninstaller puts Windows 2000's copies back --
-Section 10d.)
+modules/exsetupgui/exwrapsetup.c. drmclien.dll, drmstor.dll and msxml3.dll are
+not shared files but Windows 2000's own: they are replaced as a service pack
+replaces a protected system file, and the uninstaller puts Windows 2000's copies
+back -- Section 10d.)
 
 Usage:
     python3 tools/xp_system_payload.py SOURCE [OUTPUT]
@@ -207,6 +225,9 @@ PAYLOAD = (
     ("httpapi.dll", "HTTPAPI.DL_", (5, 1, 2600)),
     ("drivers/http.sys", "HTTP.SY_", (5, 1, 2600)),
     ("msctf.dll", "MSCTF.DL_", (5, 1, 2600)),
+    ("msxml6.dll", "MSXML6.DL_", (6, 20)),
+    ("msxml6r.dll", "MSXML6R.DL_", (6, 0)),
+    ("msxml3.dll", "MSXML3.DL_", (8, 90)),
     ("bthprops.cpl", "BTHPROPS.CP_", (5, 1, 2600)),
     # The Windows Media Format runtime (wmfsdk.inf's lists), its DRM client and
     # its error messages; see the notes above.

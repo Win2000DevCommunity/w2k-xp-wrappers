@@ -8,7 +8,7 @@ The notes marked **GOTCHA** are mistakes that have cost real time — do not rep
 Order matters:
 
 ```
-Rollup 1  ->  Internet Explorer 6 SP1  ->  ExWrapper shims  ->  MSXML 6.0  ->  osppsvc SPP bring-up  ->  launch setup (ExSpoof + ExCompat)
+Rollup 1  ->  Internet Explorer 6 SP1  ->  ExWrapper (with MSXML 6.0 and MSXML 3.0 SP9)  ->  osppsvc SPP bring-up  ->  launch setup (ExSpoof + ExCompat)
           ->  (for the applications) XP SP3 GDI+ assemblies, msvcp60.dll, faultrep.dll, credui.dll, DirectX 9.0c core (d3d9.dll) and the Text Services Framework (msctf.dll)  ->  run the applications (step 8)
 ```
 
@@ -242,31 +242,45 @@ install's own restart is still due: the file swaps the install queued for that r
 otherwise apply after the uninstall and bring back augmented `kernel32.dll` / `ntdll.dll`
 forwarding into modules that are gone. Restart first, then uninstall.
 
-## 2. MSXML 6.0 — **REQUIRED, easy to forget (GOTCHA)**
+## 2. MSXML 6.0 and MSXML 3.0 — the ExWrapper installer brings both
 
-Office 2010 setup's very first prerequisite check is `CoCreateInstance(CLSID_DOMDocument60)`
-(`{88D96A05-F192-11D4-A65F-0040963251E5}`). If MSXML 6.0 is not registered setup aborts
-**immediately, before any UI**, with:
+There is **nothing to do by hand** here any more (since 2026-12-30). What Office wants, and what
+the installer does about it:
 
-```
-Return code: 30066.  Exception caught: PreReqCheckFailure
-Error: CoCreateInstance failed HResult: 0x80040154   (REGDB_E_CLASSNOTREG)
-"...requires that MSXML version 6.10.1129.0 be installed..."
-```
+* **MSXML 6.0, for the setup itself.** Office 2010 setup's very first check is
+  `CoCreateInstance(CLSID_DOMDocument60)` (`{88D96A05-F192-11D4-A65F-0040963251E5}`). Without
+  MSXML 6.0 it ends **immediately, before any window**, with:
 
-The shimmed base does NOT ship MSXML 6.0. Install the runtime (`MSXML6.DLL` +
-`MSXML6R.DLL`, ~1.3 MB) staged on the Office disk. Where to get it: Microsoft's MSXML 6.0
-SP1 (or later) redistributable `msxml6.msi`, which supports Windows 2000 SP4, or the copy on
-a Windows XP SP3 CD (`I386\MSXML6.DL_` / `MSXML6R.DL_`, cabinet-compressed: `msxml6.dll`
-**6.20.1076.0**, above the required 6.10.1129.0). The test harness uses the XP SP3 copy.
+  ```
+  Return code: 30066.  Exception caught: PreReqCheckFailure
+  Error: CoCreateInstance failed HResult: 0x80040154   (REGDB_E_CLASSNOTREG)
+  "...requires that MSXML version 6.10.1129.0 be installed..."
+  ```
 
-> **GOTCHA — `msxml6_SDK.msi` is not the runtime.** It is the MSXML 6.0 *SDK*: the help
-> file, `msxml6.h` / `msxml6.idl` / `msxml6did.h` and the import library `msxml6.lib` —
-> no `msxml6.dll`. Installing it leaves `CLSID_DOMDocument60` unregistered and setup fails
-> with the 30066 prerequisite error above. (It is still a handy small MSI for exercising
-> Windows Installer 4.5 itself.)
+  Windows 2000 has no MSXML 6.0. The installer puts Windows XP SP3's into system32
+  (`msxml6.dll` 6.20.1076.0 and its texts, `msxml6r.dll`) and registers it as Windows XP's setup does.
+* **MSXML 3.0 Service Pack 9, for SharePoint Workspace.** GROOVE.EXE creates its XML documents as
+  MSXML 3.0 documents and sets their `MaxElementDepth` property. Windows 2000 SP4's own `msxml3.dll`
+  (8.50.2162.0, Service Pack 5) does not know it: the first-run Account Configuration Wizard then
+  fails with **"Property name is invalid." (HRESULT 0x80004005)**. The installer replaces it by
+  Windows XP SP3's (8.90.1101.0) the way a service pack does -- `msxml3.dll` is a protected system
+  file: this installation's catalog vouches for the new one --, and the uninstaller puts Windows
+  2000's back. `msxml3r.dll`, the texts, is the same version in both systems and stays, in the
+  machine's language.
 
-Install it like this:
+Both work at once, also before the restart the installation ends with. The installer's window names them:
+`msxml6.dll 6.20.1076.0 ... Done`, `msxml3.dll 8.90.1101.0 ... Done`. `test/msxmltest.vbs` goes through
+everything the two can do; Windows XP SP3 gives the same 104 answers.
+
+**What is there already stays.** MSXML 6.0 installed with Microsoft's own package (`msxml6.msi`), or by
+copying the two files as this readme used to say, is kept when it is as new, updated when it is older, and
+is still there after ExWrapper has been uninstalled. The same goes for a newer MSXML 3.0: Microsoft's last update for
+Windows 2000 SP4 (KB955069, MS08-069) brings a newer one than Windows XP SP3 has.
+
+**A package built without Windows XP's files** (its `xpsys\` folder is empty: `tools/xp_system_payload.py` fills it from
+a Windows XP SP3 CD) has neither. Then install Microsoft's MSXML 6.0 SP1 or later for Windows 2000 SP4
+(`msxml6.msi`) and, for SharePoint Workspace, KB955069, or do the installer's work for MSXML 6.0 by hand with the
+two files of a Windows XP SP3 CD (`I386\MSXML6.DL_`, `MSXML6R.DL_`, cabinet-compressed):
 
 ```bat
 copy /y <SRC>\MSXML6.DLL  %SystemRoot%\system32\msxml6.dll
@@ -274,35 +288,16 @@ copy /y <SRC>\MSXML6R.DLL %SystemRoot%\system32\msxml6r.dll
 regsvr32 /s %SystemRoot%\system32\msxml6.dll      :: DllRegisterServer -> "succeeded"
 ```
 
-`msxml6.dll`'s `DllRegisterServer` works on the shimmed W2K (the augmented DLLs provide the
-XP APIs it needs). The `MSXML6SD.MSI` route also works through the XP-spoofed msiexec, but the
-direct copy + regsvr32 is simpler and deterministic. Confirm the "succeeded" message box.
+> **GOTCHA — `msxml6_SDK.msi` is not the runtime.** It is the MSXML 6.0 *SDK*: the help
+> file, `msxml6.h` / `msxml6.idl` / `msxml6did.h` and the import library `msxml6.lib` —
+> no `msxml6.dll`. Installing it leaves `CLSID_DOMDocument60` unregistered and setup fails
+> with the 30066 prerequisite error above. (It is still a handy small MSI for exercising
+> Windows Installer 4.5 itself.)
 
 > **GOTCHA — `reg.exe` is not on base Windows 2000.** Only `regedit.exe` is. To read a key,
 > use `regedit /e C:\OUT.TXT "HKLM\...key"` then `type C:\OUT.TXT` (the export is UTF-16; strip
 > NULs host-side). `reg query` silently "fails" because the command does not exist — it does
 > **not** mean the key is missing.
-
-## 2a. MSXML 3.0 SP9 or later — needed by SharePoint Workspace
-
-Windows 2000 SP4 carries MSXML 3.0 SP5 (`msxml3.dll` 8.50.2162.0). SharePoint Workspace
-(GROOVE.EXE) creates its XML documents as MSXML 3.0 documents and sets their
-`MaxElementDepth` property, which MSXML 3.0 SP5 does not know: the first-run Account
-Configuration Wizard then fails with **"Property name is invalid." (HRESULT 0x80004005)**.
-Windows XP SP3 carries MSXML 3.0 post-SP9 (8.90.1101.0), which has it.
-
-Install **Microsoft's MSXML 3.0 security update for Windows 2000 SP4** -- KB955069
-(MS08-069; it replaced the MS07-042 one) -- which brings `msxml3.dll` up to date. (Its file is a
-protected system file: install it with Microsoft's update package, not by copying a DLL over
-system32's -- Windows File Protection would put the old one back.) The other Office 2010
-applications do not need it.
-
-The test harness, which has no Windows Update, stands in for it with XP SP3's `msxml3.dll`
-(CD: `I386\MSXML3.DL_`, 8.90.1101.0) and its resource DLL `msxml3r.dll` (`I386\MSXML3R.DL_`)
-on its data disk, registered from there (`regsvr32 <data disk>\XPMSXML3\msxml3.dll`), so
-system32's file is not touched. The two must sit side by side: this `msxml3.dll` loads
-`msxml3r.dll` from its own folder and does not load at all without it (`regsvr32` then ends
-with 3, "LoadLibrary failed").
 
 ## 3. osppsvc SPP bring-up (service accounts + the real NetworkService)
 
@@ -604,8 +599,8 @@ control").
 Known open items (being worked on; see `DEFERRED_LOWLEVEL.md`, "Office 2010 applications on
 Windows 2000"): SharePoint
 Workspace (GROOVE.EXE) now starts -- its exit -5 (Windows XP's CopyFileEx flags) and its exit 2
-(Windows XP's 64-bit integer VARIANTs, ExOleaut) are fixed -- and, given MSXML 3.0 SP9 or later
-(section 2a), its first-run wizard creates the account (Windows XP's `CryptProtectData`,
+(Windows XP's 64-bit integer VARIANTs, ExOleaut) are fixed -- and, with MSXML 3.0 SP9
+(section 2), its first-run wizard creates the account (Windows XP's `CryptProtectData`,
 ExCrypt) and its Launchbar opens; offline it then reports "Cannot contact provisioning server.",
 as it does on any computer without a network. File > Help shows the licence as on Windows XP --
 the activation status ("Product Activation Required" for a KMS client without a KMS host), the
@@ -681,7 +676,7 @@ net start osppsvc                           :: start it
 Deploys the SPP tools to `C:\`, generates `OIC.XML` for the detected source drive, runs the
 install-time bring-up (watcher + SPPBASE + relax; **no MKOSPPSV**), arms ExCompat for
 `setup.exe`, and launches via ExSpoof. Lives on the Office data disk; run it by any letter —
-it finds its own source drive via `\OFF\setup.exe`. **Install MSXML 6.0 (step 2) first** —
-GOFFICE.BAT assumes it is already registered.
+it finds its own source drive via `\OFF\setup.exe`. It assumes that MSXML 6.0 is registered,
+as the ExWrapper installer leaves it (step 2).
 
 The canonical copies are staged on the Office data disk and under `vm/` in this repo.

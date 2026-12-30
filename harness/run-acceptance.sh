@@ -13,7 +13,8 @@
 #            OS-version spoof resident.
 #   phase B  GOFFAES3.BAT (from RunOnce after the restart): verifies the
 #            installer's files byte-for-byte, cleans Office/SPP state, runs the
-#            PROV_RSA_AES self-test, installs MSXML 6, then the silent ProPlus
+#            PROV_RSA_AES self-test, goes through the installer's MSXML 6.0 and
+#            3.0 (MSXMLT.VBS), then the silent ProPlus
 #            install through the INSTALLED spoof tools (ExCompatCfg + ExSpoof),
 #            collects the Installer/SPP/userenv logs into <data>\LOGS, and
 #            checks the installed Office (OFFCHECK.BAT): Office's WMI provider
@@ -472,6 +473,10 @@ if wait_for_serial 'GAES3-XPWMIS-RC' 900; then
     log "Windows XP's WMI scripting objects (wbemdisp.dll 1.2) test:"
     grep -a 'XPWMIS: FAIL\|XPWMIS: RESULT\|GAES3-XPWMIS' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 fi
+if wait_for_serial 'GAES3-XPWMICMD-DONE' 1800; then
+    log "Windows XP's command wmic test (every line: data disk \\LOGS\\XPWMICMD.TXT):"
+    grep -a 'XPWMICMD: FAIL\|XPWMICMD: RESULT\|GAES3-XPWMICMD-RC' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
 if wait_for_serial 'GAES3-XPPNPT-RC' 300; then
     log "Windows XP's rule for a Plug and Play driver started before any device uses it (ExNtos.sys) test:"
     grep -a 'XPPNPT: FAIL\|XPPNPT: INFO\|XPPNPT: RESULT\|GAES3-XPPNPT' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
@@ -508,6 +513,10 @@ if wait_for_serial 'GAES3-MDUMP-RC' 900; then
     log "Windows XP minidump writer and reader (ExDbghelp) comparison (differing dumps: data disk \\MDUMPS):"
     grep -a 'MDUMP:\|GAES3-MDUMP' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 fi
+if wait_for_serial 'GAES3-FILETRST-RC' 900; then
+    log "Windows File Protection's verdict on every protected file, and damaged files put right again (the installer's catalog) test:"
+    grep -a 'FILETRST: FAIL\|FILETRST: INFO\|FILETRST: RESULT\|GAES3-FILETRST' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
 if [ -z "$PHASE_B_MODE" ]; then
     wait_for_serial 'GAES3-LAUNCH-SETUP' 600 && log "Office setup launched through ExSpoof (+$(elapsed_minutes) min)"
     log "waiting for Office setup to return"
@@ -532,7 +541,7 @@ fi
 
 #--- the installed Office, checked (OFFCHECK.BAT) -----------------------------
 wait_for_serial 'OFFCHECK-DSTATUS-RC\|OFFCHECK-NO-OFFICE' 3600 && log "licensing checked (+$(elapsed_minutes) min):"
-grep -a 'GAES3-XPMSXML3\|OFFCHECK-NO-\|OFFCHECK-OSPPWMI\|OFFCHECK-WMIUTILS\|OFFCHECK-DSTATUS' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+grep -a 'GAES3-MSXML\|OFFCHECK-NO-\|OFFCHECK-OSPPWMI\|OFFCHECK-WMIUTILS\|OFFCHECK-DSTATUS' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 # One screenshot per application verdict (the application's own window, or the
 # message box that stopped it), taken while the application is still showing.
 log "application start-up test running; one screenshot per verdict"

@@ -31,6 +31,17 @@
      the system directory, so 1a covers it already; it is recognised by its
      export name besides, wherever a program carries it.)
 
+  1c. Windows Installer's engine, msi.dll, lies in the system directory, but
+     it does not ask for itself: what it is told becomes the properties
+     VersionNT, WindowsBuild and ServicePackLevel of the package it installs,
+     and a package made for Windows XP refuses to be installed when they say
+     Windows 2000 ("This setup is only supported on Windows XP and Windows
+     Server 2003", error 1603). In a program that was given another version it
+     sees that version, as the program does: whoever gives Windows XP to a
+     setup program, or to msiexec.exe, whose service does the installing,
+     gives it to the packages. (On Windows XP the question does not arise: no
+     package asks for less than Windows has.)
+
   2. The program sees Windows 2000, and the module the call comes from is
      one the module policy names (exversion_policy.c): the module sees the
      policy's version, with Windows XP's rules. The module is the image the
@@ -160,7 +171,13 @@ static const BYTE *ExvImageHolding(const void *address)
  * 2000's win32k as Windows XP's.
  */
 static const char *const kModulesDrivingTheKernelByVersion[] = { "d3d9.dll", "d3d8.dll" };
-#define EXV_EXPORT_NAME_CAPACITY  32u           /* longer names are not in the list */
+
+/* The one of Windows' own modules that asks for others (1c above): the
+   version it is told is the one it tells the packages it installs. */
+static const char *const kModulesAskingForPackages[] = { "msi.dll" };
+
+#define EXV_COUNT_OF(list)        (sizeof(list) / sizeof((list)[0]))
+#define EXV_EXPORT_NAME_CAPACITY  32u           /* longer names are in neither list */
 
 /* ASCII comparison, letters in either case. */
 static BOOL ExvSameNameIgnoringCase(const char *first, const char *second)
@@ -174,15 +191,27 @@ static BOOL ExvSameNameIgnoringCase(const char *first, const char *second)
     }
 }
 
-static BOOL ExvImageDrivesKernelByVersion(const BYTE *image)
+/* TRUE when the export directory of the image mapped at `image` gives it one
+   of the `count` names. */
+static BOOL ExvImageIsNamed(const BYTE *image, const char *const *names, ULONG count)
 {
     char  exportName[EXV_EXPORT_NAME_CAPACITY];
     ULONG i;
 
     if (!ExcImageExportName(ExvReadLoadedModule, NULL, image, exportName, sizeof(exportName))) return FALSE;
-    for (i = 0; i < sizeof(kModulesDrivingTheKernelByVersion) / sizeof(kModulesDrivingTheKernelByVersion[0]); i++)
-        if (ExvSameNameIgnoringCase(exportName, kModulesDrivingTheKernelByVersion[i])) return TRUE;
+    for (i = 0; i < count; i++)
+        if (ExvSameNameIgnoringCase(exportName, names[i])) return TRUE;
     return FALSE;
+}
+
+static BOOL ExvImageDrivesKernelByVersion(const BYTE *image)
+{
+    return ExvImageIsNamed(image, kModulesDrivingTheKernelByVersion, EXV_COUNT_OF(kModulesDrivingTheKernelByVersion));
+}
+
+static BOOL ExvImageAsksForPackages(const BYTE *image)
+{
+    return ExvImageIsNamed(image, kModulesAskingForPackages, EXV_COUNT_OF(kModulesAskingForPackages));
 }
 
 /* TRUE, with the policy's version in `version`, when the module policy names
@@ -205,12 +234,13 @@ void ExvDecideAnswer(const void *callerAddress, EXV_ANSWER *answer)
     answer->kind = ExvAnswerWindows2000;
     if (ExvProgramSeesAnotherVersion()) {
         callerImage = ExvImageHolding(callerAddress);
-        /* The program's version for its own modules (answer 1). Windows' own
-           modules see the running system's (1a) -- unless the module policy
-           names their product -- and so does the Direct3D runtime (1b). When
-           the running system's version cannot be read now, this call gets the
-           program's version. */
-        if (callerImage != NULL && callerImage != ExvProgramImage() && ExvImageIsWindowsComponent(callerImage)) {
+        /* The program's version for its own modules (answer 1) and for Windows
+           Installer's engine (1c). Windows' other modules see the running
+           system's (1a) -- unless the module policy names their product -- and
+           so does the Direct3D runtime (1b). When the running system's version
+           cannot be read now, this call gets the program's version. */
+        if (callerImage != NULL && callerImage != ExvProgramImage() && ExvImageIsWindowsComponent(callerImage) &&
+            !ExvImageAsksForPackages(callerImage)) {
             if (ExvPolicyNamesImage(callerImage, &answer->givenVersion)) {
                 answer->kind = ExvAnswerModulePolicy;
                 return;

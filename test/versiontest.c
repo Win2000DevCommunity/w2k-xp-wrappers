@@ -82,6 +82,11 @@
       shlwapi handed every association query to a class only Windows XP's
       shell32 has, and every query failed (the file dialogs showed "My
       Documents" without a name);
+    * package-* (with MSIUI1.MSI, the small package of msiuitest.c, beside
+      this program): Windows Installer's engine lies in the system directory,
+      too, but it asks for the packages it installs: what a package reads in
+      its properties VersionNT, WindowsBuild and ServicePackLevel is what
+      this program sees -- with /given, Windows XP SP3;
     * office-mso-load, office-grooveex-load, office-mapi (with /office
       <Office14 folder>, when Office 2010 is installed): MSO.DLL and
       GROOVEEX.DLL load in this program, which is not Office, and Simple MAPI
@@ -105,7 +110,8 @@
   XP's own ntdll.dll) for the running system's numbers. Windows' own modules
   are the other: the copy in the system directory -- its DllMain too -- must
   get the running system's own version with Windows XP's rules (probesys-*),
-  and shlwapi.dll must answer by the running system (shell-*).
+  and shlwapi.dll must answer by the running system (shell-*). Windows
+  Installer's engine is the exception to that exception (package-*).
 
   On Windows XP every module gets Windows XP's answers natively; the verdicts
   are the same, without the Windows 2000-only lines.
@@ -1170,6 +1176,76 @@ static void CheckShellAnswers(BOOL systemRead, const GIVEN_VERSION *runningSyste
     }
 }
 
+/*---------------------------------------------------------------------------
+  Windows Installer's engine: what does a package see?
+---------------------------------------------------------------------------*/
+#define INSTALLUILEVEL_NONE_                       2
+#define MSIOPENPACKAGEFLAGS_IGNOREMACHINESTATE_    1UL
+#define ERROR_SUCCESS_                             0UL
+
+typedef int  (WINAPI *PFN_MsiSetInternalUI)(int level, PVOID window);
+typedef UINT (WINAPI *PFN_MsiOpenPackageExW)(LPCWSTR package, DWORD options, DWORD *installation);
+typedef UINT (WINAPI *PFN_MsiGetPropertyW)(DWORD installation, LPCWSTR name, LPWSTR value, DWORD *characters);
+typedef UINT (WINAPI *PFN_MsiCloseHandle)(DWORD handle);
+
+/* One property of the open package is this number. */
+static void CheckPackageProperty(PFN_MsiGetPropertyW getProperty, DWORD installation, const char *name, DWORD expected)
+{
+    WCHAR wideName[32], value[32];
+    DWORD characters = sizeof(value) / sizeof(value[0]), number = 0, i;
+    UINT  result;
+
+    for (i = 0; name[i] != 0 && i < 31; i++) wideName[i] = (WCHAR)name[i];
+    wideName[i] = 0;
+    value[0] = 0;
+    result = getProperty(installation, wideName, value, &characters);
+    for (i = 0; result == ERROR_SUCCESS_ && value[i] >= '0' && value[i] <= '9'; i++) number = number * 10 + (value[i] - '0');
+    Verdict(result == ERROR_SUCCESS_ && i != 0 && number == expected, "package", name);
+    Emit(" = \""); EmitWide(value); Emit("\", this program sees "); EmitDecimal(expected);
+    EndLine();
+}
+
+/* The package is only opened, nothing is installed. */
+static void CheckPackageProperties(const VP_REPORT *native)
+{
+    static const WCHAR kEngine[]  = { 'm','s','i','.','d','l','l', 0 };
+    static const char  kPackage[] = "MSIUI1.MSI";
+    static WCHAR package[MAX_PATH];
+    PFN_MsiSetInternalUI  setInternalUi;
+    PFN_MsiOpenPackageExW openPackage;
+    PFN_MsiGetPropertyW   getProperty;
+    PFN_MsiCloseHandle    closeHandle;
+    HMODULE engine;
+    DWORD   length, installation = 0, i;
+    UINT    result;
+
+    length = GetModuleFileNameW(NULL, package, MAX_PATH);
+    while (length > 0 && package[length - 1] != '\\') length--;
+    for (i = 0; kPackage[i] != 0 && length < MAX_PATH - 1; i++) package[length++] = (WCHAR)kPackage[i];
+    package[length] = 0;
+    if (!FileExists(package)) return;
+
+    engine = LoadLibraryW(kEngine);
+    if (engine == NULL) return;
+    setInternalUi = (PFN_MsiSetInternalUI)GetProcAddress(engine, "MsiSetInternalUI");
+    openPackage   = (PFN_MsiOpenPackageExW)GetProcAddress(engine, "MsiOpenPackageExW");
+    getProperty   = (PFN_MsiGetPropertyW)GetProcAddress(engine, "MsiGetPropertyW");
+    closeHandle   = (PFN_MsiCloseHandle)GetProcAddress(engine, "MsiCloseHandle");
+    if (setInternalUi == NULL || openPackage == NULL || getProperty == NULL || closeHandle == NULL) return;
+    setInternalUi(INSTALLUILEVEL_NONE_, NULL);
+
+    result = openPackage(package, MSIOPENPACKAGEFLAGS_IGNOREMACHINESTATE_, &installation);
+    Verdict(result == ERROR_SUCCESS_, "package", "open");
+    Emit(" MsiOpenPackageExW = "); EmitDecimal(result);
+    EndLine();
+    if (result != ERROR_SUCCESS_) return;
+    CheckPackageProperty(getProperty, installation, "VersionNT",
+                         native->wideEx.dwMajorVersion * 100 + native->wideEx.dwMinorVersion);
+    CheckPackageProperty(getProperty, installation, "WindowsBuild", native->wideEx.dwBuildNumber & 0xFFFF);
+    CheckPackageProperty(getProperty, installation, "ServicePackLevel", native->wideEx.wServicePackMajor);
+    closeHandle(installation);
+}
+
 /* Office's modules in this program, which is not Office (each in a child). */
 static void CheckOffice(const WCHAR *office14Folder)
 {
@@ -1351,6 +1427,7 @@ void __stdcall start(void)
     /* Windows' own modules: a module in the system directory, and shlwapi */
     CheckWindowsComponentProbe(given, systemRead, &runningSystem, &native);
     CheckShellAnswers(systemRead, &runningSystem);
+    CheckPackageProperties(&native);
 
     if (!given && office14Folder != NULL) CheckOffice(office14Folder);
 
