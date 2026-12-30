@@ -645,7 +645,17 @@ the usual choices), each time with Windows Installer's own log beside setup's --
 | Access, Publisher, OneNote, InfoPath, SharePoint Workspace, templates and add-ins taken away, through Add/Remove Programs' own command | 3010: done, a restart is due |
 | The same ones added again at once, **without** that restart | 0; the same 166 |
 | Publisher taken away and added again in setup's windows, the second time while Word was open | "The configuration ... is complete"; Publisher starts |
+| A change cancelled in setup's window, at 25 % and at 93 % of the bar | "... configuration has been cancelled": everything as before; the same change once more: complete |
 | Repair | 3010: done, a restart is due; all 18 packages without an error. Before 2026-12-30 it ended with **error 1923** ("Service 'Office Software Protection Platform' (osppsvc) could not be installed") and 1603, and everything was rolled back: DEFERRED_LOWLEVEL.md, B33 |
+
+**One moment is too late to cancel, on Windows XP as well.** A "Yes" to "Are you sure you want to cancel setup?" in the last
+three seconds of the last package (that long under emulation) ends setup.exe with an error (Windows 2000: "Setup.exe has
+generated errors"; Windows XP: "Microsoft Setup Bootstrapper has encountered a problem"). It is Office's own fault: OSETUP.DLL
+of Office 2010, which then has to undo a package that is complete already, hands its C runtime an invalid argument
+(exception 0xC0000417 at OSETUP.DLL+2F6433) while it notes Windows Installer's messages. Made to happen on both systems by
+letting Windows Installer's service wait at that place, it is the same address with the same callers. Nothing is damaged: the
+service goes on undoing the change by itself -- until it has finished, some minutes, setup says "Another install is currently
+in progress" --, and then the change can be made again.
 
 Components that need the .NET Framework are only offered when it is there: without it setup leaves 21 of them out (on Windows
 XP as well). Install the Framework first, then add them.
