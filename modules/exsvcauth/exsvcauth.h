@@ -38,7 +38,10 @@ typedef PVOID PACL;
 #define EXS_STATUS_INVALID_PARAMETER     ((NTSTATUS)0xC000000D)
 #define EXS_STATUS_NO_MEMORY             ((NTSTATUS)0xC0000017)
 #define EXS_STATUS_NO_SUCH_USER          ((NTSTATUS)0xC0000064)
-#define EXS_STATUS_LOGON_SESSION_EXISTS  ((NTSTATUS)0xC0000105)
+#define EXS_STATUS_LOGON_SESSION_EXISTS  ((NTSTATUS)0xC00000EE)
+
+/* RTL_CRITICAL_SECTION of a 32-bit process. */
+typedef struct _EXS_CRITICAL_SECTION { DWORD Opaque[6]; } EXS_CRITICAL_SECTION;
 
 /* NTSTATUS success test. NTSTATUS is signed; error/warning codes set the high
    bit, so a signed ">= 0" distinguishes success/informational from failure. */
@@ -82,6 +85,16 @@ typedef struct _EXS_LSA_TOKEN_INFORMATION_V1 {
     EXS_TOKEN_OWNER          Owner;
     EXS_TOKEN_DEFAULT_DACL   DefaultDacl;
 } EXS_LSA_TOKEN_INFORMATION_V1;
+
+/* TOKEN_SOURCE: who has made a token, and NtCreateToken, with which it is made (ntdll.dll). */
+typedef struct _EXS_TOKEN_SOURCE { CHAR SourceName[8]; EXS_LUID SourceIdentifier; } EXS_TOKEN_SOURCE;
+typedef NTSTATUS (WINAPI *PEXS_NT_CREATE_TOKEN)(HANDLE *Token, ULONG DesiredAccess, PVOID ObjectAttributes, ULONG TokenType,
+                                                EXS_LUID *LogonId, EXS_LARGE_INTEGER *ExpirationTime, EXS_TOKEN_USER *User,
+                                                EXS_TOKEN_GROUPS *Groups, EXS_TOKEN_PRIVILEGES *Privileges, EXS_TOKEN_OWNER *Owner,
+                                                EXS_TOKEN_PRIMARY_GROUP *PrimaryGroup, EXS_TOKEN_DEFAULT_DACL *DefaultDacl,
+                                                EXS_TOKEN_SOURCE *Source);
+#define EXS_TOKEN_QUERY              0x0008u
+#define EXS_TOKEN_PRIMARY            1u
 
 /* LSA_TOKEN_INFORMATION_TYPE. */
 #define EXS_LsaTokenInformationNull  0

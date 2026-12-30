@@ -144,6 +144,19 @@ class Runtime:
             tls[index] = value
             return 1
 
+        # The start of Windows Vista's additions makes its security cookie of these.
+        for name, value in (("GetCurrentProcessId", 0x444), ("GetCurrentThreadId", 0x123), ("GetTickCount", 0x10000)):
+            em.handle("KERNEL32.DLL!" + name, 0)(lambda em_, value=value: value)
+
+        @em.handle("KERNEL32.DLL!GetSystemTimeAsFileTime", 1)
+        def get_system_time_as_file_time(em_, pointer):
+            em_.uc.mem_write(pointer, b"\x11" * 8)
+
+        @em.handle("KERNEL32.DLL!QueryPerformanceCounter", 1)
+        def query_performance_counter(em_, pointer):
+            em_.uc.mem_write(pointer, b"\x22" * 8)
+            return 1
+
         @em.handle("KERNEL32.DLL!GetModuleHandleA", 1)
         def get_module_handle_a(em_, name):
             text = em_.read_c_string(name).decode("latin-1").lower() if name else ""

@@ -1995,6 +1995,10 @@ gives the same answers on both systems.
 **What stays as it was.**
 - *GUID partition tables* are shown as the protective MBR says, and are not written, by the disk codes: the 32-bit Windows XP
   does the same. The kernel exports know them on both.
+- *ftdisk.sys's codes for a volume's attributes* (IOCTL_VOLUME_SET_GPT_ATTRIBUTES, _GET_GPT_ATTRIBUTES, 0x560034 and 0x560038:
+  hidden, read-only, a shadow copy). They are for GUID partition tables; for all volumes of an ordinary disk together Windows
+  XP writes them into the third sector of the disk, where boot managers keep their code. They came for the shadow copies of
+  Windows Server 2003, and nothing in Windows XP asks for them (looked for in all its programs and DLLs).
 - *scsiport.sys's IOCTL_STORAGE_BREAK_RESERVATION*: Windows XP's driver takes the first byte of the request, its length, for
   the bus number and refuses every caller that fills the structure as it is documented. There is nothing to give.
 - *IOCTL_STORAGE_PREDICT_FAILURE for tape drives* needs a routine of the drive's own driver, written for Windows XP; with
@@ -2095,6 +2099,7 @@ media; nothing of them is in this repository), unchanged. What they stand on is 
 | A network adapter's settings in `root\wmi` | the 34 requests Windows XP's ndis.sys passes on for WMI and Windows 2000's does not: what kind of network it is, the VLAN, and 32 of wireless networks. They are entered in ndis.sys's own table (in memory), so its code answers them; Setup lets only administrators change them, as Windows XP does | `modules/exntos/exntos_ndiswmi.c` |
 | The machine in `root\wmi` | what Windows XP's kernel and mssmbios.sys tell: the firmware's names for the machine, its numbers (UUID, IEEE 1394), its event log, ACPI's description of the old devices | `modules/exntos/exntos_machinewmi.c`, `exntos_wmilib.c` |
 | A keyboard's type and subtype in `root\wmi` | the second block Windows XP's i8042prt.sys has; ExUser's raw input reads it, too | `modules/exntos/exntos_keyboardwmi.c` |
+| The firmware revision of a USB device in `root\wmi` (MSDeviceUI_FirmwareRevision) | the block Windows XP's usbhub.sys has for each device on a port: bcdDevice of the device's own descriptor, "hh.hh" | `modules/exntos/exntos_usbwmi.c` |
 | The meaning of the events in trace files | 52 classes of Windows XP's (`MSNT_SystemTrace`, `EventTrace` and what is derived from them), without which a program sees only bytes | `modules/exwmiprv/xptrace.mof` |
 | The host's own providers | drivers' methods with a list among their parameters, which Windows 2000's provider for drivers cannot do; the two for programs with a provider of their own | `modules/exwmiprv/exwmiprv_own.c`, `_drivers.c` |
 | Programs with a provider of their own ("decoupled") | IWbemDecoupledRegistrar and IWbemDecoupledBasicEventProvider in the program; behind them the host, which knows the running programs and asks them: objects, queries, changes, methods, events | `modules/exwbem/exwbem_registrar.c`, `modules/exwmiprv/exwmiprv_clients.c`, `exwmiprv_decoupled.c` |
@@ -2454,23 +2459,27 @@ without Windows XP's files, too.
   time; a program that has been killed is left out of an answer (Windows XP: a while of RPC errors); the provider is told that
   nobody listens any more.
 
-**What Windows XP's WMI has besides, and Windows 2000 still not:** in `root\wmi` the firmware revision of USB devices and the
-event about newly registered drivers' data. Not sensible here: product activation, System Restore, Group
-Policy's result sets, the connection sharing and terminal server settings, the network protection agent.
+**What Windows XP's WMI has besides, and Windows 2000 still not:** in `root\wmi` the event that a driver has begun or
+ended to give data (MSWmi_GuidRegistrationInfo). Windows 2000's service of the drivers' data (wmicore.dll) does tell whoever
+listens, but in a block of another shape, and advapi32 in the listener's process clears the word that says which of the two it
+was, because other blocks have the distance to the next one there. An event that cannot say what has happened is worse than
+none: a query with WITHIN for the class one waits for does it on both systems. Not sensible here: product activation, System
+Restore, Group Policy's result sets, the connection sharing and terminal server settings, the network protection agent.
 
 **Validation.** `test/xpwmiclassestest*.c` (XPWMIC.EXE), `test/xpwmiscripttest.vbs`; the same program on both systems
-(2026-12-29, Windows XP SP3 / Windows 2000 SP4 with Update Rollup 1 and ExWrapper):
+(2026-12-30, Windows XP SP3 / Windows 2000 SP4 with Update Rollup 1 and ExWrapper):
 
 | Part | Windows XP SP3 | Windows 2000 |
 |---|---|---|
-| /classes, every class with what Windows XP added, asked for all its instances | 411 of 411 | 442 of 442 (31 more: the consumers, which Windows XP has in root\subscription) |
+| /classes, every class with what Windows XP added, asked for all its instances | 509 of 509 | 540 of 540 (31 more: the consumers, which Windows XP has in root\subscription) |
 | /values, the answers against the system's own functions | 83 of 83 | 83 of 83 |
 | /strings, a program that passes ordinary strings | 47 of 47 | 47 of 47 |
 | /users, as an administrator and as another user | 13 and 10 | 13 and 10 |
 | /methods | 54 of 54 | 55 of 55 |
 | /events, processes, threads, modules, volumes, the clock; the providers' process ended under a listener, the WMI service stopped and started again | 46 of 46 | 48 of 48 |
 | /consumers, five kinds, the script and the message among them; a subscription whose query has LIKE | 51 of 51 | 99 of 99 |
-| /like, queries with LIKE: patterns, numbers, values that are missing, what is refused, which properties the answers have, every way to ask, events alone and counted, 650 patterns of chance, 400 of them from four threads | 223 of 223 | 223 of 223 |
+| /like, queries with LIKE: patterns, numbers, values that are missing, what is refused, which properties the answers have, every way to ask, events alone and counted, 650 patterns of chance, 400 of them from four threads; the same through the proxy MIDL generates, as a program on another computer asks (/elsewhere) | 223 and 224 | 223 and 224 |
+| /eventsystem, what the event system tells about itself (subscriptions that come, go and fail) and who may listen to it; queries it refuses, with Windows XP's reasons | 216 of 216 | 216 of 216 |
 | /sessions, the sessions of event tracing against what the system says about them, made and changed in both ways; a provider switched on and off | 290 of 290 | 290 of 290 |
 | /providers, which are loaded, in which process, how often asked; suspended, unloaded, loaded again; the events about them | 248 of 248, as the first program after the start of Windows: its list keeps the providers of hosts that are gone | 246 of 246 |
 | /scenarios, the consumers of root\subscription that work with many events: objects in memory with timers and averages, statements, templates, the service stopped and started, an event provider the service has let go | 200 of 200 | 195 of 195 |
@@ -2483,9 +2492,10 @@ Policy's result sets, the connection sharing and terminal server settings, the n
 | /dns | 38 of 38 | 38 of 38 |
 | /drivers, a disk's health against what the disk itself answers | 140 of 140 (two disks) | 89 of 89 |
 | /machine, the firmware's names, numbers and log against its raw tables, the physical memory and the registry | 39 of 39 (without the two classes above) | 53 of 53 |
+| /usb, a device that goes and comes back twelve times under constant questions | 17 of 17 | 17 of 17 |
 | /network, with a wireless adapter of the test's own (`test/xpwirelesstest_driver.c`), as an administrator and as another user | 134 of 134 | 149 of 149 |
-| /decoupled, programs with a provider of their own: they come, go and are killed, with and without windows, asked by their own user and by another, listened to, still there when the host or the WMI service has been started again; who may get whose events; events nobody listens for | 297 of 297; the last step, removing the namespace, waits there for programs that were killed | 319 of 319 |
-| /nocom, events of a program without COM: every kind of value alone and together, 16000 of them from four threads; on Windows 2000 also programs that break the rules of the pipe, 400 connections with bytes of chance, an ordinary user, a program that hangs, a host that is ended | 269 of 269, run as the system | 380 of 380 |
+| /decoupled, programs with a provider of their own: they come, go and are killed, with and without windows, asked by their own user and by another, listened to, still there when the host or the WMI service has been started again; who may get whose events; events nobody listens for | 635 of 635; then, taking the last provider back, it waits there for programs that were killed | 567 of 567 |
+| /nocom, events of a program without COM: every kind of value alone and together, 16000 of them from four threads; on Windows 2000 also programs that break the rules of the pipe, 400 connections with bytes of chance, an ordinary user, a program that hangs, a host that is ended | 316 of 316, run as the system | 426 of 426 |
 | /services, 13 services that obey, fail, die, need what is not there or cannot log on; 300 starts and stops, with a listener and beside one that hangs | 321 of 321 | 321 of 321 |
 | the scripting objects (`test/xpwmiscripttest.vbs`) | 95 of 95 | 95 of 95 |
 
@@ -4142,7 +4152,7 @@ the acceptance image): 42 of 42, every value as Windows XP's -- the OEM INF no c
 (Windows 2000's own VerifyFile had answered TRUST_E_SUBJECT_FORM_UNKNOWN), machine.inf's signer the catalog's own
 ("Microsoft Windows 2000 Publisher", version 2:5.0, where Windows XP's catalog names its own).
 
-### B33. A service registered as "NT AUTHORITY\LocalService" or "NT AUTHORITY\NetworkService" starts at its first StartService -- DONE (ExAdvapi, 2026-12-23)
+### B33. A service registered as "NT AUTHORITY\LocalService" or "NT AUTHORITY\NetworkService" starts at its first StartService, and an installer can change, read and restore it -- DONE (ExAdvapi, 2026-12-23, 2026-12-30)
 **Symptom:** acceptance run #99 (the build that made ExNtos.sys a boot driver): SVCPROFT's LocalService service
 failed with ERROR_SERVICE_DEPENDENCY_FAIL (1068) at every one of its twenty starts over ten seconds, while the
 NetworkService service, made the same way a moment later, started; runs #96 to #98 had passed.
@@ -4160,7 +4170,7 @@ from a watcher of the service database (ExSvcHost, the service-accounts section 
 program that creates a service and starts it at once can reach StartService before the watcher's pass reaches the
 new key -- the test's first StartService did, in a build whose boot took a different course.
 
-**Fix (`modules/exadvapi/exadvapi_svcacct.c`).** advapi32's own **CreateServiceW / A, ChangeServiceConfigW / A and
+**Fix (`modules/exadvapi/exadvapi_serviceaccounts.c`).** advapi32's own **CreateServiceW / A, ChangeServiceConfigW / A and
 StartServiceW / A** are repointed at ExAdvapi (ADVAPI32_SERVICE_REDIRECTS entries 3..8 in
 `tools/augment_sysrepl_office.py`, the originals at advapi32's ordinal-only aliases 1163..1168), which write the
 ".\" form before the service controller can start the service: CreateService for the service it made, before it
@@ -4171,9 +4181,52 @@ error is the original's. The watcher stays for the starts that never come throug
 the next boot), and is now race-free itself: its notification is armed before each pass and waited for after it, so
 a change made during a pass is seen.
 
-**Validation.** SVCPROFT's new check **svc-start-first**: the first StartService, called right after CreateService,
+**The two names, and the repair of Office 2010 (2026-12-30).** "Repair" of an installed Office 2010 ended with Windows
+Installer's **error 1923** ("Service 'Office Software Protection Platform' (osppsvc) could not be installed. Verify that you
+have sufficient privileges to install system services"), everything was rolled back, and the product's result was **1603**.
+Windows Installer changes the service that is there: ChangeServiceConfig with "NT AUTHORITY\NetworkService" and no password.
+Both systems' controllers compare that name with the one in the registry (services.exe's ScValidateAndChangeAccount, the same
+code in both): the same account needs no password, another one does, and without it the answer is ERROR_INVALID_SERVICE_ACCOUNT
+(1057). On Windows XP the names are the same; here the registry has ".\NetworkService". Now
+- ChangeServiceConfigW / A ask with the name in the registry first, and with the documented one when the service has another
+  account;
+- **QueryServiceConfigW / A** are repointed too (ADVAPI32_SERVICE_QUERY_REDIRECTS, aliases 1200 and 1201) and answer with the name
+  Windows XP has: programs pass it on to LookupAccountName, to give the service access to a file, and Windows Installer to
+  CreateService, when it puts a service back it has removed. The controller refuses ".\NetworkService" there, so an uninstall
+  that failed half-way would have left the product without its service;
+- CreateServiceW / A and the pass over the database know every spelling Windows XP takes: "NT AUTHORITY\NETWORK SERVICE" is what
+  LookupAccountSid gives and installers made with WiX use, also with the authority in this Windows' language. Such a service could
+  be made, but not started (1068).
+
+**One logon session for all of an account's processes (`modules/exsvcauth/exsvcauth.c`, 2026-12-30).** The new test below
+found that a second service of an account did not start while another one ran (1069, in the log "A device attached to the
+system is not functioning"), and that afterwards, once the account's last process had ended, none of its services started any
+more until Windows was started again. All processes of LocalService share the logon session 0x3E5, all of NetworkService 0x3E4,
+on every machine. Windows XP's Negotiate package looks for that session first and makes it only when there is none. Windows
+2000's LSA (read with its symbols: LsapCreateLogonSession, ShtAddHandle) refuses a second record for a session, with
+STATUS_UNSUCCESSFUL and before it asks the kernel, but has counted the first record up: when the kernel lets the session go,
+the record stays, and every later logon is refused. Now the account's first logon makes the session, and a token the package
+keeps open holds it for good. Besides,
+- GetUserName gives a service what LookupAccountSid says, as on Windows XP ("LOCAL SERVICE"; the authority as this Windows calls
+  it, asked of lsasrv.dll): before, it gave "LocalService", and after a program's LogonUser nothing;
+- a logon the LSA refuses after the package's answer, because the account may not log on as a service, no longer uses up the
+  session's record;
+- the LSA puts each logon's names into the record without a lock and frees those before them. The service controller makes one
+  logon after the other, but a program's LogonUser may come at the same time; so a logon waits until the one before it has had
+  time to end (100 ms).
+
+**Validation.** SVCPROFT's check **svc-start-first**: the first StartService, called right after CreateService,
 starts the service. Windows XP SP3: 34 of 34; Windows 2000 with ExWrapper (the package installed over the
 acceptance image of run #99): 34 of 34, both services started by their first StartService.
+`test/serviceaccounttest.c` (SVCACCT.EXE): each account, each spelling, the W and the A functions -- made, read with too little
+and with just enough room, changed with the same account, started, given another account and its own again; two services of an
+account at once, and one after all of them have ended; LogonUser from a service of the system; then two threads that change and
+start a service each, two that read the settings and a service that logs both accounts on, all at the same time: Windows XP
+SP3 429 of 429, Windows 2000 429 of 429.
+`test/host/exadvapi_serviceaccounts_hosttest.py`: programs of chance on a model of Windows 2000's controller, compared with
+Windows XP's rules (1275846 checks). `test/host/exsvcauth_sessions_hosttest.py`: the package's source in a model of the LSA and
+the kernel's sessions, eight threads, with and without memory and rights (26799 checks). Office's repair: `OFFICE_INSTALL.md`,
+8a.
 
 ### B34. Windows XP's SetupInstallFromInfSection flags: SPINST_COPYINF and Windows XP's SPINST_ALL -- DONE (ExSetup, 2026-12-23); the callback-aware DLL registration OPEN
 **Symptom:** with A23 in place Kaspersky Anti-Virus 2019's installation went on until its driver installer

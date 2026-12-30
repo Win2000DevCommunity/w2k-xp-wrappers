@@ -244,6 +244,10 @@ if wait_for_serial 'GAES3-XPPROGT-RC' 600; then
     log "MSConfig and the games of Windows XP (set up by the installer from the Windows XP SP3 media) test:"
     grep -a 'XPPROGRAMS:\|GAES3-XPPROGT' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 fi
+if wait_for_serial 'GAES3-MANYAPPS-RC' 3600; then
+    log "every program of the Start menu at the same time:"
+    grep -a 'MANYAPPS:\|GAES3-MANYAPPS' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
 if wait_for_serial 'GAES3-COMPOSIT-RC' 300; then
     log "Windows XP's WS_EX_COMPOSITED (user32 -> ExUser) test:"
     grep -a 'COMPOSITED:\|GAES3-COMPOSIT' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
@@ -411,6 +415,10 @@ fi
 if wait_for_serial 'GAES3-ACCTNAME-RC' 300; then
     log "Windows XP's service accounts by name and by SID (advapi32 -> ExAdvapi) test:"
     grep -a 'ACCTNAME: FAIL\|ACCTNAME: RESULT\|GAES3-ACCTNAME' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
+if wait_for_serial 'GAES3-SVCACCT-RC' 600; then
+    log "services that run as LocalService and NetworkService, made, changed, read and started (advapi32 -> ExAdvapi) test:"
+    grep -a 'SVCACCT: FAIL\|SVCACCT: INFO\|SVCACCT: RESULT\|GAES3-SVCACCT' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 fi
 if wait_for_serial 'GAES3-SAFERTOK-RC' 300; then
     log "Windows XP's Safer token computation and NtCompareTokens (advapi32 -> ExAdvapi, ntdll -> ExNtdll) test:"

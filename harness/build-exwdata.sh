@@ -156,6 +156,10 @@
 #                      names Start -> Run knows, the shortcuts, the registered
 #                      client of the Internet games; then each program started,
 #                      its window looked at and closed)
+#   MANYAPPS.EXE       on-target stress test: every program of the Start menu at
+#                      the same time, some closed, others and the same ones
+#                      started, round after round; no program may fail or hang,
+#                      and the kernel's memory and the handles come back
 #   COMPOSIT.EXE       on-target test of Windows XP's WS_EX_COMPOSITED
 #                      (user32 -> ExUser): creation rules, the style read back,
 #                      SetWindowLong and SetParent as XP handles them
@@ -347,6 +351,10 @@
 #                      and by SID (advapi32 -> ExAdvapi): LookupAccountName /
 #                      Sid, LsaLookupNames / Sids, and the RPC runtime's
 #                      mutual-authentication lookup of "LocalService"
+#   SVCACCT.EXE        on-target test of services that run as LocalService and
+#                      NetworkService (advapi32 -> ExAdvapi): CreateService,
+#                      ChangeServiceConfig with the account they have, as a
+#                      product's repair does it, QueryServiceConfig, StartService
 #   SAFERTOK.EXE       on-target test of Windows XP's Safer token computation
 #                      (advapi32 -> ExAdvapi: SaferComputeTokenFromLevel at the
 #                      five levels, the inert token Windows Installer 4.5 asks
@@ -610,6 +618,8 @@ INK_TEST_BINARY="$REPO_DIR/build/inktest.exe"
 [ -f "$INK_TEST_BINARY" ] || fail "missing $INK_TEST_BINARY (run build/build.sh)"
 XP_PROGRAMS_TEST_BINARY="$REPO_DIR/build/xpprogramstest.exe"
 [ -f "$XP_PROGRAMS_TEST_BINARY" ] || fail "missing $XP_PROGRAMS_TEST_BINARY (run build/build.sh)"
+MANY_PROGRAMS_TEST_BINARY="$REPO_DIR/build/manyappstest.exe"
+[ -f "$MANY_PROGRAMS_TEST_BINARY" ] || fail "missing $MANY_PROGRAMS_TEST_BINARY (run build/build.sh)"
 COMPOSITED_TEST_BINARY="$REPO_DIR/build/compositedtest.exe"
 [ -f "$COMPOSITED_TEST_BINARY" ] || fail "missing $COMPOSITED_TEST_BINARY (run build/build.sh)"
 SUSPEND_TEST_BINARY="$REPO_DIR/build/suspendprocesstest.exe"
@@ -704,6 +714,8 @@ SSE2_MATH_TEST_BINARY="$REPO_DIR/build/sse2mathtest.exe"
 [ -f "$SSE2_MATH_TEST_BINARY" ] || fail "missing $SSE2_MATH_TEST_BINARY (run build/build.sh)"
 ACCOUNT_NAME_TEST_BINARY="$REPO_DIR/build/acctnametest.exe"
 [ -f "$ACCOUNT_NAME_TEST_BINARY" ] || fail "missing $ACCOUNT_NAME_TEST_BINARY (run build/build.sh)"
+SERVICE_ACCOUNT_TEST_BINARY="$REPO_DIR/build/serviceaccounttest.exe"
+[ -f "$SERVICE_ACCOUNT_TEST_BINARY" ] || fail "missing $SERVICE_ACCOUNT_TEST_BINARY (run build/build.sh)"
 SAFER_TOKEN_TEST_BINARY="$REPO_DIR/build/safertokentest.exe"
 [ -f "$SAFER_TOKEN_TEST_BINARY" ] || fail "missing $SAFER_TOKEN_TEST_BINARY (run build/build.sh)"
 SERVICE_PROFILE_TEST_BINARY="$REPO_DIR/build/svcprofiletest.exe"
@@ -893,6 +905,7 @@ mcopy -o -i "$FAT_TARGET" "$KNOWN_DLL_RULE_TEST_BINARY"      "::/KDLLTEST.EXE"
 mcopy -o -i "$FAT_TARGET" "$MEDIA_FORMAT_TEST_BINARY"        "::/WMFTEST.EXE"
 mcopy -o -i "$FAT_TARGET" "$INK_TEST_BINARY"                 "::/INKTEST.EXE"
 mcopy -o -i "$FAT_TARGET" "$XP_PROGRAMS_TEST_BINARY"         "::/XPPROGT.EXE"
+mcopy -o -i "$FAT_TARGET" "$MANY_PROGRAMS_TEST_BINARY"       "::/MANYAPPS.EXE"
 mcopy -o -i "$FAT_TARGET" "$COMPOSITED_TEST_BINARY"          "::/COMPOSIT.EXE"
 mcopy -o -i "$FAT_TARGET" "$SUSPEND_TEST_BINARY"             "::/SUSPPROC.EXE"
 mcopy -o -i "$FAT_TARGET" "$FAST_CALL_TEST_BINARY"           "::/FASTCALL.EXE"
@@ -940,6 +953,7 @@ mcopy -o -i "$FAT_TARGET" "$MSI_UI_TEST_PACKAGE3"            "::/MSIUI3.MSI"
 mcopy -o -i "$FAT_TARGET" "$PRINT_DRIVER_TEST_BINARY"        "::/PRNDRV.EXE"
 mcopy -o -i "$FAT_TARGET" "$SSE2_MATH_TEST_BINARY"           "::/SSE2MATH.EXE"
 mcopy -o -i "$FAT_TARGET" "$ACCOUNT_NAME_TEST_BINARY"        "::/ACCTNAME.EXE"
+mcopy -o -i "$FAT_TARGET" "$SERVICE_ACCOUNT_TEST_BINARY"     "::/SVCACCT.EXE"
 mcopy -o -i "$FAT_TARGET" "$SAFER_TOKEN_TEST_BINARY"         "::/SAFERTOK.EXE"
 mcopy -o -i "$FAT_TARGET" "$SERVICE_PROFILE_TEST_BINARY"     "::/SVCPROFT.EXE"
 mcopy -o -i "$FAT_TARGET" "$KASPERSKY_USER_TEST_BINARY"      "::/KAVUTEST.EXE"

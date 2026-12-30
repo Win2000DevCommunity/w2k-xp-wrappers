@@ -615,6 +615,32 @@ current ExWrapper (a KMS client installation without a KMS host reports "---OOB_
 
 ---
 
+## 8a. Changing an installed Office: more components, fewer, repair
+
+Add/Remove Programs -> "Microsoft Office Professional Plus 2010" -> **Change** works as on Windows XP: "Add or Remove
+Features", "Repair", "Remove". Nothing has to be started through ExSpoof for it: what Add/Remove Programs starts is Office's
+own setup.exe in `Common Files\Microsoft Shared\OFFICE14\Office Setup Controller`, and ExCompat knows it by its name. The
+Office disc is not needed either; setup takes the files from the copy it has kept (`MSOCache`).
+
+Checked on 2026-12-30 (the current package, Office 2010 with .NET Framework 3.5 SP1 and 4.0 on the machine, installed with
+the usual choices), each time with Windows Installer's own log beside setup's -- no step ended with **error 1603**:
+
+| What | Result |
+|---|---|
+| Every component "Run all from My Computer" (`setup.exe /modify ProPlus /config ...`), the ones for the .NET Framework among them: programmability support of all programs, Visual Studio Tools for Applications, Business Connectivity Services | 0; 148 components before, 166 afterwards |
+| Access, Publisher, OneNote, InfoPath, SharePoint Workspace, templates and add-ins taken away, through Add/Remove Programs' own command | 3010: done, a restart is due |
+| The same ones added again at once, **without** that restart | 0; the same 166 |
+| Publisher taken away and added again in setup's windows, the second time while Word was open | "The configuration ... is complete"; Publisher starts |
+| Repair | 3010: done, a restart is due; all 18 packages without an error. Before 2026-12-30 it ended with **error 1923** ("Service 'Office Software Protection Platform' (osppsvc) could not be installed") and 1603, and everything was rolled back: DEFERRED_LOWLEVEL.md, B33 |
+
+Components that need the .NET Framework are only offered when it is there: without it setup leaves 21 of them out (on Windows
+XP as well). Install the Framework first, then add them.
+
+Lines such as `FormatFilesInUseTemplate: ... ErrorId=1603, Template='The file is being held in use ...'` in setup's log
+(`%TEMP%\SetupExe(...).log`) are no error: setup notes the text it would show if a file were in use, and that text has the
+number 1603 in Windows Installer's own table. An error has the line `MainEngineThread is returning 1603` in Windows
+Installer's log (`MSI*.LOG`).
+
 ## Reference scripts
 
 ### `SPPUP.BAT` (per-boot bring-up — osppsvc of an already-installed Office)

@@ -239,8 +239,11 @@ def fallback_runs(keys, files):
 
 
 def failure_runs(keys, files):
-    for mode, expected in (("no-providers", "no CryptoAPI provider could make a 2048-bit RSA key pair"),
-                           ("short-keys", "no CryptoAPI provider could make a 2048-bit RSA key pair"),
+    # ... with the step at which each of the three key sources has failed, and the stand-in's error.
+    no_keys = "no CryptoAPI provider could make a 2048-bit RSA key pair: "
+    failed = lambda *steps: no_keys + "; ".join("%s provider %s 0x80090020" % step for step in steps)
+    for mode, expected in (("no-providers", failed(("Enhanced", "acquire"), ("Enhanced", "acquire"), ("Base", "acquire"))),
+                           ("short-keys", failed(("Enhanced", "export"), ("Enhanced", "export"), ("Base", "genkey"))),
                            ("bad-signature", "the root certificate could not be made or did not verify")):
         result = run(keys, mode, files)
         made = os.path.exists(os.path.join(result["dir"], "catalog.cat"))

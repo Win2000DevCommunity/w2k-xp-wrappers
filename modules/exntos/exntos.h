@@ -59,11 +59,11 @@
  *                     that answers it (exntos_ctlcodes.h); the codes
  *                     themselves in exntos_diskcodes.c
  *   exntos_deviceio.c requests of this driver's own to other drivers' devices
- *   exntos_diskwmi.c, exntos_ndiswmi.c, exntos_machinewmi.c, exntos_keyboardwmi.c
- *                     what Windows XP's drivers and its kernel tell WMI and
+ *   exntos_diskwmi.c, exntos_ndiswmi.c, exntos_machinewmi.c, exntos_keyboardwmi.c,
+ *   exntos_usbwmi.c   what Windows XP's drivers and its kernel tell WMI and
  *                     Windows 2000's do not: about disks, network adapters, the
- *                     machine itself, keyboards (exntos_wmilib.h: their common
- *                     part)
+ *                     machine itself, keyboards, USB devices (exntos_wmilib.h:
+ *                     their common part)
  *============================================================================*/
 #ifndef EXNTOS_H
 #define EXNTOS_H

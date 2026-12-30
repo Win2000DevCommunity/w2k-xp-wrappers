@@ -271,7 +271,9 @@ the ".\\" form of the service accounts' names before Windows 2000's service
 controller can start the service -- at its first start it links a Net Logon
 dependency into the record of a service registered as
 "NT AUTHORITY\\LocalService" or "NT AUTHORITY\\NetworkService" and keeps it
-until it restarts; modules/exadvapi/exadvapi_svcacct.c),
+until it restarts --, with QueryServiceConfigW/A (ADVAPI32_SERVICE_QUERY_REDIRECTS,
+aliases 1200..), which answer with the name Windows XP has;
+modules/exadvapi/exadvapi_serviceaccounts.c),
 and so are LookupAccountNameW/A, LookupAccountSidW/A and LsaLookupSids
 (ADVAPI32_ACCOUNT_REDIRECTS, aliases 1170..: Windows XP's service accounts
 LocalService and NetworkService by name and by SID, which Windows 2000's LSA
@@ -1488,7 +1490,7 @@ ADVAPI32_SIDSTRING_REDIRECTS = ("ConvertStringSidToSidW", "ConvertStringSidToSid
 # append only.
 #
 # CreateServiceW/A, ChangeServiceConfigW/A and StartServiceW/A (entries 3..8,
-# modules/exadvapi/exadvapi_svcacct.c, EXSVCACCT_FIRST_ALIAS_ORDINAL there):
+# modules/exadvapi/exadvapi_serviceaccounts.c, kOriginals there):
 # Windows XP's service controller starts a service registered as
 # "NT AUTHORITY\LocalService" or "NT AUTHORITY\NetworkService"; Windows
 # 2000's, at the first start, links a start dependency on Net Logon into the
@@ -1504,6 +1506,13 @@ ADVAPI32_SERVICE_REDIRECTS = ("SetServiceStatus", "RegisterServiceCtrlHandlerExW
                               "CreateServiceW", "CreateServiceA",
                               "ChangeServiceConfigW", "ChangeServiceConfigA",
                               "StartServiceW", "StartServiceA")
+
+# QueryServiceConfigW/A (the same file): the ".\" form stays between ExAdvapi
+# and the service controller; a program gets "NT AUTHORITY\NetworkService" and
+# "NT AUTHORITY\LocalService", which it may pass on to LookupAccountName or
+# CreateService. The same contract.
+ADVAPI32_SERVICE_QUERY_FIRST_ALIAS = 1200
+ADVAPI32_SERVICE_QUERY_REDIRECTS = ("QueryServiceConfigW", "QueryServiceConfigA")
 
 # advapi32's account name <-> SID resolution, repointed at ExAdvapi
 # (modules/exadvapi/exadvapi_sid.c): Windows XP's LSA knows the service
@@ -1598,6 +1607,8 @@ REDIRECTS = {"ADVAPI32.DLL": [(name, "ExAdvapi." + name, CRYPTOAPI_FIRST_ALIAS +
                               for index, name in enumerate(ADVAPI32_SIDSTRING_REDIRECTS)] +
                              [(name, "ExAdvapi." + name, ADVAPI32_SERVICE_FIRST_ALIAS + index)
                               for index, name in enumerate(ADVAPI32_SERVICE_REDIRECTS)] +
+                             [(name, "ExAdvapi." + name, ADVAPI32_SERVICE_QUERY_FIRST_ALIAS + index)
+                              for index, name in enumerate(ADVAPI32_SERVICE_QUERY_REDIRECTS)] +
                              [(name, "ExAdvapi." + name, ADVAPI32_ACCOUNT_FIRST_ALIAS + index)
                               for index, name in enumerate(ADVAPI32_ACCOUNT_REDIRECTS)] +
                              [(name, "ExAdvapi." + name, ADVAPI32_TRACE_FIRST_ALIAS + index)

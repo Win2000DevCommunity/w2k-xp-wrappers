@@ -43,6 +43,7 @@ extern const EXN_CONTROL_CODE g_exnCdRomControlCodes[];         /* exntos_cdromc
 extern const EXN_CONTROL_CODE g_exnMountManagerCodes[];         /* exntos_mountcodes.c: mountmgr.sys */
 extern const EXN_CONTROL_CODE g_exnAtaControlCodes[];           /* exntos_atacodes.c: atapi.sys    */
 extern const EXN_CONTROL_CODE g_exnUsbHubControlCodes[];        /* exntos_usbcodes.c: usbhub.sys   */
+extern const EXN_CONTROL_CODE g_exnUsb2HubControlCodes[];       /*                    usbhub20.sys: none, it has them */
 extern const EXN_CONTROL_CODE g_exnSecurityCodes[];             /* exntos_securitycodes.c: ksecdd.sys */
 extern const EXN_CONTROL_CODE g_exnIpControlCodes[];            /* exntos_ipcodes.c: tcpip.sys     */
 extern const EXN_CONTROL_CODE g_exnTraceControlCodes[];         /* exntos_trace.c: the kernel's WMI */
@@ -63,6 +64,7 @@ void     ExnForgetAtaDrive(PVOID deviceObject);                                 
    control codes. */
 typedef void (*EXN_DRIVER_SERVED)(PVOID driverObject);
 void     ExnExtendDiskWmi(PVOID driverObject);                                         /* exntos_diskwmi.c    */
+void     ExnExtendUsbHubWmi(PVOID driverObject);                                       /* exntos_usbwmi.c     */
 
 /* For the list of disk.sys (exntos_diskwmi.c): a disk's verdict on itself and its
    SMART values. */

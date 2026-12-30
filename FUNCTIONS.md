@@ -14,12 +14,12 @@ The counts below are taken from what the installer package ships, by
 says whether this file, README.md and ARCHITECTURE.md are up to date):
 
 <!-- function-inventory:summary:begin (written by tools/function_inventory.py) -->
-**1145 functions programs reach on Windows 2000 with ExWrapper**: 649 new exports of Windows 2000's own system DLLs (forwarders to the modules and routines inside the DLLs), 181 Windows XP names for functions Windows 2000 exports by ordinal only or under another name, 233 existing exports repointed to Windows XP's behaviour, and the 82 exports of the new DLLs (uxtheme.dll, bcrypt.dll, ncobjapi.dll) -- across 29 system DLLs. The 36 module DLLs export 1174 functions in all: 921 reached by programs, 78 ExWrapper's own interfaces between its parts, 9 entry points Windows calls (COM, LSA, Winsock), 85 superseded (the system DLL now serves the function itself: Windows XP's name on its own export, or a routine inside it) and 81 implemented but not exported by their system DLL.
+**1147 functions programs reach on Windows 2000 with ExWrapper**: 649 new exports of Windows 2000's own system DLLs (forwarders to the modules and routines inside the DLLs), 181 Windows XP names for functions Windows 2000 exports by ordinal only or under another name, 235 existing exports repointed to Windows XP's behaviour, and the 82 exports of the new DLLs (uxtheme.dll, bcrypt.dll, ncobjapi.dll) -- across 29 system DLLs. The 36 module DLLs export 1176 functions in all: 923 reached by programs, 78 ExWrapper's own interfaces between its parts, 9 entry points Windows calls (COM, LSA, Winsock), 85 superseded (the system DLL now serves the function itself: Windows XP's name on its own export, or a routine inside it) and 81 implemented but not exported by their system DLL.
 
 | System DLL | New exports | XP names for Windows 2000's own functions | Repointed to Windows XP's behaviour |
 |---|---|---|---|
 | activeds.dll | 2 | 0 | 0 |
-| advapi32.dll | 69 | 0 | 70 |
+| advapi32.dll | 69 | 0 | 72 |
 | comctl32.dll | 0 | 25 | 0 |
 | crypt32.dll | 5 | 0 | 1 |
 | dbghelp.dll | 3 | 0 | 0 |
@@ -52,7 +52,7 @@ says whether this file, README.md and ARCHITECTURE.md are up to date):
 |---|---|---|---|---|---|---|
 | Bcrypt.dll | 14 | 14 | 0 | 0 | 0 | 0 |
 | ExAds.dll | 2 | 2 | 0 | 0 | 0 | 0 |
-| ExAdvapi.dll | 190 | 144 | 42 | 0 | 4 | 0 |
+| ExAdvapi.dll | 192 | 146 | 42 | 0 | 4 | 0 |
 | ExComctl.dll | 26 | 0 | 0 | 0 | 25 | 1 |
 | ExCompat.dll | 0 | 0 | 0 | 0 | 0 | 0 |
 | ExConsrv.dll | 1 | 0 | 0 | 0 | 0 | 1 |
@@ -521,7 +521,7 @@ the callback run in the program, the crash handed to the debugger that was set b
 - ✓ `EnumPageFilesA` ‹psapi.dll (new)›
 - ✓ `EnumPageFilesW` ‹psapi.dll (new)›
 
-## `exadvapi` — ADVAPI32.DLL  (190 exports: 144 reached by programs; 42 ExWrapper interfaces; 4 superseded)
+## `exadvapi` — ADVAPI32.DLL  (192 exports: 146 reached by programs; 42 ExWrapper interfaces; 4 superseded)
 
 Security, services (SCM), registry, token, LSA, crypto
 
@@ -715,6 +715,8 @@ Security, services (SCM), registry, token, LSA, crypto
 - ✓ `QueryAllTracesW` ‹advapi32.dll (Windows XP's behaviour, repointed)›
 - ✓ `StartTraceA` ‹advapi32.dll (Windows XP's behaviour, repointed)›
 - ✓ `StartTraceW` ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `QueryServiceConfigA` ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `QueryServiceConfigW` ‹advapi32.dll (Windows XP's behaviour, repointed)›
 
 ## `exuxtheme` — UXTHEME.DLL  (53 exports: 48 named, 5 by ordinal only; 53 reached by programs)
 

@@ -14,6 +14,7 @@
       network adapters   modules/exntos/exntos_ndiswmi.c
       the machine        modules/exntos/exntos_machinewmi.c
       keyboards          modules/exntos/exntos_keyboardwmi.c
+      USB devices        modules/exntos/exntos_usbwmi.c
 
   ExWmiPrv.exe compiles the file at the first start of Windows after Setup and
   enters it in WMI's list "Autorecover MOFs"; xpdrivers-remove.mof takes the
@@ -684,4 +685,22 @@ class MSKeyboard_ExtendedID : MSKeyboard
 
     [WmiDataId(1), read, Description("4: an enhanced keyboard with 101 or 102 keys; 7: a Japanese, 8: a Korean one.")] uint32 Type;
     [WmiDataId(2), read, Description("Its maker's number for it.")] uint32 Subtype;
+};
+
+/*---------------------------------------------------------------------------
+  USB devices
+---------------------------------------------------------------------------*/
+[abstract]
+class MSDeviceUI
+{
+};
+
+[WMI, Dynamic: ToInstance, Provider("WMIProv"), Guid("{4504B1D4-C5EE-4df6-951F-16180E3DD815}"),
+ Description("The revision of a USB device's firmware, as the device itself says it.")]
+class MSDeviceUI_FirmwareRevision : MSDeviceUI
+{
+    boolean Active;
+    [key] string InstanceName;
+
+    [WmiDataId(1), read, Description("Two digits, a point and two digits.")] string FirmwareRevision;
 };

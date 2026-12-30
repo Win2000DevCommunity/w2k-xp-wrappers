@@ -255,6 +255,7 @@ void CheckDrivers(void);                        /* xpwmiclassestest_drivers.c */
 DWORD AskDriversOnce(WBEM_SERVICES *drivers, FOUND *found);
 void CheckMachine(void);                        /* xpwmiclassestest_machine.c */
 DWORD AskMachineOnce(WBEM_SERVICES *drivers, FOUND *found);
+void CheckUsbDevices(void);                     /* xpwmiclassestest_usb.c     */
 void CheckNetwork(void);                        /* xpwmiclassestest_network.c */
 void CheckNetworkAsUser(void);                  /* "/asnetworkuser": started by /network as an ordinary user */
 void CheckStrings(void);                        /* xpwmiclassestest_proxy.c   */

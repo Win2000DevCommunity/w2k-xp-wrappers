@@ -280,6 +280,12 @@ rem     knows, the shortcuts and the registered client of the Internet games,
 rem     then starts every program, looks at what it shows and closes it
 if exist %SRC%\XPPROGT.EXE %SRC%\XPPROGT.EXE
 if exist %SRC%\XPPROGT.EXE echo GAES3-XPPROGT-RC=%errorlevel% >COM1
+rem     Every program of the Start menu at the same time, Office's among them:
+rem     MANYAPPS starts them all at once, closes some, starts others and the
+rem     same ones again, and closes them all; none may fail, hang or have to be
+rem     ended, and what the kernel gave them has to come back
+if exist %SRC%\MANYAPPS.EXE %SRC%\MANYAPPS.EXE /rounds 2 /dwell 30 /wait 600
+if exist %SRC%\MANYAPPS.EXE echo GAES3-MANYAPPS-RC=%errorlevel% >COM1
 rem     Windows XP's WS_EX_COMPOSITED through the installed user32.dll
 rem     (-> ExUser): Chrome 49's bubbles and pop-ups are created with it
 if exist %SRC%\COMPOSIT.EXE %SRC%\COMPOSIT.EXE
@@ -527,6 +533,10 @@ rem     Windows XP's service accounts by name and by SID (advapi32 -> ExAdvapi),
 rem     the RPC runtime's mutual-authentication lookup of "LocalService" among them
 if exist %SRC%\ACCTNAME.EXE %SRC%\ACCTNAME.EXE
 if exist %SRC%\ACCTNAME.EXE echo GAES3-ACCTNAME-RC=%errorlevel% >COM1
+rem     Services that run as these accounts, made, changed with the account they
+rem     have, as the repair of Office does it, read, started and changed again
+if exist %SRC%\SVCACCT.EXE %SRC%\SVCACCT.EXE
+if exist %SRC%\SVCACCT.EXE echo GAES3-SVCACCT-RC=%errorlevel% >COM1
 rem     Windows XP's Safer token computation (advapi32 -> ExAdvapi) at the five
 rem     levels and NtCompareTokens (ntdll -> ExNtdll)
 if exist %SRC%\SAFERTOK.EXE %SRC%\SAFERTOK.EXE

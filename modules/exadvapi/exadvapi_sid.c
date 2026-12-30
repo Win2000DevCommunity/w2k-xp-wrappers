@@ -636,6 +636,16 @@ static ULONG ExLookupNameServiceKind(const WCHAR *accountName)
     return 0;
 }
 
+/* The same for the account of a service (exadvapi_serviceaccounts.c). Its name always has the
+   authority: a bare one the service controller refuses before anybody looks for it. */
+ULONG ExServiceAccountOfQualifiedName(const WCHAR *accountName)
+{
+    const WCHAR *character;
+    for (character = accountName; *character != 0; character++)
+        if (*character == L'\\') return ExLookupNameServiceKind(accountName);
+    return 0;
+}
+
 /*---------------------------------------------------------------------------
   LookupAccountNameW / LookupAccountNameA.
 

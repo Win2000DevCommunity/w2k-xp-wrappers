@@ -188,3 +188,4 @@ const EXN_CONTROL_CODE g_exnUsbHubControlCodes[] = {
     { IOCTL_USB_HUB_CYCLE_PORT,                     CyclePort },
     { 0, NULL }
 };
+const EXN_CONTROL_CODE g_exnUsb2HubControlCodes[] = { { 0, NULL } };    /* usbhub20.sys has all four itself */

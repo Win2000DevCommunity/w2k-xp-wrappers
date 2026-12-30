@@ -56,6 +56,8 @@ EXPORTS
     CreateServiceA=ExAdvapiCreateServiceA
     ChangeServiceConfigW=ExAdvapiChangeServiceConfigW
     ChangeServiceConfigA=ExAdvapiChangeServiceConfigA
+    QueryServiceConfigW=ExAdvapiQueryServiceConfigW
+    QueryServiceConfigA=ExAdvapiQueryServiceConfigA
     StartServiceW=ExAdvapiStartServiceW
     StartServiceA=ExAdvapiStartServiceA
     ; --- the service controller serves programs while it is still starting the
@@ -195,7 +197,7 @@ EXPORTS
     ExMountServiceAccountHives=ExMountServiceAccountHives
     ; --- normalize account-service ObjectNames to the ".\" local form so the W2K
     ;     SCM starts them without injecting the Net Logon dependency: a one-shot
-    ;     pass and a continuous change-watcher (exadvapi_svcacct.c) ---
+    ;     pass and a continuous change-watcher (exadvapi_serviceaccounts.c) ---
     ExRewriteAccountServicesToDotForm=ExRewriteAccountServicesToDotForm
     ExWatchServiceAccountNames=ExWatchServiceAccountNames
     ; --- LSA-equivalent service-account token factory (exadvapi_svctoken.c):

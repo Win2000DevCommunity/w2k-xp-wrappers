@@ -23,7 +23,9 @@
  *   - No routine here re-enters LSA (no LookupPrivilegeValue, no policy LPC).
  *     The token is assembled entirely from fixed well-known SIDs and privilege
  *     LUIDs. Those constants are byte-for-byte identical on every localized
- *     build of Windows, so the package is inherently language-independent.
+ *     build of Windows, so the package is inherently language-independent. The
+ *     one thing that is not, what this Windows calls "NT AUTHORITY", is asked of
+ *     lsasrv.dll once, by the direct calls its own packages make.
  *============================================================================*/
 #include "exsvcauth.h"
 
@@ -377,6 +379,179 @@ static NTSTATUS ExsBuildTokenInfo(ULONG userRid, ULONG logonLow,
 }
 
 /*===========================================================================
+  The accounts' names, which the LSA keeps with their logon session.
+
+  GetUserName gives them to every process of the session (LsarGetUserName).
+  Windows XP takes them from its table of the well-known accounts
+  (NegpIsLocalOrNetworkService), so GetUserName and LookupAccountSid say the
+  same. Here, too: the accounts' names are those of modules/exadvapi/exadvapi_sid.c,
+  and the authority is what this Windows calls it, the domain of S-1-5-18
+  ("NT-AUTORITÄT" on a German one).
+===========================================================================*/
+__declspec(dllimport) HMODULE WINAPI GetModuleHandleW(LPCWSTR);
+__declspec(dllimport) FARPROC WINAPI GetProcAddress(HMODULE, LPCSTR);
+
+#define EXS_AUTHORITY_CHARACTERS    64
+static WCHAR g_authorityName[EXS_AUTHORITY_CHARACTERS];     /* empty until lsasrv.dll has given it */
+
+/* lsasrv.dll's functions for its own packages, and their structures (lsarpc's LSAPR_...). */
+typedef struct { ULONG Entries; PSID *Sids; } EXS_LSAPR_SIDS;
+typedef struct { ULONG Entries; PVOID Names; } EXS_LSAPR_NAMES;
+typedef struct { ULONG Entries; struct { EXS_UNICODE_STRING Name; PSID Sid; } *Domains; ULONG MaximumEntries; } EXS_LSAPR_DOMAINS;
+typedef NTSTATUS (WINAPI *PEXS_OPEN_POLICY_TRUSTED)(PVOID *policy);
+typedef NTSTATUS (WINAPI *PEXS_LOOKUP_SIDS)(PVOID policy, EXS_LSAPR_SIDS *sids, EXS_LSAPR_DOMAINS **domains, EXS_LSAPR_NAMES *names, ULONG level, ULONG *found);
+typedef NTSTATUS (WINAPI *PEXS_CLOSE)(PVOID *policy);
+typedef VOID     (WINAPI *PEXS_FREE)(PVOID memory);
+#define EXS_LOOKUP_WORKSTATION      1u                      /* LsapLookupWksta: all this machine knows */
+
+static VOID ExsAskForAuthorityName(void)
+{
+    static const WCHAR lsaServer[] = { 'l','s','a','s','r','v','.','d','l','l', 0 };
+    static const DWORD localSystem = 18;
+    HMODULE lsa = GetModuleHandleW(lsaServer);
+    PEXS_OPEN_POLICY_TRUSTED openPolicy = lsa != NULL ? (PEXS_OPEN_POLICY_TRUSTED)GetProcAddress(lsa, "LsaIOpenPolicyTrusted") : NULL;
+    PEXS_LOOKUP_SIDS lookupSids = lsa != NULL ? (PEXS_LOOKUP_SIDS)GetProcAddress(lsa, "LsarLookupSids") : NULL;
+    PEXS_CLOSE close = lsa != NULL ? (PEXS_CLOSE)GetProcAddress(lsa, "LsarClose") : NULL;
+    PEXS_FREE freeDomains = lsa != NULL ? (PEXS_FREE)GetProcAddress(lsa, "LsaIFree_LSAPR_REFERENCED_DOMAIN_LIST") : NULL;
+    PEXS_FREE freeNames = lsa != NULL ? (PEXS_FREE)GetProcAddress(lsa, "LsaIFree_LSAPR_TRANSLATED_NAMES") : NULL;
+    unsigned char sidBytes[8 + 4];
+    PSID sid = (PSID)sidBytes;
+    EXS_LSAPR_SIDS sids = { 1, &sid };
+    EXS_LSAPR_DOMAINS *domains = NULL;
+    EXS_LSAPR_NAMES names = { 0, NULL };
+    PVOID policy = NULL;
+    ULONG found = 0, index, characters;
+    if (openPolicy == NULL || lookupSids == NULL || close == NULL || freeDomains == NULL || freeNames == NULL) return;
+    ExsWriteSid(sidBytes, 5, 1, &localSystem);
+    if (!EXS_NT_SUCCESS(openPolicy(&policy))) return;
+    if (EXS_NT_SUCCESS(lookupSids(policy, &sids, &domains, &names, EXS_LOOKUP_WORKSTATION, &found)) && found == 1 && domains != NULL && domains->Entries != 0) {
+        const EXS_UNICODE_STRING *name = &domains->Domains[0].Name;
+        characters = name->Length / sizeof(WCHAR);
+        if (characters < EXS_AUTHORITY_CHARACTERS) {
+            for (index = 0; index < characters; index++) g_authorityName[index] = name->Buffer[index];
+            g_authorityName[characters] = 0;
+        }
+    }
+    freeDomains(domains);
+    freeNames(&names);
+    close(&policy);
+}
+
+static VOID ExsGiveNames(ULONG userRid, EXS_UNICODE_STRING **AccountName, EXS_UNICODE_STRING **AuthenticatingAuthority)
+{
+    static const WCHAR localService[]   = { 'L','O','C','A','L',' ','S','E','R','V','I','C','E', 0 };
+    static const WCHAR networkService[] = { 'N','E','T','W','O','R','K',' ','S','E','R','V','I','C','E', 0 };
+    static const WCHAR ntAuthority[]    = { 'N','T',' ','A','U','T','H','O','R','I','T','Y', 0 };
+    if (AccountName != NULL)             *AccountName = ExsAllocLsaUStr(userRid == 19 ? localService : networkService);
+    if (AuthenticatingAuthority != NULL) *AuthenticatingAuthority = ExsAllocLsaUStr(g_authorityName[0] != 0 ? g_authorityName : ntAuthority);
+}
+
+/*===========================================================================
+  The logon sessions of the two accounts.
+
+  All processes of LocalService belong to one logon session, all of
+  NetworkService to another; their identifiers, 0x3E5 and 0x3E4, are the same on
+  every machine. Windows XP's LSA makes such a session when an account logs on
+  and looks for it first (NegpMakeServiceToken), and some service of both always
+  runs. Here the first logon of an account makes the session, and a token this
+  package keeps open holds it until Windows is shut down.
+
+  That is because of what Windows 2000 does with a session that is there already
+  (lsasrv.dll 5.0.2195.6695, read with its symbols, and .7011, seen):
+    - LsapCreateLogonSession puts its own record into a table first, which takes
+      each identifier once (ShtAddHandle), and answers STATUS_UNSUCCESSFUL for a
+      second one -- it never comes to ask the kernel, whose
+      STATUS_LOGON_SESSION_EXISTS would say what is the matter. The second
+      service of an account did not start while another one ran:
+      ERROR_SERVICE_LOGON_FAILED, "A device attached to the system is not
+      functioning".
+    - The call that was refused has counted the record up all the same. When the
+      account's last process had ended and the kernel had let the session go, the
+      record was still there, and the account could not log on at all any more
+      until Windows was started again.
+  With the token there is nothing to make a second time, and nothing goes away.
+
+  Two more things Windows XP's LSA does itself:
+    - A logon that fails after the package's answer -- the account has not got
+      the right for this kind of logon -- ends with LsapDeleteLogonSession. The
+      token keeps the kernel's session; the LSA's record, which has the names, is
+      counted down. LsaApLogonTerminated, which the LSA calls just before, counts
+      it up again, with the refused call from above. For a logon through msv1_0.dll
+      the LSA calls that DLL instead; the session has counts to spare for those.
+    - The names of a logon go into the record after the package's answer, and those
+      that were there are freed without a lock (LsapSetLogonSessionAccountInfo;
+      Windows XP's keeps names that are the same). Two threads there for one session
+      could free the same memory twice: the service controller makes one logon after
+      the other, but a program's LogonUser may come at any time. So a logon waits
+      until the one before it has had time to end. Between two of the service
+      controller's a process starts, which takes about as long.
+===========================================================================*/
+__declspec(dllimport) VOID    WINAPI InitializeCriticalSection(EXS_CRITICAL_SECTION *);
+__declspec(dllimport) VOID    WINAPI EnterCriticalSection(EXS_CRITICAL_SECTION *);
+__declspec(dllimport) VOID    WINAPI LeaveCriticalSection(EXS_CRITICAL_SECTION *);
+__declspec(dllimport) DWORD   WINAPI GetTickCount(void);
+__declspec(dllimport) VOID    WINAPI Sleep(DWORD);
+
+#define EXS_DLL_PROCESS_ATTACH      1u
+#define EXS_LOCAL_SERVICE_SESSION   0x3E5u
+#define EXS_NETWORK_SERVICE_SESSION 0x3E4u
+#define EXS_RECORD_SPARES           64          /* 128 bytes of the LSA's memory each, once */
+#define EXS_LOGON_ENDS_WITHIN_MS    100u        /* after the package's answer; the LSA needs a few milliseconds */
+
+typedef struct {
+    EXS_CRITICAL_SECTION Lock;                  /* DllEntry makes it ready */
+    HANDLE volatile      Holder;                /* a token of the account's */
+    DWORD                LastLogon;             /* when the last one was answered */
+} EXS_SESSION;
+static EXS_SESSION g_sessions[2];               /* LocalService's, and NetworkService's */
+
+static NTSTATUS ExsMakeSessionHolder(EXS_LUID *logonId, EXS_LSA_TOKEN_INFORMATION_V1 *v1, HANDLE *holder)
+{
+    static const WCHAR ntdllName[] = { 'n','t','d','l','l','.','d','l','l', 0 };
+    EXS_TOKEN_SOURCE source = { { 'E','x','W','2','k','S','v','c' }, { 0, 0 } };
+    PEXS_NT_CREATE_TOKEN createToken = (PEXS_NT_CREATE_TOKEN)GetProcAddress(GetModuleHandleW(ntdllName), "NtCreateToken");
+    if (createToken == NULL) return EXS_STATUS_NOT_SUPPORTED;
+    return createToken(holder, EXS_TOKEN_QUERY, NULL, EXS_TOKEN_PRIMARY, logonId, &v1->ExpirationTime, &v1->User, v1->Groups,
+                       v1->Privileges, &v1->Owner, &v1->PrimaryGroup, &v1->DefaultDacl, &source);
+}
+
+/* The account's first logon makes its session. */
+static NTSTATUS ExsMakeSession(EXS_SESSION *session, EXS_LUID *logonId, EXS_LSA_TOKEN_INFORMATION_V1 *v1)
+{
+    NTSTATUS status = g_dispatch.CreateLogonSession(logonId);
+    HANDLE holder = NULL;
+    ULONG spare;
+    if (!EXS_NT_SUCCESS(status) && status != EXS_STATUS_LOGON_SESSION_EXISTS) return status;
+    status = ExsMakeSessionHolder(logonId, v1, &holder);
+    if (!EXS_NT_SUCCESS(status)) {
+        g_dispatch.DeleteLogonSession(logonId);
+        return status;
+    }
+    for (spare = 0; spare < EXS_RECORD_SPARES; spare++) g_dispatch.CreateLogonSession(logonId);
+    session->Holder = holder;
+    return EXS_STATUS_SUCCESS;
+}
+
+/* The account's session is there when this returns a success, and stays; the names can be given. */
+static NTSTATUS ExsEnterSession(ULONG userRid, EXS_LUID *logonId, EXS_LSA_TOKEN_INFORMATION_V1 *v1)
+{
+    EXS_SESSION *session = &g_sessions[userRid == 20 ? 1 : 0];
+    NTSTATUS status = EXS_STATUS_SUCCESS;
+    if (g_dispatch.CreateLogonSession == NULL || g_dispatch.DeleteLogonSession == NULL) return EXS_STATUS_NOT_SUPPORTED;
+    EnterCriticalSection(&session->Lock);
+    if (g_authorityName[0] == 0) ExsAskForAuthorityName();
+    if (session->Holder == NULL) {
+        status = ExsMakeSession(session, logonId, v1);
+    } else {
+        DWORD since = GetTickCount() - session->LastLogon;
+        if (since < EXS_LOGON_ENDS_WITHIN_MS) Sleep(EXS_LOGON_ENDS_WITHIN_MS - since);
+    }
+    session->LastLogon = GetTickCount();
+    LeaveCriticalSection(&session->Lock);
+    return status;
+}
+
+/*===========================================================================
   The LSA authentication-package entry points.
 ===========================================================================*/
 
@@ -480,8 +655,8 @@ NTSTATUS WINAPI LsaApLogonUser(PVOID ClientRequest,
     if (info.Signature != EXS_LOGON_INFO_SIGNATURE)
         return EXS_STATUS_INVALID_PARAMETER;    /* not a blob meant for this package */
 
-    if (info.WhichAccount == EXS_ACCOUNT_LOCALSERVICE)       { userRid = 19; logonLow = 0x3E5; }
-    else if (info.WhichAccount == EXS_ACCOUNT_NETWORKSERVICE) { userRid = 20; logonLow = 0x3E4; }
+    if (info.WhichAccount == EXS_ACCOUNT_LOCALSERVICE)       { userRid = 19; logonLow = EXS_LOCAL_SERVICE_SESSION; }
+    else if (info.WhichAccount == EXS_ACCOUNT_NETWORKSERVICE) { userRid = 20; logonLow = EXS_NETWORK_SERVICE_SESSION; }
     else return EXS_STATUS_NO_SUCH_USER;
 
     /* Build the token contents from the LSA heap. */
@@ -489,28 +664,22 @@ NTSTATUS WINAPI LsaApLogonUser(PVOID ClientRequest,
     if (!EXS_NT_SUCCESS(status))
         return status;
 
-    /* Establish the account's logon session under its well-known LUID. An
-       already-existing session is success (these LUIDs are shared across every
-       service host that runs as the account). Any hard failure undoes the
-       token allocation so nothing leaks. */
+    /* The account's logon session, which all its processes share. A failure
+       undoes the token allocation so nothing leaks. */
     LogonId->LowPart  = logonLow;
     LogonId->HighPart = 0;
-    if (g_dispatch.CreateLogonSession != NULL) {
-        NTSTATUS created = g_dispatch.CreateLogonSession(LogonId);
-        if (!EXS_NT_SUCCESS(created) && created != EXS_STATUS_LOGON_SESSION_EXISTS) {
-            ExsFreeTokenInfo(v1);
-            return created;
-        }
+    status = ExsEnterSession(userRid, LogonId, v1);
+    if (!EXS_NT_SUCCESS(status)) {
+        ExsFreeTokenInfo(v1);
+        return status;
     }
+    ExsGiveNames(userRid, AccountName, AuthenticatingAuthority);
 
     /* Success. LSA now owns the structure and frees it (member-by-member, the
        same walk as ExsFreeTokenInfo) once it has minted the token. */
     *TokenInformation     = v1;
     *TokenInformationType = EXS_LsaTokenInformationV1;
 
-    /* AccountName / AuthenticatingAuthority are optional informational outputs
-       used for auditing display; LSA tolerates NULL, so we leave them unset
-       rather than allocate localized strings this package does not own. */
     return EXS_STATUS_SUCCESS;
 }
 
@@ -540,15 +709,20 @@ NTSTATUS WINAPI LsaApCallPackage(PVOID ClientRequest,
 }
 
 /*
- * LsaApLogonTerminated -- called when a logon session created by this package
- * is being torn down. The service accounts use fixed, well-known logon LUIDs
- * shared across all service hosts and are managed by LSA for the life of the
- * session (as SYSTEM's 0x3E7 is), so there is no per-logon private state to
- * release here.
+ * LsaApLogonTerminated -- called when a logon session created by this package is
+ * being torn down. For the service accounts that can only be a logon which the LSA
+ * has refused after the package's answer: their sessions stay (ExsEnterSession).
+ * The LSA counts its record of the session down next; so it is counted up here. No
+ * lock: a thread that holds it may wait for the very logon that ends here.
  */
 VOID WINAPI LsaApLogonTerminated(EXS_LUID *LogonId)
 {
-    (void)LogonId;
+    const EXS_SESSION *session;
+    if (LogonId == NULL || LogonId->HighPart != 0) return;
+    if (LogonId->LowPart == EXS_LOCAL_SERVICE_SESSION) session = &g_sessions[0];
+    else if (LogonId->LowPart == EXS_NETWORK_SERVICE_SESSION) session = &g_sessions[1];
+    else return;
+    if (session->Holder != NULL) g_dispatch.CreateLogonSession(LogonId);
 }
 
 /*===========================================================================
@@ -703,11 +877,6 @@ typedef NTSTATUS (WINAPI *PFN_MSV_LOGONEX2)(PVOID, ULONG, PVOID, PVOID, ULONG,
                                             EXS_UNICODE_STRING **, EXS_UNICODE_STRING **,
                                             PVOID, PVOID *);
 
-/* kernel32 helpers, used only to reach the preserved-original MSV1_0 code.
-   (kernel32 is always present in lsass, so this adds no new load dependency.) */
-__declspec(dllimport) HMODULE WINAPI GetModuleHandleW(LPCWSTR);
-__declspec(dllimport) FARPROC WINAPI GetProcAddress(HMODULE, LPCSTR);
-
 static const WCHAR kMsvModule[] = { 'm','s','v','1','_','0','.','d','l','l', 0 };
 static const WCHAR kKernel32[]  = { 'k','e','r','n','e','l','3','2','.','d','l','l', 0 };
 
@@ -838,8 +1007,8 @@ static ULONG ExMsvClassifyServiceAccount(ULONG logonType, const unsigned char *s
     }
     ExMsvLogWStr("usr", user, userCch);
 
-    if (ExMsvEqualWideAsciiCI(user, userCch, kLocalService))   { *pLogonLow = 0x3E5; return 19; }
-    if (ExMsvEqualWideAsciiCI(user, userCch, kNetworkService)) { *pLogonLow = 0x3E4; return 20; }
+    if (ExMsvEqualWideAsciiCI(user, userCch, kLocalService))   { *pLogonLow = EXS_LOCAL_SERVICE_SESSION; return 19; }
+    if (ExMsvEqualWideAsciiCI(user, userCch, kNetworkService)) { *pLogonLow = EXS_NETWORK_SERVICE_SESSION; return 20; }
     return 0;
 }
 
@@ -1021,32 +1190,26 @@ NTSTATUS WINAPI ExMsvLogonUserEx2(PVOID ClientRequest, ULONG LogonType,
 
     LogonId->LowPart  = logonLow;
     LogonId->HighPart = 0;
-    if (g_dispatch.CreateLogonSession != NULL) {
-        NTSTATUS created = g_dispatch.CreateLogonSession(LogonId);
-        ExMsvLogU("session", (ULONG)created);
-        if (!EXS_NT_SUCCESS(created) && created != EXS_STATUS_LOGON_SESSION_EXISTS) {
-            if (g_dispatch.FreeClientBuffer != NULL)
-                g_dispatch.FreeClientBuffer(ClientRequest, clientProfile);
-            ExsFreeTokenInfo(v1);
-            return created;
-        }
+    status = ExsEnterSession(userRid, LogonId, v1);
+    ExMsvLogU("session", (ULONG)status);
+    if (!EXS_NT_SUCCESS(status)) {
+        if (g_dispatch.FreeClientBuffer != NULL)
+            g_dispatch.FreeClientBuffer(ClientRequest, clientProfile);
+        ExsFreeTokenInfo(v1);
+        if (SubStatus != NULL) *SubStatus = status;
+        return status;
     }
 
     /* Provide the informational OUT strings a genuine MSV1_0 logon returns:
-       the account name, the authenticating authority ("NT AUTHORITY"), and the
-       workstation name. LSA's post-logon processing (the token's source, the
+       the account's name, the authenticating authority, and the workstation's
+       name. LSA's post-logon processing (the token's source, the
        logon-session account record, and auditing) reads these, so returning
        them -- rather than leaving them NULL -- keeps that processing from
        dereferencing a null and faulting the whole logon. LSA takes ownership of
        each and frees it from the LSA heap. */
+    ExsGiveNames(userRid, AccountName, AuthenticatingAuthority);
     {
-        static const WCHAR kAcctLocal[]   = { 'L','o','c','a','l','S','e','r','v','i','c','e', 0 };
-        static const WCHAR kAcctNetwork[] = { 'N','e','t','w','o','r','k','S','e','r','v','i','c','e', 0 };
-        static const WCHAR kAuthority[]   = { 'N','T',' ','A','U','T','H','O','R','I','T','Y', 0 };
-        const WCHAR *acct    = (userRid == 19) ? kAcctLocal : kAcctNetwork;
         const WCHAR *machine = ExMsvLocalMachineName();
-        if (AccountName != NULL)             *AccountName = ExsAllocLsaUStr(acct);
-        if (AuthenticatingAuthority != NULL) *AuthenticatingAuthority = ExsAllocLsaUStr(kAuthority);
         if (MachineName != NULL && machine != NULL) *MachineName = ExsAllocLsaUStr(machine);
     }
 
@@ -1061,12 +1224,15 @@ NTSTATUS WINAPI ExMsvLogonUserEx2(PVOID ClientRequest, ULONG LogonType,
 }
 
 /*===========================================================================
-  DllEntry -- the module entry point. The package holds no per-process or
-  per-thread state beyond what LsaApInitializePackage captures into the file-
-  scope statics, so there is nothing to set up or tear down here.
+  DllEntry -- the module entry point. Only the locks of the accounts' sessions
+  have to be made ready; everything else comes with LsaApInitializePackage.
 ===========================================================================*/
 BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
 {
-    (void)instance; (void)reason; (void)reserved;
+    (void)instance; (void)reserved;
+    if (reason == EXS_DLL_PROCESS_ATTACH) {
+        InitializeCriticalSection(&g_sessions[0].Lock);
+        InitializeCriticalSection(&g_sessions[1].Lock);
+    }
     return TRUE;
 }

@@ -149,6 +149,10 @@ BOOL CryptAcquireContextW(HCRYPTPROV *provider, LPCWSTR container, LPCWSTR provi
     return FALSE;
 }
 
+/* What every failure of this stand-in is: the module writes it into its report. */
+#define NTE_FAIL            0x80090020u
+DWORD GetLastError(void) { return NTE_FAIL; }
+
 static FAKE_CONTEXT *Context(HCRYPTPROV provider)
 {
     if (provider < 1 || provider > 16 || !g_contexts[provider - 1].inUse) return NULL;

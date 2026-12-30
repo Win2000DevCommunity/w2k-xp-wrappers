@@ -14,68 +14,72 @@ forward 568 any SystemFunction036 ExAdvapi.SystemFunction036
 forward 569 any SaferCreateLevel ExAdvapi.SaferCreateLevel
 forward 570 any SaferCloseLevel ExAdvapi.SaferCloseLevel
 forward 571 any SaferGetLevelInformation ExAdvapi.SaferGetLevelInformation
-forward 572 any QueryTraceW ExAdvapi.QueryTraceW
-forward 573 any QueryTraceA ExAdvapi.QueryTraceA
-forward 574 any StopTraceW ExAdvapi.StopTraceW
-forward 575 any StopTraceA ExAdvapi.StopTraceA
-forward 576 any UpdateTraceW ExAdvapi.UpdateTraceW
-forward 577 any UpdateTraceA ExAdvapi.UpdateTraceA
-forward 578 any FlushTraceW ExAdvapi.FlushTraceW
-forward 579 any FlushTraceA ExAdvapi.FlushTraceA
-forward 580 any MD4Init ExAdvapi.MD4Init
-forward 581 any MD4Update ExAdvapi.MD4Update
-forward 582 any MD4Final ExAdvapi.MD4Final
-forward 583 any MD5Init ExAdvapi.MD5Init
-forward 584 any MD5Update ExAdvapi.MD5Update
-forward 585 any MD5Final ExAdvapi.MD5Final
-forward 586 any A_SHAInit ExAdvapi.A_SHAInit
-forward 587 any A_SHAUpdate ExAdvapi.A_SHAUpdate
-forward 588 any A_SHAFinal ExAdvapi.A_SHAFinal
-forward 589 any RegSaveKeyExW ExAdvapi.RegSaveKeyExW
-forward 590 any RegSaveKeyExA ExAdvapi.RegSaveKeyExA
-forward 591 any IsTokenUntrusted ExAdvapi.IsTokenUntrusted
-forward 592 any CreateCodeAuthzLevel ExAdvapi.CreateCodeAuthzLevel
-forward 593 any CloseCodeAuthzLevel ExAdvapi.CloseCodeAuthzLevel
-forward 594 any GetInformationCodeAuthzLevelW ExAdvapi.GetInformationCodeAuthzLevelW
-forward 595 any EnumerateTraceGuids ExAdvapi.EnumerateTraceGuids
-forward 596 any LogonUserExW ExAdvapi.LogonUserExW
-forward 597 any LogonUserExA ExAdvapi.LogonUserExA
-forward 598 any SaferComputeTokenFromLevel ExAdvapi.SaferComputeTokenFromLevel
-forward 599 any ComputeAccessTokenFromCodeAuthzLevel ExAdvapi.ComputeAccessTokenFromCodeAuthzLevel
-forward 600 any TraceMessageVa ExAdvapi.TraceMessageVa
-forward 601 any WmiGetFirstTraceOffset ExAdvapi.WmiGetFirstTraceOffset
-forward 602 any WmiGetTraceHeader ExAdvapi.WmiGetTraceHeader
-forward 603 any WmiParseTraceEvent ExAdvapi.WmiParseTraceEvent
-forward 604 any WmiOpenTraceWithCursor ExAdvapi.WmiOpenTraceWithCursor
-forward 605 any WmiGetNextEvent ExAdvapi.WmiGetNextEvent
-forward 606 any WmiConvertTimestamp ExAdvapi.WmiConvertTimestamp
-forward 607 any WmiCloseTraceWithCursor ExAdvapi.WmiCloseTraceWithCursor
-forward 608 any WmiQueryAllDataMultipleW ExAdvapi.WmiQueryAllDataMultipleW
-forward 609 any WmiQueryAllDataMultipleA ExAdvapi.WmiQueryAllDataMultipleA
-forward 610 any WmiQuerySingleInstanceMultipleW ExAdvapi.WmiQuerySingleInstanceMultipleW
-forward 611 any WmiQuerySingleInstanceMultipleA ExAdvapi.WmiQuerySingleInstanceMultipleA
-forward 612 any WmiReceiveNotificationsW ExAdvapi.WmiReceiveNotificationsW
-forward 613 any WmiReceiveNotificationsA ExAdvapi.WmiReceiveNotificationsA
-forward 614 any WdmWmiServiceMain ExAdvapi.WdmWmiServiceMain
+forward 572 any CredWriteW ExAdvapi.CredWriteW
+forward 573 any CredReadW ExAdvapi.CredReadW
+forward 574 any CredEnumerateW ExAdvapi.CredEnumerateW
+forward 575 any CredEnumerateA ExAdvapi.CredEnumerateA
+forward 576 any CredDeleteW ExAdvapi.CredDeleteW
+forward 577 any CredRenameW ExAdvapi.CredRenameW
+forward 578 any CredRenameA ExAdvapi.CredRenameA
+forward 579 any CredMarshalCredentialW ExAdvapi.CredMarshalCredentialW
+forward 580 any CredMarshalCredentialA ExAdvapi.CredMarshalCredentialA
+forward 581 any CredUnmarshalCredentialW ExAdvapi.CredUnmarshalCredentialW
+forward 582 any CredUnmarshalCredentialA ExAdvapi.CredUnmarshalCredentialA
+forward 583 any CredIsMarshaledCredentialW ExAdvapi.CredIsMarshaledCredentialW
+forward 584 any CredIsMarshaledCredentialA ExAdvapi.CredIsMarshaledCredentialA
+forward 585 any CredpConvertCredential ExAdvapi.CredpConvertCredential
+forward 586 any CredpConvertTargetInfo ExAdvapi.CredpConvertTargetInfo
+forward 587 any CredpDecodeCredential ExAdvapi.CredpDecodeCredential
+forward 588 any CredpEncodeCredential ExAdvapi.CredpEncodeCredential
+forward 589 any QueryTraceW ExAdvapi.QueryTraceW
+forward 590 any QueryTraceA ExAdvapi.QueryTraceA
+forward 591 any StopTraceW ExAdvapi.StopTraceW
+forward 592 any StopTraceA ExAdvapi.StopTraceA
+forward 593 any UpdateTraceW ExAdvapi.UpdateTraceW
+forward 594 any UpdateTraceA ExAdvapi.UpdateTraceA
+forward 595 any FlushTraceW ExAdvapi.FlushTraceW
+forward 596 any FlushTraceA ExAdvapi.FlushTraceA
+forward 597 any TraceMessageVa ExAdvapi.TraceMessageVa
+forward 598 any WmiGetFirstTraceOffset ExAdvapi.WmiGetFirstTraceOffset
+forward 599 any WmiGetTraceHeader ExAdvapi.WmiGetTraceHeader
+forward 600 any WmiParseTraceEvent ExAdvapi.WmiParseTraceEvent
+forward 601 any WmiOpenTraceWithCursor ExAdvapi.WmiOpenTraceWithCursor
+forward 602 any WmiGetNextEvent ExAdvapi.WmiGetNextEvent
+forward 603 any WmiConvertTimestamp ExAdvapi.WmiConvertTimestamp
+forward 604 any WmiCloseTraceWithCursor ExAdvapi.WmiCloseTraceWithCursor
+forward 605 any WmiQueryAllDataMultipleW ExAdvapi.WmiQueryAllDataMultipleW
+forward 606 any WmiQueryAllDataMultipleA ExAdvapi.WmiQueryAllDataMultipleA
+forward 607 any WmiQuerySingleInstanceMultipleW ExAdvapi.WmiQuerySingleInstanceMultipleW
+forward 608 any WmiQuerySingleInstanceMultipleA ExAdvapi.WmiQuerySingleInstanceMultipleA
+forward 609 any WmiReceiveNotificationsW ExAdvapi.WmiReceiveNotificationsW
+forward 610 any WmiReceiveNotificationsA ExAdvapi.WmiReceiveNotificationsA
+forward 611 any WdmWmiServiceMain ExAdvapi.WdmWmiServiceMain
+forward 612 any MD4Init ExAdvapi.MD4Init
+forward 613 any MD4Update ExAdvapi.MD4Update
+forward 614 any MD4Final ExAdvapi.MD4Final
+forward 615 any MD5Init ExAdvapi.MD5Init
+forward 616 any MD5Update ExAdvapi.MD5Update
+forward 617 any MD5Final ExAdvapi.MD5Final
+forward 618 any A_SHAInit ExAdvapi.A_SHAInit
+forward 619 any A_SHAUpdate ExAdvapi.A_SHAUpdate
+forward 620 any A_SHAFinal ExAdvapi.A_SHAFinal
+forward 621 any RegSaveKeyExW ExAdvapi.RegSaveKeyExW
+forward 622 any RegSaveKeyExA ExAdvapi.RegSaveKeyExA
+forward 623 any IsTokenUntrusted ExAdvapi.IsTokenUntrusted
+forward 624 any CreateCodeAuthzLevel ExAdvapi.CreateCodeAuthzLevel
+forward 625 any CloseCodeAuthzLevel ExAdvapi.CloseCodeAuthzLevel
+forward 626 any GetInformationCodeAuthzLevelW ExAdvapi.GetInformationCodeAuthzLevelW
+forward 627 any EnumerateTraceGuids ExAdvapi.EnumerateTraceGuids
+forward 628 any LogonUserExW ExAdvapi.LogonUserExW
+forward 629 any LogonUserExA ExAdvapi.LogonUserExA
+forward 630 any SaferComputeTokenFromLevel ExAdvapi.SaferComputeTokenFromLevel
+forward 631 any ComputeAccessTokenFromCodeAuthzLevel ExAdvapi.ComputeAccessTokenFromCodeAuthzLevel
 alias 1000 LsaLookupNames
 alias 1001 GetTokenInformation
 forward 1002 pin CredReadA ExAdvapi.CredReadA
 forward 1003 pin CredWriteA ExAdvapi.CredWriteA
 forward 1004 pin CredFree ExAdvapi.CredFree
 forward 1005 pin CredDeleteA ExAdvapi.CredDeleteA
-forward 1006 pin CredWriteW ExAdvapi.CredWriteW
-forward 1007 pin CredReadW ExAdvapi.CredReadW
-forward 1008 pin CredEnumerateW ExAdvapi.CredEnumerateW
-forward 1009 pin CredEnumerateA ExAdvapi.CredEnumerateA
-forward 1010 pin CredDeleteW ExAdvapi.CredDeleteW
-forward 1011 pin CredRenameW ExAdvapi.CredRenameW
-forward 1012 pin CredRenameA ExAdvapi.CredRenameA
-forward 1013 pin CredMarshalCredentialW ExAdvapi.CredMarshalCredentialW
-forward 1014 pin CredMarshalCredentialA ExAdvapi.CredMarshalCredentialA
-forward 1015 pin CredUnmarshalCredentialW ExAdvapi.CredUnmarshalCredentialW
-forward 1016 pin CredUnmarshalCredentialA ExAdvapi.CredUnmarshalCredentialA
-forward 1017 pin CredIsMarshaledCredentialW ExAdvapi.CredIsMarshaledCredentialW
-forward 1018 pin CredIsMarshaledCredentialA ExAdvapi.CredIsMarshaledCredentialA
 alias 1100 CryptAcquireContextA
 alias 1101 CryptAcquireContextW
 alias 1102 CryptReleaseContext
@@ -105,10 +109,6 @@ alias 1125 CryptSignHashA
 alias 1126 CryptSignHashW
 alias 1127 CryptVerifySignatureA
 alias 1128 CryptVerifySignatureW
-forward 1129 pin CredpConvertCredential ExAdvapi.CredpConvertCredential
-forward 1130 pin CredpConvertTargetInfo ExAdvapi.CredpConvertTargetInfo
-forward 1131 pin CredpDecodeCredential ExAdvapi.CredpDecodeCredential
-forward 1132 pin CredpEncodeCredential ExAdvapi.CredpEncodeCredential
 alias 1140 RegOpenKeyExW
 alias 1141 RegOpenKeyExA
 alias 1142 RegCreateKeyExW
@@ -148,6 +148,8 @@ alias 1193 QueryAllTracesA
 alias 1194 StartTraceW
 alias 1195 StartTraceA
 alias 1196 EnableTrace
+alias 1200 QueryServiceConfigW
+alias 1201 QueryServiceConfigA
 redirect ChangeServiceConfigA ExAdvapi.ChangeServiceConfigA
 redirect ChangeServiceConfigW ExAdvapi.ChangeServiceConfigW
 redirect CloseTrace ExAdvapi.CloseTrace
@@ -199,6 +201,8 @@ redirect OpenTraceW ExAdvapi.OpenTraceW
 redirect ProcessTrace ExAdvapi.ProcessTrace
 redirect QueryAllTracesA ExAdvapi.QueryAllTracesA
 redirect QueryAllTracesW ExAdvapi.QueryAllTracesW
+redirect QueryServiceConfigA ExAdvapi.QueryServiceConfigA
+redirect QueryServiceConfigW ExAdvapi.QueryServiceConfigW
 redirect RegCreateKeyExA ExAdvapi.RegCreateKeyExA
 redirect RegCreateKeyExW ExAdvapi.RegCreateKeyExW
 redirect RegOpenCurrentUser ExAdvapi.RegOpenCurrentUser

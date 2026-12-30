@@ -47,6 +47,9 @@
                     self-tests, against the disk's own answers
     /machine        what the firmware says about the machine, and its keyboards,
                     against the firmware's own tables (xpwmiclassestest_machine.c)
+    /usb            the firmware revision of USB devices, and the event about drivers that
+                    begin and end to give WMI data; a device goes and comes back
+                                                 (xpwmiclassestest_usb.c)
     /network        the same for a network adapter: a wireless one of the test's
                     own (XPWLANT.SYS, beside this program) comes and goes
                                                  (xpwmiclassestest_network.c)
@@ -833,7 +836,7 @@ static const PART kParts[] = {
     { L"/dns", CheckDnsConfiguration }, { L"/classes", CheckClasses }, { L"/values", CheckValues }, { L"/strings", CheckStrings },
     { L"/users", CheckUsers }, { L"/methods", CheckMethods }, { L"/events", CheckEvents }, { L"/consumers", CheckConsumers },
     { L"/filters", CheckFilters }, { L"/times", CheckTimes }, { L"/triggers", CheckTriggers }, { L"/performance", CheckPerformance }, { L"/drivers", CheckDrivers },
-    { L"/machine", CheckMachine }, { L"/network", CheckNetwork, TRUE }, { L"/decoupled", CheckDecoupled },
+    { L"/machine", CheckMachine }, { L"/usb", CheckUsbDevices }, { L"/network", CheckNetwork, TRUE }, { L"/decoupled", CheckDecoupled },
     { L"/nocom", CheckNoCom }, { L"/services", CheckServices }, { L"/like", CheckLike }, { L"/sessions", CheckSessions },
     { L"/providers", CheckProviders }, { L"/eventsystem", CheckEventSystem }, { L"/scenarios", CheckScenarios }, { L"/forwarding", CheckForwarding },
     { L"/blocks", CheckBlocks },

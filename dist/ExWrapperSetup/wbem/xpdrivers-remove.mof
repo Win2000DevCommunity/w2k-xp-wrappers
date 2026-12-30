@@ -52,3 +52,5 @@
 #pragma deleteclass("MSSmBios_SMBiosEventlog", nofail)
 #pragma deleteclass("MSAcpiInfo", nofail)
 #pragma deleteclass("MSKeyboard_ExtendedID", nofail)
+#pragma deleteclass("MSDeviceUI_FirmwareRevision", nofail)
+#pragma deleteclass("MSDeviceUI", nofail)

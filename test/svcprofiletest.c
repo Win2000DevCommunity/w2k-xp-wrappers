@@ -85,6 +85,7 @@ __declspec(dllimport) BOOL    WINAPI ReadFile(HANDLE, PVOID, DWORD, PDWORD, PVOI
 __declspec(dllimport) BOOL    WINAPI WriteFile(HANDLE, LPCVOID, DWORD, PDWORD, PVOID);
 __declspec(dllimport) BOOL    WINAPI CloseHandle(HANDLE);
 __declspec(dllimport) BOOL    WINAPI DeleteFileW(LPCWSTR);
+__declspec(dllimport) BOOL    WINAPI SetFileAttributesW(LPCWSTR, DWORD);
 __declspec(dllimport) BOOL    WINAPI CopyFileW(LPCWSTR, LPCWSTR, BOOL);
 __declspec(dllimport) DWORD   WINAPI GetFileAttributesW(LPCWSTR);
 __declspec(dllimport) HANDLE  WINAPI GetStdHandle(DWORD);
@@ -146,6 +147,7 @@ typedef LONG (WINAPI *PFN_SHGetFolderPathW)(HANDLE owner, int folder, HANDLE tok
 #define INVALID_FILE_ATTRIBUTES_      0xFFFFFFFFUL
 #define FILE_ATTRIBUTE_HIDDEN_        0x00000002UL
 #define FILE_ATTRIBUTE_DIRECTORY_     0x00000010UL
+#define FILE_ATTRIBUTE_NORMAL_        0x00000080UL
 #define GENERIC_READ_                 0x80000000UL
 #define GENERIC_WRITE_                0x40000000UL
 #define GENERIC_ALL_                  0x10000000UL
@@ -1011,6 +1013,14 @@ static BOOL StartTestService(SC_HANDLE_ service, DWORD *lastError, int *attempts
     return FALSE;
 }
 
+/* A copy of a file from a CD-ROM is read-only: it could neither be deleted nor,
+   when a run has left it behind, be copied again. */
+static BOOL CopyProgram(const WCHAR *from, const WCHAR *to)
+{
+    SetFileAttributesW(to, FILE_ATTRIBUTE_NORMAL_);
+    return CopyFileW(from, to, FALSE) && SetFileAttributesW(to, FILE_ATTRIBUTE_NORMAL_);
+}
+
 static void CheckProfileAsAccount(const TEST_ACCOUNT *account, DWORD accountNumber, const WCHAR *profileFolder)
 {
     static WCHAR modulePath[PATH_CHARS], programCopy[PATH_CHARS], logPath[PATH_CHARS], binaryPath[3 * PATH_CHARS];
@@ -1030,7 +1040,7 @@ static void CheckProfileAsAccount(const TEST_ACCOUNT *account, DWORD accountNumb
     if (length == 0 || length >= PATH_CHARS ||
         !WideAppend(programCopy, PATH_CHARS, profileFolder) || !WideAppend(programCopy, PATH_CHARS, kServiceProgramName) ||
         !WideAppend(logPath, PATH_CHARS, profileFolder) || !WideAppend(logPath, PATH_CHARS, kServiceLogName) ||
-        !CopyFileW(modulePath, programCopy, FALSE) || !CreateServiceLog(account, logPath)) {
+        !CopyProgram(modulePath, programCopy) || !CreateServiceLog(account, logPath)) {
         error = GetLastError();
         BeginVerdict(FALSE, "svc-setup", account);
         Put("the program copy or the log could not be made, error "); PutUnsigned(error);

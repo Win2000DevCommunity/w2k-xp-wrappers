@@ -639,6 +639,16 @@ clang $CFLAGS ../test/xpprogramstest.c -o xpprogramstest.obj
 lld-link $LDEXE xpprogramstest.obj kernel32.lib user32.lib gdi32.lib advapi32.lib ole32.lib /out:xpprogramstest.exe
 PES="$PES xpprogramstest.exe"
 
+echo "== manyappstest.exe (on-target stress test: every program of the Start menu at the same time) =="
+# MANYAPPS starts every shortcut of the Start menu at once, whatever is
+# installed, watches that all windows answer, closes some, starts others and
+# the same ones again, round after round, and closes them all: no program may
+# fail, hang or have to be ended, and the kernel's memory and the handles must
+# come back. "MANYAPPS:" lines, console and COM1 (test/manyappstest.c).
+clang $CFLAGS ../test/manyappstest.c -o manyappstest.obj
+lld-link $LDEXE manyappstest.obj kernel32.lib user32.lib ole32.lib /out:manyappstest.exe
+PES="$PES manyappstest.exe"
+
 echo "== suspendprocesstest.exe (on-target test of Windows XP's NtSuspendProcess / NtResumeProcess) =="
 # Run on Windows 2000 + ExWrapper (the augmented ntdll forwards them to
 # ExNtdll) and on Windows XP SP3 (its kernel's services): found in ntdll;
@@ -1190,7 +1200,7 @@ EXNTOS_PARTS="exntos exntos_procinfo exntos_imagename exntos_handleinfo exntos_n
               exntos_partitionex exntos_biosdisks exntos_ctlcodes exntos_diskcodes \
               exntos_classlibrary exntos_classcodes exntos_cdromcodes exntos_aacscodes exntos_mountcodes \
               exntos_atacodes exntos_usbcodes exntos_securitycodes exntos_ipcodes exntos_diskwmi exntos_ndiswmi \
-              exntos_wmilib exntos_machinewmi exntos_keyboardwmi exntos_brightness exntos_ldm exntos_dynamicdisks"
+              exntos_wmilib exntos_machinewmi exntos_keyboardwmi exntos_usbwmi exntos_brightness exntos_ldm exntos_dynamicdisks"
 for driver_source in $EXNTOS_PARTS; do
     clang $EXNTOS_CFLAGS ../modules/exntos/$driver_source.c -o $driver_source.obj
 done
@@ -1313,7 +1323,7 @@ PES="$PES xpcontrolcodestest.exe"
 XPWMIC_OBJECTS=
 for part in xpwmiclassestest xpwmiclassestest_classes xpwmiclassestest_proxy xpwmiclassestest_methods \
             xpwmiclassestest_events xpwmiclassestest_consumers xpwmiclassestest_filters xpwmiclassestest_performance xpwmiclassestest_drivers \
-            xpwmiclassestest_machine xpwmiclassestest_network xpwmiclassestest_decoupled xpwmiclassestest_program \
+            xpwmiclassestest_machine xpwmiclassestest_usb xpwmiclassestest_network xpwmiclassestest_decoupled xpwmiclassestest_program \
             xpwmiclassestest_sinksecurity xpwmiclassestest_guard xpwmiclassestest_nocom xpwmiclassestest_pipe xpwmiclassestest_services xpwmiclassestest_like xpwmiclassestest_sessions \
             xpwmiclassestest_providers xpwmiclassestest_eventsystem xpwmiclassestest_scenarios xpwmiclassestest_blocks \
             xpwmiclassestest_stress; do
@@ -1565,6 +1575,14 @@ PES="$PES svcprofiletest.exe"
 clang $CFLAGS ../test/acctnametest.c -o acctnametest.obj
 lld-link $LDEXE acctnametest.obj kernel32.lib /out:acctnametest.exe
 PES="$PES acctnametest.exe"
+
+# SVCACCT.EXE (test/serviceaccounttest.c): services that run as the two, made,
+# changed, read, started and changed again through advapi32's functions, as an
+# installer does it (modules/exadvapi/exadvapi_serviceaccounts.c on Windows
+# 2000), with a stress part.
+clang $CFLAGS ../test/serviceaccounttest.c -o serviceaccounttest.obj
+lld-link $LDEXE serviceaccounttest.obj kernel32.lib advapi32.lib excore.lib /out:serviceaccounttest.exe
+PES="$PES serviceaccounttest.exe"
 
 # SYSPARAM.EXE (test/sysparamtest.c): Windows XP's six per-user DWORD system
 # parameters through SystemParametersInfo (the ClearType settings WPF 4 reads,
