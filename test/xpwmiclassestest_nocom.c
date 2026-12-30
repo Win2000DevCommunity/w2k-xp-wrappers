@@ -158,6 +158,8 @@ TOLD g_told;
 HRESULT WINAPI TakeMessage(HANDLE source, DWORD message, PVOID user, PVOID data)
 {
     typedef struct { DWORD Id; LPCWSTR Language, Query; } NEW_QUERY;
+    typedef struct { LPCWSTR Language, Query; DWORD SidBytes; const BYTE *Sid; } ACCESS_CHECK;
+    const ACCESS_CHECK *question = (const ACCESS_CHECK *)data;
     if (user != (PVOID)&g_told) InterlockedIncrement(&g_told.Others);
     g_told.Source = source;
     switch (message) {
@@ -168,7 +170,13 @@ HRESULT WINAPI TakeMessage(HANDLE source, DWORD message, PVOID user, PVOID data)
         InterlockedIncrement(&g_told.NewQueries);
         break;
     case 3: InterlockedIncrement(&g_told.CancelledQueries); break;
-    case 4: InterlockedIncrement(&g_told.AccessChecks); break;          /* Windows XP's service asks the program who may listen */
+    case 4:                                                             /* may somebody listen? */
+        SetText(g_told.AskedQuery, question->Query);
+        g_told.ToldBefore = g_told.NewQueries;
+        g_told.SidBytes = question->SidBytes;
+        g_told.HasSid = question->Sid != NULL;
+        InterlockedIncrement(&g_told.AccessChecks);
+        return g_told.Answer;
     default: InterlockedIncrement(&g_told.Others);
     }
     return S_OK_;
@@ -179,6 +187,14 @@ BOOL Await(LONG volatile *number, LONG value, DWORD milliseconds)
     DWORD waited;
     for (waited = 0; waited < milliseconds && *number < value; waited += 50) Sleep(50);
     return *number >= value;
+}
+
+/* A source that sends each event at once. With Windows XP's library nothing of such a one
+   arrives: there it collects them for a tenth of a second. */
+HANDLE ConnectSource(PVOID user, CALLBACK_FUNCTION callback)
+{
+    return IS_WINDOWS_XP() ? g_library.Connect(NOCOM_NAMESPACE, NOCOM_PROVIDER, TRUE, LARGE_BUFFER, 100, user, callback)
+                           : g_library.Connect(NOCOM_NAMESPACE, NOCOM_PROVIDER, FALSE, 0, 0, user, callback);
 }
 
 BOOL AwaitActive(HANDLE object, BOOL isActive, DWORD milliseconds)
@@ -538,8 +554,7 @@ static void CheckSource(WBEM_SERVICES *services)
 
     g_part = "nocom source";
     memset(&g_told, 0, sizeof(g_told));
-    source = IS_WINDOWS_XP() ? g_library.Connect(NOCOM_NAMESPACE, NOCOM_PROVIDER, TRUE, LARGE_BUFFER, 100, &g_told, TakeMessage)
-                             : g_library.Connect(NOCOM_NAMESPACE, NOCOM_PROVIDER, FALSE, 0, 0, &g_told, TakeMessage);
+    source = ConnectSource(&g_told, TakeMessage);
     if (!Check(source != NULL, "a source", 0)) return;
     g_part = "nocom refusals";
     CheckRefusals(source);
@@ -620,6 +635,87 @@ static void CheckSource(WBEM_SERVICES *services)
     g_library.Destroy(everything);
 }
 
+/*---------------------------------------------------------------------------
+  Who may listen: the program is asked, and what it says counts.
+---------------------------------------------------------------------------*/
+#define COUNTED_QUERY       L"SELECT * FROM " COUNTED
+
+/* An event that the administrators may get, and one that nobody here may: which of them comes, 1
+   and 2. */
+static DWORD ProtectedEventsThatCome(HANDLE source, WBEM_ENUMERATOR *events)
+{
+    BYTE protection[256];
+    DWORD bytes, kind, came = 0;
+    HANDLE objects[3];
+    WBEM_OBJECT *event;
+    for (kind = 0; kind < 3; kind++) {                          /* the third one, for everybody, says that there are no more */
+        objects[kind] = g_library.CreateWithFormat(source, COUNTED, 0, kind < 2 ? L"Number!u! SECURITY_DESCRIPTOR!c[]!" : L"Number!u!");
+        AwaitActive(objects[kind], TRUE, 20000);
+        bytes = ProtectionFor(kind == 1, protection, sizeof(protection));
+        if (!(kind < 2 ? g_library.SetAndCommit(objects[kind], 0, kind + 1, protection, bytes) : g_library.SetAndCommit(objects[kind], 0, 4)))
+            Info("not sent", kind);
+    }
+    while ((event = NextEvent(events, 20000)) != NULL && NumberIn(event, L"Number") != 4) {
+        came |= NumberIn(event, L"Number");
+        Release(event);
+    }
+    Check(event != NULL, "one for everybody", came);
+    Release(event);
+    for (kind = 0; kind < 3; kind++) g_library.Destroy(objects[kind]);
+    return came;
+}
+
+static void CheckQuestions(WBEM_SERVICES *services)
+{
+    static const struct { const char *Name; HRESULT Answer, Learned; DWORD Coming, Questions; } cases[] = {
+        { "he may",                      S_OK_,                         S_OK_,                         3, 1 },
+        { "as the events say",           WBEM_S_SUBJECT_TO_SDS_,        S_OK_,                         1, 1 },
+        { "he may not",                  (HRESULT)0x80041003L,          (HRESULT)0x80041003L,          0, 1 },
+        { "it cannot say",               WBEM_E_PROVIDER_NOT_CAPABLE_,  S_OK_,                         3, 1 },
+        { "it is in trouble",            (HRESULT)0x80004005L,          (HRESULT)0x80004005L,          0, 2 },
+    };
+    WBEM_ENUMERATOR *events;
+    HANDLE source;
+    HRESULT result;
+    DWORD index;
+    g_part = "nocom who may listen";
+    memset(&g_told, 0, sizeof(g_told));
+    source = ConnectSource(&g_told, TakeMessage);
+    Sleep(IS_WINDOWS_XP() ? 5000 : 0);                          /* there only one that has been connected already is asked */
+    for (index = 0; index < sizeof(cases) / sizeof(cases[0]); index++) {
+        LONG asked = g_told.AccessChecks, told = g_told.NewQueries;
+        Info(cases[index].Name, (DWORD)cases[index].Answer);
+        g_told.Answer = cases[index].Answer;
+        result = BeginListening(services, COUNTED_QUERY, &events);
+        if (cases[index].Questions == 2) {                      /* the provider is loaded anew, and the program is not connected with it yet */
+            Info("the listener learns", (DWORD)result);
+            Release(events);
+            continue;
+        }
+        Same("the listener learns", (DWORD)result, (DWORD)cases[index].Learned);
+        Same("how often it was asked", (DWORD)(g_told.AccessChecks - asked), cases[index].Questions);
+        SameText("the query it was asked about", g_told.AskedQuery, COUNTED_QUERY);
+        Same("before it was told", (DWORD)(g_told.ToldBefore - told), 0);
+        Same("nobody says who he is", g_told.SidBytes, 0);
+        if (EXWMI_SUCCEEDED(result) && events != NULL) {
+            Check(Await(&g_told.NewQueries, told + 1, 20000), "it is told of his query", (DWORD)g_told.NewQueries);
+            Same("the events he gets", ProtectedEventsThatCome(source, events), cases[index].Coming);
+        } else {
+            Same("it is not told of his query", (DWORD)(g_told.NewQueries - told), 0);
+        }
+        Release(events);
+    }
+    g_library.Disconnect(source);
+
+    g_part = "nocom who may listen, a program that does not say it";
+    source = ConnectSource(NULL, NULL);
+    Sleep(IS_WINDOWS_XP() ? 5000 : 0);
+    if (Same("the listener learns", (DWORD)BeginListening(services, COUNTED_QUERY, &events), 0))
+        Same("the events he gets", ProtectedEventsThatCome(source, events), 3);
+    Release(events);
+    g_library.Disconnect(source);
+}
+
 /* Sources that come and go, some of them before WMI has noticed: what is left of them in
    this program. */
 #define SOURCES_THAT_GO     20
@@ -662,8 +758,7 @@ static void CheckRestartedService(WBEM_SERVICES *formerServices)
     DWORD number, wrong = 0;
     g_part = "nocom, the WMI service restarted";
     memset(&g_told, 0, sizeof(g_told));
-    source = IS_WINDOWS_XP() ? g_library.Connect(NOCOM_NAMESPACE, NOCOM_PROVIDER, TRUE, LARGE_BUFFER, 100, &g_told, TakeMessage)
-                             : g_library.Connect(NOCOM_NAMESPACE, NOCOM_PROVIDER, FALSE, 0, 0, &g_told, TakeMessage);
+    source = ConnectSource(&g_told, TakeMessage);
     counted = g_library.CreateWithFormat(source, COUNTED, 0, COUNTED_FORMAT);
     events = ListenTo(formerServices, L"SELECT * FROM " COUNTED);
     if (events == NULL) return;
@@ -692,23 +787,36 @@ static void CheckRestartedService(WBEM_SERVICES *formerServices)
     g_library.Disconnect(source);
 }
 
+static void CheckEverything(WBEM_SERVICES *services)
+{
+    CheckSource(services);
+    CheckQuestions(services);
+    CheckMany(services, "nocom many, in a large buffer", TRUE, LARGE_BUFFER, TRUE);
+    CheckMany(services, "nocom many, collected", TRUE, 0, FALSE);
+    CheckMany(services, "nocom many, in a small buffer", TRUE, 4096, FALSE);
+    if (!IS_WINDOWS_XP()) CheckMany(services, "nocom many, one by one", FALSE, 0, FALSE);
+    CheckComingAndGoing();
+    CheckOtherPrograms(services);
+    CheckRestartedService(services);
+}
+
+/* "/nocom guard": only who may listen. */
 void CheckNoCom(void)
 {
     WBEM_SERVICES *services = NULL;
+    LPCWSTR step = SwitchValue(L"/nocom");
     g_part = "nocom";
     if (!Same("the library's functions, with their ordinals", FindLibrary(), LIBRARY_FUNCTIONS)) return;
     BeginWithNewHost();
     AwaitOldWmi();
     RemoveNoComNamespace(FALSE);
     if (CompileNoComClasses() && Same("their namespace", (DWORD)Connect(NOCOM_NAMESPACE, &services), 0)) {
-        CheckSource(services);
-        CheckMany(services, "nocom many, in a large buffer", TRUE, LARGE_BUFFER, TRUE);
-        CheckMany(services, "nocom many, collected", TRUE, 0, FALSE);
-        CheckMany(services, "nocom many, in a small buffer", TRUE, 4096, FALSE);
-        if (!IS_WINDOWS_XP()) CheckMany(services, "nocom many, one by one", FALSE, 0, FALSE);
-        CheckComingAndGoing();
-        CheckOtherPrograms(services);
-        CheckRestartedService(services);
+        if (step != NULL && Contains(step, L"guard")) {
+            CheckQuestions(services);
+            CheckSilentProgram(services);
+        } else {
+            CheckEverything(services);
+        }
         Release(services);
         g_part = "nocom";
     }

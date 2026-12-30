@@ -53,7 +53,6 @@ __declspec(dllimport) BOOL    WINAPI GetTokenInformation(HANDLE token, DWORD inf
 __declspec(dllimport) BOOL    WINAPI EqualSid(PVOID first, PVOID second);
 
 #define TOKEN_USER_CLASS                1u              /* TokenUser */
-#define SID_BYTES_AT_MOST               68u
 #define CLSCTX_INPROC_SERVER_           0x1u
 
 static const EXWMI_GUID kClsidWbemLocator = EXWMI_CLSID_WBEM_LOCATOR;

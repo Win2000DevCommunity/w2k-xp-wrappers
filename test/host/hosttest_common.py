@@ -73,6 +73,31 @@ def build_driver(output, sources, include_dirs=(), sanitizers="address,undefined
     subprocess.check_call(command)
 
 
+def run_threaded_driver(name, driver_source, include_dirs, driver_arguments, timeout=600):
+    """Build a driver that makes its checks itself, and run it twice: under AddressSanitizer
+    and UndefinedBehaviorSanitizer with the target's 32 bits, and under ThreadSanitizer, which
+    wants 64. It writes "FAIL ..." for each check that fails, and at its end
+    "RESULT <checks> <failures>"; all of them are counted here."""
+    for variant, sanitizers, is_32bit in (("memory", "address,undefined", True), ("threads", "thread", False)):
+        program = temporary_path("%s_%s" % (name, variant))
+        build_driver(program, [driver_source], include_dirs=include_dirs, sanitizers=sanitizers, target_32bit=is_32bit,
+                     libraries=("-lpthread",),
+                     extra_flags=("-fshort-wchar", "-fms-extensions", "-Wno-unused-function", "-Wno-attributes"))
+        completed = subprocess.run([program] + [str(argument) for argument in driver_arguments],
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
+        passed = 0
+        for line in completed.stdout.decode(errors="replace").splitlines():
+            if line.startswith("FAIL "):
+                check(False, "%s: %s" % (variant, line[5:]))
+            elif line.startswith("RESULT "):
+                total, failed = (int(number) for number in line.split()[1:3])
+                passed = total - failed
+        for _ in range(passed):
+            check(True, "the driver's")
+        check(passed != 0 and completed.returncode == 0, "%s: the driver ran to its end (sanitizers silent)" % variant,
+              "exit status %d; %s" % (completed.returncode, completed.stderr.decode(errors="replace")[-3000:]))
+
+
 class LineDriver:
     """A test driver that answers each command line with exactly one reply line.
 

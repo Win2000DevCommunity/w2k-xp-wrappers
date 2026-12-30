@@ -78,6 +78,7 @@ BOOL ExwbemRegisterClass(LPCWSTR classText, LPCWSTR name, LPCWSTR modulePath);
 void ExwbemUnregisterClass(LPCWSTR classText);
 
 static __inline PVOID ExwbemAllocate(SIZE_T bytes) { return HeapAlloc(GetProcessHeap(), 0, bytes); }
+static __inline PVOID ExwbemAllocateEmpty(SIZE_T bytes) { return HeapAlloc(GetProcessHeap(), 0x8 /* HEAP_ZERO_MEMORY */, bytes); }
 static __inline VOID  ExwbemFree(PVOID memory)     { HeapFree(GetProcessHeap(), 0, memory); }
 
 /* exwbem_proxy.c: an interface whose proxy has one of this module's in front. */
@@ -158,13 +159,18 @@ HRESULT      ExwbemStoredFilter(WBEM_SERVICES *services, WBEM_OBJECT *object, WB
 /* exwbem_eventsystem.c: Windows 2000's event system has been loaded (`module`) and has not
    made anything yet. */
 void ExwbemPrepareEventSystem(HMODULE module);
+/* exwbem_subsystem.c: the event system that has been made for the core gets an object of this
+   module's in front of it. */
+void ExwbemPutInFrontOfEventSystem(const EXWMI_GUID *interfaceId, PVOID *object);
 
 /* exwbem_loading.c: the same. */
 void ExwbemPrepareLoading(HMODULE eventSystem);
-/* Once, when this module is loaded: exwbem_loaded.c, exwbem_providerevents.c, exwbem_selfevents.c. */
+/* Once, when this module is loaded: exwbem_loaded.c, exwbem_providerevents.c, exwbem_selfevents.c,
+   exwbem_subsystem.c. */
 void ExwbemPrepareLoaded(void);
 void ExwbemPrepareProviderEvents(void);
 void ExwbemPrepareSelfEvents(void);
+void ExwbemPrepareListeners(void);
 /* exwbem_aboutproviders.c: the provider "Msft_ProviderSubSystem". */
 HRESULT ExwbemMakeAboutProviders(const EXWMI_GUID *interfaceId, PVOID *object);
 
@@ -181,6 +187,10 @@ extern BOOL volatile g_hasOwnProvider;          /* the program has once wanted t
    the other. */
 HRESULT PutRequesterInCall(PVOID requestsContext, PVOID *put);
 void    TakeRequesterOut(PVOID put);
+/* The host asks the program's provider whether somebody may listen to its events: he is the
+   client of the call then (HOSTED_PROVIDER.MayListen). */
+struct _HOSTED_PROVIDER;
+HRESULT AskWhetherHeMayListen(struct _HOSTED_PROVIDER *hosted, LPCWSTR language, LPCWSTR query, LONG sidBytes, const BYTE *sid);
 
 /* exwbem_performance.c: what the proxy tells it, each after a call that has
    succeeded. They do nothing but in the program that writes the performance

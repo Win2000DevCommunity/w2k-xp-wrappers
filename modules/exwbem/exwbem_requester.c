@@ -8,6 +8,8 @@
   security object of this file's in the place of COM's (CoSwitchCallContext): it is
   what CoImpersonateClient, CoRevertToSelf, CoQueryClientBlanket and CoGetCallContext
   ask. A provider can keep it beyond the end of the method, as Windows XP's.
+  The same for the question whether somebody may listen to the provider's events, which has
+  no context: there the handle comes in the place of his SID (exwmidecoupled.h).
 ===========================================================================*/
 #include "exwbem.h"
 #include "exwmidecoupled.h"
@@ -147,17 +149,12 @@ static const SERVER_SECURITY_METHODS kRequesterMethods = {
 /*---------------------------------------------------------------------------
   Around a method of the provider's (HOSTED_PROVIDER.Before, .After).
 ---------------------------------------------------------------------------*/
-HRESULT PutRequesterInCall(PVOID requestsContext, PVOID *put)
+/* `there`: the handle the host has given, which stays the host's. */
+static HRESULT PutTokenInCall(HANDLE there, PVOID *put)
 {
-    WBEM_CONTEXT *context = (WBEM_CONTEXT *)requestsContext;
-    REQUESTER *requester;
-    WMI_VALUE value;
+    REQUESTER *requester = (REQUESTER *)ExwbemAllocate(sizeof(*requester));
     HRESULT result;
     *put = NULL;
-    value.Kind = VT_EMPTY_;
-    if (context == NULL || EXWMI_FAILED(context->Methods->GetValue(context, DECOUPLED_REQUESTER, 0, &value))) return S_OK_;     /* the host does not know */
-    context->Methods->DeleteValue(context, DECOUPLED_REQUESTER, 0);                     /* nothing for the provider */
-    requester = (REQUESTER *)ExwbemAllocate(sizeof(*requester));
     if (requester == NULL) return WBEM_E_OUT_OF_MEMORY_;
     requester->Security.Methods = &kRequesterMethods;
     requester->References = 1;
@@ -166,8 +163,7 @@ HRESULT PutRequesterInCall(PVOID requestsContext, PVOID *put)
     requester->OfCom = NULL;
     requester->Name[0] = 0;
     InterlockedIncrement(&g_liveObjects);
-    if (value.Kind != VT_I4_ || !DuplicateHandle(GetCurrentProcess(), (HANDLE)(ULONG_PTR)(DWORD)value.Number, GetCurrentProcess(),
-                                                 &requester->Token, 0, FALSE, DUPLICATE_SAME_ACCESS_)) {
+    if (!DuplicateHandle(GetCurrentProcess(), there, GetCurrentProcess(), &requester->Token, 0, FALSE, DUPLICATE_SAME_ACCESS_)) {
         requester->Token = NULL;
         result = WBEM_E_ACCESS_DENIED_;
     } else {
@@ -176,6 +172,17 @@ HRESULT PutRequesterInCall(PVOID requestsContext, PVOID *put)
     if (EXWMI_FAILED(result)) RequesterRelease(&requester->Security);
     else *put = requester;
     return result;
+}
+
+HRESULT PutRequesterInCall(PVOID requestsContext, PVOID *put)
+{
+    WBEM_CONTEXT *context = (WBEM_CONTEXT *)requestsContext;
+    WMI_VALUE value;
+    *put = NULL;
+    value.Kind = VT_EMPTY_;
+    if (context == NULL || EXWMI_FAILED(context->Methods->GetValue(context, DECOUPLED_REQUESTER, 0, &value))) return S_OK_;     /* the host does not know */
+    context->Methods->DeleteValue(context, DECOUPLED_REQUESTER, 0);                     /* nothing for the provider */
+    return value.Kind == VT_I4_ ? PutTokenInCall((HANDLE)(ULONG_PTR)(DWORD)value.Number, put) : WBEM_E_ACCESS_DENIED_;
 }
 
 void TakeRequesterOut(PVOID put)
@@ -187,4 +194,20 @@ void TakeRequesterOut(PVOID put)
     CoSwitchCallContext(requester->OfCom, &mine);
     requester->OfCom = NULL;
     RequesterRelease(&requester->Security);
+}
+
+HRESULT AskWhetherHeMayListen(HOSTED_PROVIDER *hosted, LPCWSTR language, LPCWSTR query, LONG sidBytes, const BYTE *sid)
+{
+    EVENT_SECURITY *provider = hosted->ProviderSecurity;
+    const DECOUPLED_LISTENER *listener = (const DECOUPLED_LISTENER *)sid;
+    LONG makerBytes = sidBytes - DECOUPLED_LISTENER_BYTES(0);
+    PVOID put = NULL;
+    HRESULT answer = S_OK_;
+    if (makerBytes < 0 || listener->Signature != DECOUPLED_LISTENER_SIGNATURE)
+        return provider->Methods->AccessCheck(provider, language, query, sidBytes, sid);
+    if (listener->Token != 0) answer = PutTokenInCall((HANDLE)(ULONG_PTR)listener->Token, &put);
+    if (EXWMI_SUCCEEDED(answer))
+        answer = provider->Methods->AccessCheck(provider, language, query, makerBytes, makerBytes != 0 ? listener->Sid : NULL);
+    TakeRequesterOut(put);
+    return answer;
 }

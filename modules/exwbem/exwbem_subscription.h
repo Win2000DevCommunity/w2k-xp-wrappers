@@ -26,6 +26,9 @@
 #define FAR_QUERY_BEGIN                 L"[EventNamespace=\""
 #define KEPT_PROPERTY_END               L"\"] "
 #define NEAR_QUERY_END                  L" \t "
+/* This is never kept: with it exwbem_farevents.c says in the other namespace that the query is
+   for a subscription, and whose (nothing: nobody knows). From anybody else it is no query. */
+#define MAKER_BEGIN                     L"[Maker=\""
 
 /* The property that begins with `beginning`: where its value stands in the text, and where
    the text goes on behind it. FALSE: it is not there. */
@@ -46,6 +49,12 @@ static __inline BOOL ExwbemSplitKeptProperty(LPCWSTR text, LPCWSTR beginning, DW
 static __inline BOOL ExwbemSplitAccess(LPCWSTR text, DWORD *accessBegin, DWORD *accessLength, DWORD *rest)
 {
     return ExwbemSplitKeptProperty(text, ACCESS_BEGIN, accessBegin, accessLength, rest);
+}
+
+/* The subscription's maker, as the text of a SID; after EventAccess. */
+static __inline BOOL ExwbemSplitMaker(LPCWSTR text, DWORD *makerBegin, DWORD *makerLength, DWORD *rest)
+{
+    return ExwbemSplitKeptProperty(text, MAKER_BEGIN, makerBegin, makerLength, rest);
 }
 
 /* The namespace of its events, when it is another one. */

@@ -36,12 +36,19 @@ struct _REGISTRAR { const REGISTRAR_METHODS *Methods; };
 #define EVERYBODYS_EVENTS       L"XPWMICEverybodysEvents"       /* one every user may provide, and its events */
 #define EVERYBODYS_CLASS        L"XPWMIC_EverybodysHappening"
 #define EVERYBODYS_NUMBER       4242                            /* the number of the one there is */
+#define GUARDING_PROVIDER       L"XPWMICGuarding"       /* one that says who may listen to its events; two more names begin so */
+#define GUARDED_CLASS           L"XPWMIC_GuardedHappening"
 #define ITEMS_OF_A_PROGRAM      3
 
 #define READY_EVENT             L"XPWMIC ready "
 #define STOP_EVENT              L"XPWMIC stop "
-/* xpwmiclassestest_sinksecurity.c: a part of /decoupled. */
+/* Parts of /decoupled: xpwmiclassestest_sinksecurity.c, _guard.c. */
 void CheckSinkSecurity(WBEM_SERVICES *services);
+void CheckGuard(WBEM_SERVICES *services);
+DWORD ListenAsAnother(WBEM_SERVICES *services, LPCWSTR line);   /* what an ordinary user learns who wants to listen */
+/* Whose identity a call has: 1 this program's user, 2 another one, 0 nobody's that can be
+   asked about; and whether the program may act with it (xpwmiclassestest_program.c). */
+DWORD IdentityOfCall(DWORD *mayAct);
 
 /* `kind` + `ticket` in a buffer of TEXT_CHARACTERS. */
 LPCWSTR EventName(WCHAR *text, LPCWSTR kind, LPCWSTR ticket);

@@ -11,8 +11,8 @@
   The classes that are made are kept, those used last first.
   A provider that knows Windows XP's class writes the descriptor into its events itself.
   The class it is given for that has the two as its own: Windows XP's providers inside WMI
-  (modules/exwmiprv/exwmiprv_insidewmi.c), and a program with a provider of its own
-  (exwbem_namespace.c).
+  (modules/exwmiprv/exwmiprv_insidewmi.c), a program with a provider of its own
+  (exwbem_namespace.c), and one that sends its events without COM (exwmiprv_pipes.c).
 ===========================================================================*/
 #include "exwbem.h"
 #include "exwmiclient.h"

@@ -19,12 +19,9 @@
   HOW IT IS DONE HERE
   -------------------
   Windows 2000's event system gives an event to everyone whose query it meets, but it keeps
-  with each listener's query the identity of the call that has asked it. With that the
+  with each listener's query the identity of the call that has asked it, and with a permanent
+  subscription the SID of its maker, from which exwbem_maker.c makes an identity. With that the
   event's descriptor is asked before the event goes on (exwbem_eventsystem.c).
-  A permanent subscription has no such identity, only its maker's name. Nobody but an
-  administrator can make one, and its consumers work with the system's rights: so it gets
-  what the system may get, which is a member of the administrators, too. A descriptor that
-  names the maker alone keeps the event from it, other than on Windows XP.
   An event of another process is a call of its provider, through all of the event system. So
   the sender is the one who calls, as on Windows XP. For its own events WMI's core has an
   object of its own there, which stands for the program whose request it works on.
@@ -52,7 +49,11 @@ __declspec(dllimport) BOOL    WINAPI ConvertStringSecurityDescriptorToSecurityDe
 __declspec(dllimport) HRESULT WINAPI CoGetCallContext(const EXWMI_GUID *interfaceId, PVOID *object);
 __declspec(dllimport) BOOL    WINAPI AccessCheck(PVOID descriptor, HANDLE token, DWORD wanted, const PVOID mapping, PVOID privileges,
                                                  DWORD *privilegeBytes, DWORD *granted, BOOL *isGranted);
+__declspec(dllimport) BOOL    WINAPI GetTokenInformation(HANDLE token, DWORD informationClass, PVOID information, DWORD length,
+                                                         PDWORD returned);
+__declspec(dllimport) BOOL    WINAPI EqualSid(PVOID one, PVOID other);
 
+#define TOKEN_USER_CLASS                1u
 #define TOKEN_DUPLICATE_                0x0002u
 #define TOKEN_QUERY_                    0x0008u
 #define SECURITY_IDENTIFICATION_        1u              /* enough for AccessCheck */
@@ -88,6 +89,20 @@ HANDLE ExwbemIdentityOfCall(PVOID callContext)
     if (!DuplicateToken(own, SECURITY_IDENTIFICATION_, &token)) token = NULL;
     CloseHandle(own);
     return token;
+}
+
+const BYTE g_systemSid[12] = { 1, 1, 0, 0, 0, 0, 0, 5, 18, 0, 0, 0 };           /* S-1-5-18 */
+
+BOOL ExwbemIsCallOfSystem(PVOID callContext)
+{
+    struct { PVOID Sid; DWORD Attributes; BYTE Room[SID_BYTES_AT_MOST]; } user;
+    HANDLE identity = ExwbemIdentityOfCall(callContext);
+    DWORD bytes;
+    BOOL isSystems;
+    if (identity == NULL) return FALSE;
+    isSystems = GetTokenInformation(identity, TOKEN_USER_CLASS, &user, sizeof(user), &bytes) && EqualSid(user.Sid, (PVOID)g_systemSid);
+    CloseHandle(identity);
+    return isSystems;
 }
 
 static BOOL IsGranted(const void *descriptor, HANDLE identity, DWORD right)
@@ -133,13 +148,12 @@ HRESULT ExwbemReadAccess(LPCWSTR text, PVOID *access)
    none: Windows XP takes the filter's maker for both, whom nothing here depends on. */
 static BOOL TakesFrom(PVOID access, HANDLE sender)
 {
-    static const BYTE system[12] = { 1, 1, 0, 0, 0, 0, 0, 5, 18, 0, 0, 0 };     /* S-1-5-18 */
-    DWORD whole[5];                                                             /* SECURITY_DESCRIPTOR */
+    DWORD whole[5];                                     /* SECURITY_DESCRIPTOR */
     PVOID list = NULL;
     BOOL isPresent = FALSE, isDefaulted = FALSE;
     return GetSecurityDescriptorDacl(access, &isPresent, &list, &isDefaulted) && InitializeSecurityDescriptor(whole, 1) &&
-           SetSecurityDescriptorDacl(whole, isPresent, list, isDefaulted) && SetSecurityDescriptorOwner(whole, (PVOID)system, TRUE) &&
-           SetSecurityDescriptorGroup(whole, (PVOID)system, TRUE) && IsGranted(whole, sender, WBEM_RIGHT_PUBLISH_);
+           SetSecurityDescriptorDacl(whole, isPresent, list, isDefaulted) && SetSecurityDescriptorOwner(whole, (PVOID)g_systemSid, TRUE) &&
+           SetSecurityDescriptorGroup(whole, (PVOID)g_systemSid, TRUE) && IsGranted(whole, sender, WBEM_RIGHT_PUBLISH_);
 }
 
 /* The call of a provider in another process, with a reference: COM has made the object for

@@ -21,9 +21,14 @@
   programs run as one of these. Nobody may from another computer.
   What a program sends is looked at before it is used (exwmiprv_eventdata.c); one that
   sends something else is let go.
+  Whether somebody may listen the program is asked, too, as by Windows XP's provider: it
+  learns the query and the SID of a permanent subscription's maker (exwmiprv_admission.c).
+  One that connects later is not asked about those who listen already, there neither. Its
+  events can say who may get them (SECURITY_DESCRIPTOR, a property like any other for it).
 ===========================================================================*/
 #include "exwmiprv_listeners.h"
 #include "exwmiclient.h"
+#include "../exwbem/exwbem_wider.h"
 
 typedef struct { ULONG_PTR Status, Bytes; DWORD Place, PlaceHigh; HANDLE Done; } OVERLAPPED_;           /* OVERLAPPED */
 typedef struct { DWORD Bytes; PVOID Descriptor; BOOL IsInherited; } SECURITY_ATTRIBUTES_;
@@ -93,6 +98,8 @@ typedef struct {
     BOOL           HasNews;                     /* a change came while something was written            */
     PROGRAM_CLASS *Classes;
     DWORD          ClassCount, ClassRoom;
+    QUESTION      *Asked;                       /* the questions it has yet to answer                   */
+    DWORD          QuestionCount;               /* their numbers                                        */
     BYTE          *Arrived;                     /* what it has sent and nobody has looked at yet        */
     DWORD          ArrivedBytes, ArrivedRoom;
     BYTE           ReadBuffer[READ_BYTES];
@@ -175,6 +182,55 @@ static BOOL WriteQuery(PIPE_PROGRAM *program, DWORD id, LPCWSTR language, LPCWST
 }
 
 /*---------------------------------------------------------------------------
+  Who may listen.
+---------------------------------------------------------------------------*/
+static BOOL WriteQuestion(PIPE_PROGRAM *program, const QUESTION *question)
+{
+    DWORD textPlace = __builtin_offsetof(PIPE_QUESTION_MESSAGE, Language) + TextBytes(question->Language);
+    DWORD sidPlace = PIPE_ALIGNED(textPlace + TextBytes(question->Text));
+    DWORD bytes = PIPE_ALIGNED(sidPlace + (DWORD)question->User.SidBytes);
+    PIPE_QUESTION_MESSAGE *message = (PIPE_QUESTION_MESSAGE *)Take(bytes);
+    BOOL isWritten;
+    if (message == NULL) return FALSE;
+    message->Head.Bytes = bytes;
+    message->Head.Kind = PIPE_MAY_LISTEN;
+    message->Number = question->Number;
+    message->TextPlace = textPlace;
+    message->SidPlace = sidPlace;
+    message->SidBytes = (DWORD)question->User.SidBytes;
+    ExWmiCopyBytes(message->Language, question->Language, TextBytes(question->Language));
+    ExWmiCopyBytes((BYTE *)message + textPlace, question->Text, TextBytes(question->Text));
+    ExWmiCopyBytes((BYTE *)message + sidPlace, question->User.Sid, message->SidBytes);
+    isWritten = Write(program, message, bytes);
+    Give(message);
+    return isWritten;
+}
+
+static BOOL AskQuestions(PIPE_PROGRAM *program)
+{
+    QUESTION *question;
+    while ((question = TakeQuestion(&program->Link)) != NULL) {
+        question->Number = ++program->QuestionCount;
+        question->Next = program->Asked;
+        program->Asked = question;
+        if (!WriteQuestion(program, question)) return FALSE;
+    }
+    return TRUE;
+}
+
+/* FALSE: nobody has asked that. */
+static BOOL TakeAnswer(PIPE_PROGRAM *program, DWORD number, HRESULT answer)
+{
+    QUESTION **at, *question;
+    for (at = &program->Asked; *at != NULL && (*at)->Number != number; at = &(*at)->Next) { }
+    question = *at;
+    if (question == NULL) return FALSE;
+    *at = question->Next;
+    AnswerQuestion(question, answer);
+    return TRUE;
+}
+
+/*---------------------------------------------------------------------------
   Its classes.
 ---------------------------------------------------------------------------*/
 /* The sink for the events of one class. */
@@ -202,8 +258,10 @@ static WBEM_EVENT_SINK *SinkForClass(LISTENERS *listeners, LPCWSTR className)
    event tries again. */
 static void PrepareClass(LISTENERS *listeners, PROGRAM_CLASS *programClass)
 {
-    if (programClass->Definition == NULL && EXWMI_FAILED(TakeDefinition(listeners->Namespace, programClass->Name, &programClass->Definition)))
-        programClass->Definition = NULL;
+    if (programClass->Definition == NULL) {
+        if (EXWMI_FAILED(TakeDefinition(listeners->Namespace, programClass->Name, &programClass->Definition))) programClass->Definition = NULL;
+        else ExwbemCompleteEventClass(programClass->Definition);
+    }
     if (programClass->Sink == NULL) programClass->Sink = SinkForClass(listeners, programClass->Name);
 }
 
@@ -242,15 +300,16 @@ static BOOL AddClass(PIPE_PROGRAM *program, LPCWSTR name)
    The mark comes back when the program has taken in all of it. */
 static BOOL TellNews(PIPE_PROGRAM *program)
 {
-    DWORD changes = ChangesOf(program->Link.Listeners), number, id;
-    BSTR language, text;
+    DWORD changes = ChangesOf(program->Link.Listeners), number;
+    QUERY_NEWS news;
     BOOL isWritten = TRUE;
     program->HasNews = FALSE;
+    if (!AskQuestions(program)) return FALSE;
     for (number = 0; number < program->ClassCount; number++) if (!TellOfClass(program, number)) return FALSE;
-    while (isWritten && NextToTell(&program->Link, &id, &language, &text)) {
-        isWritten = text != NULL && language != NULL ? WriteQuery(program, id, language, text) : WriteNumber(program, PIPE_QUERY_ENDS, id, 0);
-        SysFreeString(language);
-        SysFreeString(text);
+    while (isWritten && NextToTell(&program->Link, &news)) {
+        isWritten = news.Text != NULL && news.Language != NULL ? WriteQuery(program, news.Id, news.Language, news.Text)
+                                                               : WriteNumber(program, PIPE_QUERY_ENDS, news.Id, 0);
+        ForgetNews(&news);
     }
     return isWritten && WriteNumber(program, PIPE_MARK, changes, 0);
 }
@@ -315,6 +374,7 @@ static BOOL TakeMessage(PIPE_PROGRAM *program, const PIPE_HEAD *head)
         if (head->Bytes < sizeof(*number)) return FALSE;
         LinkKnows(&program->Link, number->Number);
         return TRUE;
+    case PIPE_ANSWER: return head->Bytes >= sizeof(*number) && TakeAnswer(program, number->Number, (HRESULT)number->More);
     default: return FALSE;
     }
 }
@@ -347,6 +407,7 @@ static BOOL TakeMessages(PIPE_PROGRAM *program)
 static void ReleaseProgram(PIPE_PROGRAM *program)
 {
     DWORD number, bytes;
+    while (program->Asked != NULL) TakeAnswer(program, program->Asked->Number, PROGRAM_IS_GONE);
     CancelIo(program->Pipe);
     if (program->IsReading) GetOverlappedResult(program->Pipe, &program->Reading, &bytes, TRUE);
     if (program->IsWriting) GetOverlappedResult(program->Pipe, &program->Writing, &bytes, TRUE);

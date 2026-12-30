@@ -58,7 +58,6 @@ __declspec(dllimport) void    WINAPI SysFreeString(BSTR text);
 __declspec(dllimport) HRESULT WINAPI VariantClear(WMI_VALUE *value);
 __declspec(dllimport) HRESULT WINAPI VariantChangeTypeEx(WMI_VALUE *changed, const WMI_VALUE *value, DWORD locale, WORD flags, WORD kind);
 
-#define HEAP_ZERO_MEMORY_               0x8u
 #define DEEPEST_CONDITION               200u            /* NOT and brackets in each other */
 #define WBEM_FLAG_PROTOTYPE_            0x2             /* the answer is a class with the properties asked for */
 #define WBEM_FLAG_ENSURE_LOCATABLE_     0x100           /* every answer has its path */
@@ -204,7 +203,7 @@ static void Advance(READER *reader, BOOL isGroupAWord)
 
 static PVOID Allocate(READER *reader, SIZE_T bytes)
 {
-    PVOID memory = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY_, bytes);
+    PVOID memory = ExwbemAllocateEmpty(bytes);
     if (memory == NULL) reader->IsWithoutMemory = TRUE;
     return memory;
 }
@@ -699,7 +698,7 @@ HRESULT ReadLikeQuery(LPCWSTR language, LPCWSTR text, LONG flags, LIKE_QUERY **q
 
 LIKE_QUERY *NewQueryForFilters(void)
 {
-    LIKE_QUERY *query = (LIKE_QUERY *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY_, sizeof(LIKE_QUERY));
+    LIKE_QUERY *query = (LIKE_QUERY *)ExwbemAllocateEmpty(sizeof(LIKE_QUERY));
     if (query == NULL) return NULL;
     query->References = 1;
     query->AreFilters = TRUE;
@@ -714,6 +713,23 @@ BOOL AsksForSome(LPCWSTR text)
     for (index = 0; kSelect[index] != 0; index++, text++) if (ExWmiSmallLetter(*text) != ExWmiSmallLetter(kSelect[index])) return FALSE;
     while (IsBlank(*text)) text++;
     return *text != '*';
+}
+
+BOOL LookAtClasses(LPCWSTR text, BOOL (*isFine)(LPCWSTR className, PVOID context), PVOID context)
+{
+    WCHAR *words = (WCHAR *)ExwbemAllocate((2 * (SIZE_T)lstrlenW(text) + 2) * sizeof(WCHAR));
+    READER reader = { text };
+    BOOL areFine = TRUE;
+    SIGN before;
+    if (words == NULL) return TRUE;
+    reader.Free = words;
+    do {
+        before = reader.Sign;
+        Advance(&reader, SOMETHING_ELSE_FOLLOWS);
+        if ((before == FROM && reader.Sign == WORD_AS_IT_IS) || (before == ISA && reader.Sign == TEXT_IN_QUOTES)) areFine = isFine(reader.Value, context);
+    } while (areFine && reader.Sign != THE_END && reader.Sign != NOT_KNOWN);
+    ExwbemFree(words);
+    return areFine;
 }
 
 void ReleaseLikeQuery(LIKE_QUERY *query)

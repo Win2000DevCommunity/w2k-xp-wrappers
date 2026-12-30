@@ -177,11 +177,14 @@ typedef struct {
     HRESULT (WINAPI *Indicate)(TEST_SINK *self, LONG count, WBEM_OBJECT **objects);
     HRESULT (WINAPI *SetStatus)(TEST_SINK *self, LONG flags, HRESULT result, BSTR text, WBEM_OBJECT *object);
 } TEST_SINK_METHODS;
+#define RESULTS_KEPT                    8
 struct _TEST_SINK {
     const TEST_SINK_METHODS *Methods;
     LONG volatile References, Objects;
     HANDLE        Done;                         /* set when the call is over */
-    HRESULT       Result;
+    HRESULT       Result;                       /* the last one it has been told, ... */
+    HRESULT       Results[RESULTS_KEPT];        /* ... and the first ones, one after the other */
+    LONG volatile ResultCount;
     void        (*OnObject)(WBEM_OBJECT *object, PVOID context);
     PVOID         Context;
 };
@@ -219,6 +222,12 @@ HRESULT PutInto(WBEM_SERVICES *services, WBEM_OBJECT *object);
 HRESULT Bind(WBEM_SERVICES *services, LPCWSTR consumersClass);
 void DeleteBindings(WBEM_SERVICES *services);
 void DeleteFrom(WBEM_SERVICES *services, LPCWSTR path);
+
+/* Somebody begins to listen; what he learns: 0, or the error, whichever way it comes. And what
+   an event says that the administrators may get, the system among them, or only the account of
+   network services, which is nobody here: a security descriptor (xpwmiclassestest_guard.c). */
+HRESULT BeginListening(WBEM_SERVICES *services, LPCWSTR text, WBEM_ENUMERATOR **events);
+DWORD ProtectionFor(BOOL isForNobodyHere, BYTE *bytes, DWORD room);
 
 /* A file in the Windows folder that a consumer writes: whether it is there, after how many
    seconds, and whether it says what is expected (NULL: anything). */
@@ -274,6 +283,7 @@ void CheckLike(void);                           /* xpwmiclassestest_like.c */
 void CheckSessions(void);                       /* xpwmiclassestest_sessions.c */
 void CheckProviders(void);                      /* xpwmiclassestest_providers.c */
 void CheckProvidersAsUser(void);                /* ... what /asuser sees of them */
+void CheckEventSystem(void);                    /* xpwmiclassestest_eventsystem.c */
 void CheckScenarios(void);                      /* xpwmiclassestest_scenarios.c */
 void CheckForwarding(void);
 void CheckBlocks(void);                         /* xpwmiclassestest_blocks.c */

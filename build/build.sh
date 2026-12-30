@@ -912,7 +912,8 @@ EXWMIPRV_OBJECTS=
 for part in exwmiprv exwmiprv_desktop exwmiprv_provider exwmiprv_namespace exwmiprv_answers exwmiprv_events exwmiprv_sinksecurity \
             exwmiprv_objects exwmiprv_objectblock exwmiprv_received exwmiprv_imports exwmiprv_insidewmi exwmiprv_printers \
             exwmiprv_own exwmiprv_ownclasses exwmiprv_drivers exwmiprv_clients exwmiprv_requester exwmiprv_decoupled \
-            exwmiprv_listeners exwmiprv_pipes exwmiprv_eventdata exwmiprv_service exwmiprv_register exwmiprv_revive; do
+            exwmiprv_listeners exwmiprv_admission exwmiprv_pipes exwmiprv_eventdata exwmiprv_service exwmiprv_register \
+            exwmiprv_revive; do
     clang $CFLAGS -I../modules/exwmiprv ../modules/exwmiprv/$part.c -o $part.obj
     EXWMIPRV_OBJECTS="$EXWMIPRV_OBJECTS $part.obj"
 done
@@ -1313,8 +1314,9 @@ XPWMIC_OBJECTS=
 for part in xpwmiclassestest xpwmiclassestest_classes xpwmiclassestest_proxy xpwmiclassestest_methods \
             xpwmiclassestest_events xpwmiclassestest_consumers xpwmiclassestest_filters xpwmiclassestest_performance xpwmiclassestest_drivers \
             xpwmiclassestest_machine xpwmiclassestest_network xpwmiclassestest_decoupled xpwmiclassestest_program \
-            xpwmiclassestest_sinksecurity xpwmiclassestest_nocom xpwmiclassestest_pipe xpwmiclassestest_services xpwmiclassestest_like xpwmiclassestest_sessions \
-            xpwmiclassestest_providers xpwmiclassestest_scenarios xpwmiclassestest_blocks xpwmiclassestest_stress; do
+            xpwmiclassestest_sinksecurity xpwmiclassestest_guard xpwmiclassestest_nocom xpwmiclassestest_pipe xpwmiclassestest_services xpwmiclassestest_like xpwmiclassestest_sessions \
+            xpwmiclassestest_providers xpwmiclassestest_eventsystem xpwmiclassestest_scenarios xpwmiclassestest_blocks \
+            xpwmiclassestest_stress; do
     clang $CFLAGS -I../test ../test/$part.c -o $part.obj
     XPWMIC_OBJECTS="$XPWMIC_OBJECTS $part.obj"
 done

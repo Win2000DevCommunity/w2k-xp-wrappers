@@ -615,6 +615,16 @@ def main():
                          ("SELECT EventNamespace FROM __EventFilter WHERE Query = 'a'", None), ("SELECT * FROM A WHERE B = 'TIME_CREATED'", None)):
         said = driver.ask("QUERY", QUERY_OF_THE_EVENT_SYSTEM, to_hex(text)).split("\t")[0]
         check(said == ("wrong" if wanted is None else to_hex(wanted)), "for events %r becomes %r (%s)" % (text, wanted, said))
+    for text, names in (("SELECT * FROM A", "A"), ("select b from __c within 5 where d ISA 'E' or not (f.g isa \"h i\" and k = 'ISA x')", "__c E h_i"),
+                        ("SELECT * FROM A WHERE B = 'x' GROUP WITHIN 5 BY C HAVING NumberOfEvents > 3", "A"), ("SELECT * FROM", ""), ("", ""), ("FROM", ""),
+                        ("SELECT * FROM A WHERE B ISA C", "A"), ("SELECT * FROM A WHERE B ISA 'C' ; D ISA 'E'", "A C"), ("[Maker=\"S-1\"] SELECT * FROM A", ""),
+                        ("SELECT * FROM 'A'", ""), ("SELECT * FROM A WHERE B ISA 'C", "A"), ("SELECT * FROM A WHERE ISA 'C' AND ISA 'D'", "A C D")):
+        names = names.replace("_i", " i").replace("h i", "h\0i").split(" ") if names else []
+        names = [name.replace("\0", " ") for name in names]
+        for stop in ["none"] + names:
+            right = names if stop == "none" else names[:names.index(stop) + 1]
+            said = driver.ask("CLASSES", to_hex(stop), to_hex(text)).split(" ")
+            check(said == [to_hex(name) for name in right] + ["all" if stop == "none" else "stopped"], "the classes of %r up to %r: %r" % (text, stop, said))
     driver.ask("QUERY", 0, to_hex("SELECT"))                    # the last one is let go
     check(int(driver.ask("BLOCKS")) == sum(thing_blocks(thing) for thing in driver.defined), "every block of memory has been given back")
     driver.process.stdin.close()

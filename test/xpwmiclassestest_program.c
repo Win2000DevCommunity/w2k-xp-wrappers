@@ -229,9 +229,7 @@ typedef struct { PVOID Sid; DWORD Attributes; BYTE Room[80]; } TOKEN_USER_DATA;
 #define TOKEN_LEVEL_CLASS               9u              /* TokenImpersonationLevel */
 #define SECURITY_IMPERSONATION_LEVEL_   2u              /* SecurityImpersonation   */
 
-/* Whose identity a call has: 1 this program's user, 2 another one, 0 nobody's that can be
-   asked about; and whether the program may act with it. */
-static DWORD IdentityOfCall(DWORD *mayAct)
+DWORD IdentityOfCall(DWORD *mayAct)
 {
     TOKEN_USER_DATA own, caller;
     HANDLE token;

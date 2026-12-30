@@ -87,10 +87,11 @@ static const EXWMI_GUID kIidProviderInit =  EXWMI_IID_PROVIDER_INIT;
 static const EXWMI_GUID kIidInitSink =      EXWMI_IID_PROVIDER_INIT_SINK;
 static const EXWMI_GUID kIidEventProvider = EXWMI_IID_EVENT_PROVIDER;
 static const EXWMI_GUID kIidQuerySink =     EXWMI_IID_EVENT_QUERY_SINK;
+static const EXWMI_GUID kIidEventSecurity = EXWMI_IID_EVENT_SECURITY;
 static const EXWMI_GUID kIidObjectSink =    EXWMI_IID_WBEM_OBJECT_SINK;
 static const EXWMI_GUID kIidEventSink =     EXWMI_IID_WBEM_EVENT_SINK;
 
-static PVOID Take(SIZE_T bytes) { return HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY_, bytes); }
+static PVOID Take(SIZE_T bytes) { return ExwbemAllocateEmpty(bytes); }
 static void  Give(PVOID memory) { HeapFree(GetProcessHeap(), 0, memory); }
 
 static void ReleaseUnknown(PVOID object)
@@ -271,6 +272,7 @@ static HRESULT PutInFront(REGISTRATION *registration, LPCWSTR scope, COM_UNKNOWN
         hosted->Start = StartHere;
         hosted->Before = PutRequesterInCall;
         hosted->After = TakeRequesterOut;
+        hosted->MayListen = AskWhetherHeMayListen;
         if (hosted->ProviderInit == NULL) result = WBEM_E_PROVIDER_LOAD_FAILURE_;
     } else {
         registration->InFront = NULL;
@@ -595,10 +597,12 @@ typedef struct {
     PROVIDER_INIT        Init;
     WBEM_EVENT_PROVIDER  Events;
     WBEM_QUERY_SINK      Queries;
+    EVENT_SECURITY       Security;
     LONG volatile        References;
     PROGRAM_SINK        *Sink;
     WBEM_EVENT_PROVIDER *ProgramEvents;         /* the program's object's, or NULL */
     WBEM_QUERY_SINK     *ProgramQueries;
+    EVENT_SECURITY      *ProgramSecurity;
 } EVENT_SOURCE;
 #define SOURCE_OF(field, self) ((EVENT_SOURCE *)((BYTE *)(self) - __builtin_offsetof(EVENT_SOURCE, field)))
 
@@ -609,6 +613,7 @@ static HRESULT SourceInterface(EVENT_SOURCE *source, const EXWMI_GUID *interface
     if (ExWmiSameGuid(interfaceId, &kIidUnknown) || ExWmiSameGuid(interfaceId, &kIidProviderInit)) *object = &source->Init;
     else if (ExWmiSameGuid(interfaceId, &kIidEventProvider)) *object = &source->Events;
     else if (source->ProgramQueries != NULL && ExWmiSameGuid(interfaceId, &kIidQuerySink)) *object = &source->Queries;
+    else if (source->ProgramSecurity != NULL && ExWmiSameGuid(interfaceId, &kIidEventSecurity)) *object = &source->Security;
     else return E_NOINTERFACE_;
     InterlockedIncrement(&source->References);
     return S_OK_;
@@ -620,6 +625,7 @@ static ULONG LetSourceGo(EVENT_SOURCE *source)
     if (remaining == 0) {
         ReleaseUnknown(source->ProgramEvents);
         ReleaseUnknown(source->ProgramQueries);
+        ReleaseUnknown(source->ProgramSecurity);
         source->Sink->Sink.Methods->Release(&source->Sink->Sink);
         Give(source);
         InterlockedDecrement(&g_liveObjects);
@@ -637,6 +643,7 @@ static ULONG WINAPI Source##field##Release(type *self) { return LetSourceGo(SOUR
 UNKNOWN_OF_SOURCE(PROVIDER_INIT, Init)
 UNKNOWN_OF_SOURCE(WBEM_EVENT_PROVIDER, Events)
 UNKNOWN_OF_SOURCE(WBEM_QUERY_SINK, Queries)
+UNKNOWN_OF_SOURCE(EVENT_SECURITY, Security)
 
 static HRESULT WINAPI SourceInitialize(PROVIDER_INIT *self, LPWSTR user, LONG flags, LPWSTR namespaceName, LPWSTR locale,
                                        WBEM_SERVICES *services, PVOID context, INIT_SINK *sink)
@@ -668,6 +675,12 @@ static HRESULT WINAPI SourceCancelQuery(WBEM_QUERY_SINK *self, DWORD id)
     return queries->Methods->CancelQuery(queries, id);
 }
 
+static HRESULT WINAPI SourceAccessCheck(EVENT_SECURITY *self, LPCWSTR language, LPCWSTR query, LONG sidBytes, const BYTE *sid)
+{
+    EVENT_SECURITY *security = SOURCE_OF(Security, self)->ProgramSecurity;
+    return security->Methods->AccessCheck(security, language, query, sidBytes, sid);
+}
+
 static const PROVIDER_INIT_METHODS kSourceInitMethods = {
     SourceInitQueryInterface, SourceInitAddRef, SourceInitRelease, SourceInitialize
 };
@@ -677,6 +690,16 @@ static const WBEM_EVENT_PROVIDER_METHODS kSourceEventsMethods = {
 static const WBEM_QUERY_SINK_METHODS kSourceQueriesMethods = {
     SourceQueriesQueryInterface, SourceQueriesAddRef, SourceQueriesRelease, SourceNewQuery, SourceCancelQuery
 };
+static const EVENT_SECURITY_METHODS kSourceSecurityMethods = {
+    SourceSecurityQueryInterface, SourceSecurityAddRef, SourceSecurityRelease, SourceAccessCheck
+};
+
+/* An interface of an object, or NULL. */
+static PVOID InterfaceOf(COM_UNKNOWN *object, const EXWMI_GUID *interfaceId)
+{
+    PVOID found = NULL;
+    return object != NULL && EXWMI_SUCCEEDED(object->Methods->QueryInterface(object, interfaceId, &found)) ? found : NULL;
+}
 
 /* `object`: the program's own, or NULL. */
 static EVENT_SOURCE *MakeEventSource(PROGRAM_SINK *sink, COM_UNKNOWN *object)
@@ -686,13 +709,13 @@ static EVENT_SOURCE *MakeEventSource(PROGRAM_SINK *sink, COM_UNKNOWN *object)
     source->Init.Methods = &kSourceInitMethods;
     source->Events.Methods = &kSourceEventsMethods;
     source->Queries.Methods = &kSourceQueriesMethods;
+    source->Security.Methods = &kSourceSecurityMethods;
     source->References = 1;
     source->Sink = sink;
     sink->Sink.Methods->AddRef(&sink->Sink);
-    if (object != NULL && EXWMI_FAILED(object->Methods->QueryInterface(object, &kIidEventProvider, (PVOID *)&source->ProgramEvents)))
-        source->ProgramEvents = NULL;
-    if (object != NULL && EXWMI_FAILED(object->Methods->QueryInterface(object, &kIidQuerySink, (PVOID *)&source->ProgramQueries)))
-        source->ProgramQueries = NULL;
+    source->ProgramEvents = (WBEM_EVENT_PROVIDER *)InterfaceOf(object, &kIidEventProvider);
+    source->ProgramQueries = (WBEM_QUERY_SINK *)InterfaceOf(object, &kIidQuerySink);
+    source->ProgramSecurity = (EVENT_SECURITY *)InterfaceOf(object, &kIidEventSecurity);
     InterlockedIncrement(&g_liveObjects);
     return source;
 }

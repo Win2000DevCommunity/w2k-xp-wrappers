@@ -15,7 +15,8 @@
       * All objects are wanted (CreateInstanceEnum, ExecQuery): everybody's are
         given. Without any program: WBEM_S_SOURCE_NOT_AVAILABLE, a success.
       * A program that does not answer any more is taken off.
-  Its events are the matter of exwmiprv_listeners.c.
+  Its events are the matter of exwmiprv_listeners.c, and who may have them that of
+  exwmiprv_admission.c.
 
   HOW IT IS DONE HERE
   -------------------
@@ -424,6 +425,12 @@ static HRESULT ProvideEvents(OWN_PROVIDER *provider, WBEM_OBJECT_SINK *sink, LON
     return listeners != NULL ? ListenersTakeSink(listeners, sink, flags) : WBEM_E_PROVIDER_FAILURE_;
 }
 
+static HRESULT AskWhetherHeMay(OWN_PROVIDER *provider, LPCWSTR language, LPCWSTR text, LONG sidBytes, const BYTE *sid)
+{
+    LISTENERS *listeners = ListenersOf(provider);
+    return listeners != NULL ? MayListen(listeners, language, text, sidBytes, sid) : WBEM_E_PROVIDER_FAILURE_;
+}
+
 static HRESULT NewQuery(OWN_PROVIDER *provider, DWORD id, BSTR language, BSTR text)
 {
     LISTENERS *listeners = ListenersOf(provider);
@@ -456,6 +463,7 @@ static void End(OWN_PROVIDER *provider)
 const OWN_PROVIDER_KIND g_decoupledProvider = {
     .GetObject = GetFromClients, .Enumerate = EnumerateClients, .Query = QueryClients, .PutInstance = PutToClients,
     .DeleteInstance = DeleteInClients, .CallMethod = CallInClients,
-    .ProvideEvents = ProvideEvents, .NewQuery = NewQuery, .CancelQuery = CancelQuery, .TakeRegistration = TakeRegistration,
+    .ProvideEvents = ProvideEvents, .NewQuery = NewQuery, .CancelQuery = CancelQuery, .MayListen = AskWhetherHeMay,
+    .TakeRegistration = TakeRegistration,
     .StateBytes = sizeof(DECOUPLED), .Begin = Begin, .End = End
 };

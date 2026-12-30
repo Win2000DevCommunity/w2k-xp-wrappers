@@ -19,7 +19,8 @@
   every namespace. For one nobody listens to no provider is loaded.
 
   ExWrapper's service runs this when a host has been ended
-  (modules/exsvchost/exsvchost_wmihost.c).
+  (modules/exsvchost/exsvchost_wmihost.c). The host does it itself for one provider, when
+  the service has to ask it once more who may listen (exwmiprv_admission.c).
 ===========================================================================*/
 #include "exwmiprv.h"
 #include "exwmiclient.h"
@@ -67,6 +68,24 @@ static BOOL IsForOurProvider(WBEM_SERVICES *services, WBEM_OBJECT *registration)
     return isOurs;
 }
 
+/* Whether it is the one of the provider with this name: '...Name="NAME"'. */
+static BOOL IsRegistrationOf(WBEM_OBJECT *registration, LPCWSTR provider)
+{
+    BSTR reference = ExWmiText(registration, L"Provider");
+    LPWSTR name = reference, end;
+    BOOL isIt;
+    while (name != NULL && *name != 0 && *name != '"') name++;
+    if (name == NULL || *name == 0) {
+        SysFreeString(reference);
+        return FALSE;
+    }
+    for (end = ++name; *end != 0 && *end != '"'; end++) { }
+    *end = 0;
+    isIt = ExWmiSameName(name, provider);
+    SysFreeString(reference);
+    return isIt;
+}
+
 /* `path` + "\" + `name` in a buffer of NAMESPACE_CHARACTERS; FALSE when it does not fit. */
 static BOOL PathBelow(LPCWSTR path, LPCWSTR name, WCHAR *below)
 {
@@ -77,6 +96,23 @@ static BOOL PathBelow(LPCWSTR path, LPCWSTR name, WCHAR *below)
     if (length >= NAMESPACE_CHARACTERS) return FALSE;
     below[length] = 0;
     return TRUE;
+}
+
+HRESULT ReviveProvider(WBEM_SERVICES *services, LPCWSTR provider)
+{
+    GATHERED gathered;
+    DWORD index;
+    HRESULT result = S_OK_, step;
+    Gather(services, L"SELECT * FROM __EventProviderRegistration", &gathered);
+    for (index = 0; index < gathered.Count; index++) {
+        WBEM_OBJECT *registration = gathered.Object[index];
+        if (IsRegistrationOf(registration, provider)) {
+            step = services->Methods->PutInstance(services, registration, WBEM_FLAG_UPDATE_ONLY_, NULL, NULL);
+            if (EXWMI_FAILED(step)) result = step;
+        }
+        registration->Methods->Release(registration);
+    }
+    return result;
 }
 
 /* A namespace and those below it. The first failure is told, the others are not kept from it. */

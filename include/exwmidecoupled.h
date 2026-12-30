@@ -23,6 +23,8 @@
   With every request the host tells the provider who asks: a named value in the
   request's context is the handle, in the program's process, to a copy of the token of
   the one who does (exwmiprv_requester.c, modules/exwbem/exwbem_requester.c).
+  Whether somebody may listen to its events (IWbemEventProviderSecurity) the provider is
+  asked without a context: there the handle stands in the place of a SID.
 ===========================================================================*/
 #ifndef EXWMIDECOUPLED_H
 #define EXWMIDECOUPLED_H
@@ -34,6 +36,18 @@
 #define DECOUPLED_REGISTER              L"Register"
 #define DECOUPLED_UNREGISTER            L"Unregister"
 #define DECOUPLED_REQUESTER             L"__ExWrapper_Requester"        /* in a request's context */
+
+/* IWbemEventProviderSecurity::AccessCheck names the maker of a permanent subscription by his
+   SID, and everybody else is the client of the call. The call to a program is the host's. So
+   these bytes stand in the place of the SID: with them the object in front of the provider
+   makes the right one the client. No SID begins with them. */
+typedef struct {
+    DWORD Signature;
+    DWORD Token;                                                        /* the client's: the handle in the program's process; 0: none */
+    BYTE  Sid[SID_BYTES_AT_MOST];                                       /* the maker's, as long as there are bytes; or not there */
+} DECOUPLED_LISTENER;
+#define DECOUPLED_LISTENER_SIGNATURE    0x4C575845u                     /* "EXWL"; the first byte of a SID is 1 */
+#define DECOUPLED_LISTENER_BYTES(sidBytes) ((LONG)(2 * sizeof(DWORD)) + (sidBytes))
 
 /* The class Windows XP's service serves such a provider with, which the registrations
    of the .NET Framework name; those written for Windows XP leave it out. */

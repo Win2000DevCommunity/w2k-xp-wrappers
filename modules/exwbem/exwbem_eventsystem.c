@@ -13,19 +13,26 @@
   refuses one with LIKE. The same is true of "GROUP WITHIN": there the event system counts.
   Four things more that Windows XP's events and filters have can only be done here: an event's
   TIME_CREATED (exwbem_eventtime.c) and SECURITY_DESCRIPTOR, a filter's EventAccess
-  (both exwbem_eventaccess.c) and its EventNamespace (exwbem_farevents.c).
+  (both exwbem_eventaccess.c) and its EventNamespace (exwbem_farevents.c). What an event says
+  about who may get it counts, unless its provider has said that this one may have them all
+  (exwbem_admission.c).
 
   WHAT WINDOWS 2000 DOES (wbemess.dll 1.50.1085.100, read with its symbols)
   --------------------------------------------------------------------------
   Every query is an object of CPermanentFilter or CTempFilter, both made from
   CGenericFilter. Wherever its text is looked at, QL1_Parser of wbemcomn.dll takes it apart.
-  Three of the object's virtual methods matter here:
+  Some of the object's virtual methods matter here, and one of its members:
       GetCoveringQuery   gives the query, as text and taken apart. With it the event system
                          tells the sources of events what is wanted, and looks at an event
                          itself where a source has not;
       NonFilterIndicate  gets the events that meet the query. From here they go to the
                          counting or to the consumers, with the properties asked for;
-      GetCallContext     gives the call a program has asked the query with.
+      GetCallContext     gives the call a program has asked the query with. Right before a
+                         provider is asked whether somebody may listen, it is called for him;
+      GetReady, GetNonFilteringSink, IsPermanent
+                         are only called when it is switched on or off;
+      the maker's SID    is in the object of a permanent subscription; its name is in front of
+                         that.
 
   HOW IT IS DONE HERE
   -------------------
@@ -43,11 +50,14 @@
       that asks for all properties ("SELECT *") events with their time.
   The methods are changed in the tables of the two classes. A table is recognised by what its
   methods call, by the names of wbemcomn.dll's functions; unless there are exactly two, nothing
-  is changed, and LIKE stays unknown there.
+  is changed, and LIKE stays unknown there. Where the maker's SID is shows the code that hands
+  it to a provider (GetEventFilter, the member, GetLengthSid).
 ===========================================================================*/
 #include "exwbem_query.h"
 #include "exwbem_eventsystem.h"
 #include "exwbem_subscription.h"
+#include "exwbem_providers.h"
+#include "exwmiclient.h"
 
 __declspec(dllimport) void    WINAPI InitializeCriticalSection(PVOID section);
 __declspec(dllimport) void    WINAPI EnterCriticalSection(PVOID section);
@@ -60,12 +70,16 @@ __declspec(dllimport) PVOID   WINAPI GetProcAddress(HMODULE module, LPCSTR name)
 __declspec(dllimport) INT     WINAPI lstrlenW(LPCWSTR text);
 __declspec(dllimport) BOOL    WINAPI VirtualProtect(PVOID address, SIZE_T bytes, DWORD protection, PDWORD before);
 __declspec(dllimport) LONG    WINAPI InterlockedExchange(LONG volatile *value, LONG newValue);
+__declspec(dllimport) DWORD   WINAPI GetCurrentThreadId(void);
 __declspec(dllimport) DWORD   WINAPI TlsAlloc(void);
 __declspec(dllimport) BOOL    WINAPI TlsSetValue(DWORD slot, PVOID value);
 __declspec(dllimport) PVOID   WINAPI TlsGetValue(DWORD slot);
-__declspec(dllimport) HRESULT WINAPI VariantClear(WMI_VALUE *value);
-__declspec(dllimport) BOOL    WINAPI CloseHandle(HANDLE handle);
+__declspec(dllimport) HANDLE  WINAPI LocalAlloc(UINT flags, SIZE_T bytes);
 __declspec(dllimport) HANDLE  WINAPI LocalFree(HANDLE memory);
+__declspec(dllimport) HRESULT WINAPI CoGetCallContext(const EXWMI_GUID *interfaceId, PVOID *object);
+__declspec(dllimport) BOOL    WINAPI IsValidSid(PVOID sid);
+__declspec(dllimport) DWORD   WINAPI GetLengthSid(PVOID sid);
+__declspec(dllimport) BOOL    WINAPI ConvertStringSidToSidW(LPCWSTR text, PVOID *sid);
 
 #define THISCALL                __attribute__((thiscall))       /* a C++ method: the object in ECX */
 #define PARSERS_LIBRARY         "wbemcomn.dll"
@@ -89,6 +103,7 @@ static HRESULT QueryWithoutLike(LPCWSTR text, LIKE_QUERY **query, BSTR *forTheSe
 static PVOID (__cdecl  *g_allocate)(DWORD bytes);
 static BOOL  (__cdecl  *g_free)(PVOID memory);
 static void  (THISCALL *g_endExpression)(PVOID expression);
+static WCHAR *(THISCALL *g_copyName)(PVOID name);               /* a CInternalString's text, to be freed with g_free */
 
 /* wbemcomn.dll's CGenLexSource: what QL1_Parser reads its text from. */
 typedef struct _TEXT_SOURCE TEXT_SOURCE;
@@ -108,21 +123,10 @@ typedef struct _CHANGED_SOURCE {
     struct _CHANGED_SOURCE *Next;
 } CHANGED_SOURCE;
 
-/* What is known of a filter that has been switched on. */
-typedef struct _FILTER_NOTE {
-    PVOID                Filter;
-    LIKE_QUERY          *Query;                                 /* NULL: one without LIKE */
-    BOOL                 WantsAll;                              /* "SELECT *": the others' properties are taken out
-                                                                   by their places in the class behind this module */
-    PVOID                Access;                                /* whose events it takes; NULL: everybody's */
-    HANDLE               Identity;                              /* who asks; NULL as long as it did not matter */
-    struct _FILTER_NOTE *Next;
-} FILTER_NOTE;
-
-static DWORD           g_lock[6];                               /* CRITICAL_SECTION: the two lists */
+static DWORD           g_lock[6];                               /* CRITICAL_SECTION: the list */
 static CHANGED_SOURCE *g_sources;
-static FILTER_NOTE    *g_filters;
 static DWORD           g_switchingOnSlot = NO_SLOT;             /* a thread's: not NULL while it is in GetCoveringQuery */
+static DWORD           g_gettingReadySlot = NO_SLOT;            /* a thread's: the filter that is switched on next */
 
 /*---------------------------------------------------------------------------
   The parser.
@@ -181,22 +185,73 @@ static HRESULT TakeAccess(LPCWSTR text, DWORD *rest, PVOID *access)
     return result;
 }
 
+/* Whether the text may name somebody as a subscription's maker. That is for this service alone
+   to say (exwbem_farevents.c), which is the system: anybody else would listen as somebody he is
+   not. A subscription names nobody, its object does. */
+static BOOL MayNameMaker(void)
+{
+    static const EXWMI_GUID serverSecurity = { 0x0000013E, 0x0000, 0x0000, { 0xC0, 0, 0, 0, 0, 0, 0, 0x46 } };
+    PVOID filter = TlsGetValue(g_switchingOnSlot);
+    COM_UNKNOWN *call;
+    BOOL isSystems;
+    if (filter != NULL) return !ExwbemIsPermanent(filter) && ExwbemIsCallOfSystem(ExwbemCallOfFilter(filter));
+    if (EXWMI_FAILED(CoGetCallContext(&serverSecurity, (PVOID *)&call))) return TRUE;
+    isSystems = ExwbemIsCallOfSystem(call);
+    call->Methods->Release(call);
+    return isSystems;
+}
+
+/* The one a text names, for the caller to free with LocalFree; NULL: it does not name one, or
+   may not, or it says that nobody knows him. `rest` as above, 0: it says nothing. */
+static HRESULT TakeMaker(LPCWSTR text, DWORD *rest, PVOID *maker)
+{
+    DWORD begin, length, whole;
+    BSTR written;
+    BOOL isSid;
+    *rest = 0;
+    *maker = NULL;
+    if (!ExwbemSplitMaker(text, &begin, &length, &whole) || !MayNameMaker()) return S_OK_;
+    if (length == 0) {
+        *rest = whole;
+        return S_OK_;
+    }
+    written = SysAllocStringLen(text + begin, length);
+    if (written == NULL) return WBEM_E_OUT_OF_MEMORY_;
+    isSid = ConvertStringSidToSidW(written, maker);
+    SysFreeString(written);
+    *rest = whole;
+    return isSid ? S_OK_ : WBEM_E_INVALID_PARAMETER_;
+}
+
+BOOL ExwbemIsForSubscription(LPCWSTR query)
+{
+    DWORD begin, length, before = 0, rest;
+    if (query == NULL) return FALSE;
+    ExwbemSplitAccess(query, &begin, &length, &before);
+    return ExwbemSplitMaker(query + before, &begin, &length, &rest) && MayNameMaker();
+}
+
 /* What the service is to read for a filter's or a program's text, the caller's to free;
    S_FALSE_: the text as it is. A filter is looked at with its real query when it is written.
    When it is switched on, one that waits for the events of another namespace, or takes
    nobody's, has a query no event meets. */
 static HRESULT TextForTheService(LPCWSTR text, BSTR *forTheService)
 {
-    DWORD begin, length, rest, queryBegin = 0;
-    PVOID access;
+    DWORD begin, length, rest, part = 0;
+    PVOID access, maker;
     LIKE_QUERY *query;
-    BOOL isFar;
+    BOOL isFar, takesNobodys;
     HRESULT result = TakeAccess(text, &rest, &access);
     if (EXWMI_FAILED(result)) return result;
+    takesNobodys = result == S_FALSE_;
     if (access != NULL) LocalFree(access);
-    isFar = ExwbemSplitFarQuery(text + rest, &begin, &length, &queryBegin);
-    if (isFar) rest += queryBegin;
-    text = (isFar || result == S_FALSE_) && TlsGetValue(g_switchingOnSlot) != NULL ? kNoEvents : text + rest;
+    result = TakeMaker(text + rest, &part, &maker);
+    if (EXWMI_FAILED(result)) return result;
+    if (maker != NULL) LocalFree(maker);
+    rest += part;
+    isFar = ExwbemSplitFarQuery(text + rest, &begin, &length, &part);
+    if (isFar) rest += part;
+    text = (isFar || takesNobodys) && TlsGetValue(g_switchingOnSlot) != NULL ? kNoEvents : text + rest;
     result = QueryWithoutLike(text, &query, forTheService);
     if (result == S_OK_) ReleaseLikeQuery(query);               /* the filter has its own (GetCoveringQuery) */
     if (result != S_FALSE_ || (rest == 0 && text != kNoEvents)) return result;
@@ -262,14 +317,17 @@ static HRESULT THISCALL MakeTree(PVOID tree, PVOID classes, LPCWSTR text)
 ---------------------------------------------------------------------------*/
 
 /* The places of the methods in the table of a filter's class (CEventSink's part of it). */
-enum { FILTER_ADD_REF = 1, FILTER_RELEASE = 2, FILTER_DESTRUCTOR = 5, FILTER_GET_COVERING_QUERY = 8, FILTER_GET_READY_TO_FILTER = 11,
-       FILTER_GET_CALL_CONTEXT = 14, FILTER_NON_FILTER_INDICATE = 16, FILTER_METHODS };
+enum { FILTER_ADD_REF = 1, FILTER_RELEASE = 2, FILTER_DESTRUCTOR = 5, FILTER_GET_COVERING_QUERY = 8, FILTER_GET_SINK = 9, FILTER_GET_READY = 10,
+       FILTER_GET_READY_TO_FILTER = 11, FILTER_IS_PERMANENT = 12, FILTER_GET_CALL_CONTEXT = 14, FILTER_NON_FILTER_INDICATE = 16, FILTER_METHODS };
 
 typedef ULONG   (WINAPI   *COUNT_FILTER)(PVOID filter);
 typedef PVOID   (THISCALL *END_FILTER)(PVOID filter, DWORD flags);
 typedef HRESULT (THISCALL *GET_COVERING_QUERY)(PVOID filter, WCHAR **language, WCHAR **text, BOOL *isExact, PVOID *expression);
 typedef HRESULT (WINAPI   *NON_FILTER_INDICATE)(PVOID filter, LONG count, WBEM_OBJECT **events);
 typedef PVOID   (THISCALL *GET_CALL_CONTEXT)(PVOID filter);
+typedef PVOID   (THISCALL *GET_SINK)(PVOID filter);
+typedef HRESULT (THISCALL *GET_READY)(PVOID filter, LPCWSTR text, PVOID expression);
+typedef BOOL    (THISCALL *IS_PERMANENT)(PVOID filter);
 
 /* The two classes, with the methods they had. */
 typedef struct {
@@ -277,122 +335,72 @@ typedef struct {
     END_FILTER          End;
     GET_COVERING_QUERY  GetCoveringQuery;
     NON_FILTER_INDICATE NonFilterIndicate;
+    GET_CALL_CONTEXT    GetCallContext;
+    GET_SINK            GetSink;
+    GET_READY           GetReady;
+    IS_PERMANENT        IsPermanent;
 } FILTER_CLASS;
 static FILTER_CLASS g_classes[2];
+static DWORD        g_makersPlace;                              /* of the pointer to the SID in a permanent filter; 0: not known */
 
 static const FILTER_CLASS *ClassOf(PVOID filter) { return &g_classes[*(PVOID **)filter == g_classes[1].Table]; }
 
-/* Under the lock; NULL: it has not been switched on. */
-static FILTER_NOTE *NoteOf(PVOID filter)
+/*---------------------------------------------------------------------------
+  Who asks.
+---------------------------------------------------------------------------*/
+/* The two methods as Windows 2000 has them: "MOV EAX,[ECX+n]; RET" for a program's filter,
+   "XOR EAX,EAX; RET" for a permanent one. */
+static BOOL IsGetCallContext(const BYTE *method) { return method[0] == 0x8B && method[1] == 0x81 && method[6] == 0xC3; }
+static BOOL IsGetNoContext(const BYTE *method)   { return method[0] == 0x33 && method[1] == 0xC0 && method[2] == 0xC3; }
+
+BOOL ExwbemIsPermanent(PVOID filter) { return IsGetNoContext((const BYTE *)ClassOf(filter)->GetCallContext); }
+
+PVOID ExwbemCallOfFilter(PVOID filter)
 {
-    FILTER_NOTE *note = g_filters;
-    while (note != NULL && note->Filter != filter) note = note->Next;
-    return note;
+    GET_CALL_CONTEXT method = ClassOf(filter)->GetCallContext;
+    return IsGetCallContext((const BYTE *)method) ? method(filter) : NULL;
 }
 
-/* `query`: what the filter is asked for from now on, with its reference, or NULL; `access`:
-   whose events it takes, or NULL. FALSE: no memory, and both are still the caller's. */
-static BOOL NoteFilter(PVOID filter, LIKE_QUERY *query, BOOL wantsAll, PVOID access)
+HANDLE ExwbemIdentityBehind(PVOID filter)
 {
-    FILTER_NOTE *note;
-    LIKE_QUERY *old = NULL;
-    PVOID oldAccess = NULL;
-    EnterCriticalSection(g_lock);
-    note = NoteOf(filter);
-    if (note != NULL) {
-        old = note->Query;
-        oldAccess = note->Access;
-    } else if ((note = (FILTER_NOTE *)ExwbemAllocate(sizeof(*note))) != NULL) {
-        note->Filter = filter;
-        note->Identity = NULL;
-        note->Next = g_filters;
-        g_filters = note;
+    const BYTE *method = (const BYTE *)ClassOf(filter)->GetCallContext;
+    return IsGetCallContext(method) || IsGetNoContext(method) ? ExwbemIdentityOfCall(ExwbemCallOfFilter(filter)) : NULL;
+}
+
+/* A permanent filter's own name, or the one the event system has given a program's: eight
+   digits, in front of which Windows XP writes a "$". */
+BSTR ExwbemNameOfFilter(PVOID filter)
+{
+    BSTR name;
+    BOOL isPermanent = ExwbemIsPermanent(filter);
+    WCHAR *copy = g_makersPlace != 0 && g_copyName != NULL ? g_copyName((BYTE *)filter + g_makersPlace - sizeof(PVOID)) : NULL;
+    DWORD length = copy != NULL ? (DWORD)lstrlenW(copy) : 0, sign = isPermanent ? 0 : 1;
+    if (copy == NULL) return NULL;
+    name = SysAllocStringLen(NULL, sign + length);
+    if (name != NULL) {
+        name[0] = '$';
+        ExWmiCopyBytes(name + sign, copy, (length + 1) * sizeof(WCHAR));
     }
-    if (note != NULL) {
-        note->Query = query;
-        note->WantsAll = wantsAll;
-        note->Access = access;
-    }
-    LeaveCriticalSection(g_lock);
-    if (old != NULL) ReleaseLikeQuery(old);
-    if (oldAccess != NULL) LocalFree(oldAccess);
-    return note != NULL;
+    g_free(copy);
+    return name;
 }
 
-static void ForgetFilter(PVOID filter)
+static PVOID THISCALL GetCallContext(PVOID filter)
 {
-    FILTER_NOTE **place, *note;
-    EnterCriticalSection(g_lock);
-    for (place = &g_filters; *place != NULL && (*place)->Filter != filter; place = &(*place)->Next) { }
-    note = *place;
-    if (note != NULL) *place = note->Next;
-    LeaveCriticalSection(g_lock);
-    if (note == NULL) return;
-    if (note->Query != NULL) ReleaseLikeQuery(note->Query);
-    if (note->Access != NULL) LocalFree(note->Access);
-    if (note->Identity != NULL) CloseHandle(note->Identity);
-    ExwbemFree(note);
+    ExwbemProviderIsAsked(filter);
+    return ClassOf(filter)->GetCallContext(filter);
 }
 
-/* The filter's query with LIKE, with a reference, or NULL. */
-static LIKE_QUERY *QueryOf(PVOID filter, BOOL *wantsAll)
+/* A copy for LocalFree; NULL without memory, or when it is none. */
+static PVOID CopySidOf(PVOID sid)
 {
-    FILTER_NOTE *note;
-    LIKE_QUERY *query = NULL;
-    EnterCriticalSection(g_lock);
-    note = NoteOf(filter);
-    *wantsAll = note != NULL && note->WantsAll;
-    if (note != NULL && note->Query != NULL) {
-        query = note->Query;
-        InterlockedIncrement(&query->References);
-    }
-    LeaveCriticalSection(g_lock);
-    return query;
-}
-
-/* Whether the filter takes events from the one whose call this is. */
-static BOOL TakesThese(PVOID filter)
-{
-    const FILTER_NOTE *note;
-    BOOL takesThem;
-    EnterCriticalSection(g_lock);
-    note = NoteOf(filter);
-    takesThem = note == NULL || note->Access == NULL || ExwbemMaySend(note->Access);
-    LeaveCriticalSection(g_lock);
-    return takesThem;
-}
-
-/* The method gives a member of the object or nothing at all, as Windows 2000's does:
-   "MOV EAX,[ECX+n]; RET" for a program's filter, "XOR EAX,EAX; RET" for a permanent one. */
-static BOOL IsGetCallContext(const BYTE *method)
-{
-    return (method[0] == 0x8B && method[1] == 0x81 && method[6] == 0xC3) || (method[0] == 0x33 && method[1] == 0xC0 && method[2] == 0xC3);
-}
-
-/* Who asks with this filter; NULL: that cannot be said. The handle is the note's. */
-static HANDLE IdentityOf(PVOID filter)
-{
-    PVOID method = (*(PVOID **)filter)[FILTER_GET_CALL_CONTEXT];
-    HANDLE identity = NULL;
-    FILTER_NOTE *note;
-    EnterCriticalSection(g_lock);
-    note = NoteOf(filter);
-    if (note != NULL) {
-        if (note->Identity == NULL && IsGetCallContext((const BYTE *)method))
-            note->Identity = ExwbemIdentityOfCall(((GET_CALL_CONTEXT)method)(filter));
-        identity = note->Identity;
-    }
-    LeaveCriticalSection(g_lock);
-    return identity;
-}
-
-/* Whether the event may go to this filter at all. */
-static BOOL MayGet(PVOID filter, WBEM_OBJECT *event)
-{
-    WMI_VALUE descriptor;
-    BOOL mayGet = !ExwbemIsProtected(event, &descriptor) || ExwbemIsAllowed(&descriptor, IdentityOf(filter));
-    VariantClear(&descriptor);
-    return mayGet;
+    DWORD bytes;
+    PVOID copy;
+    if (sid == NULL || !IsValidSid(sid)) return NULL;
+    bytes = GetLengthSid(sid);
+    copy = LocalAlloc(0, bytes);
+    if (copy != NULL) ExWmiCopyBytes(copy, sid, bytes);
+    return copy;
 }
 
 /* A text of the event system's (Windows 2000's memory) becomes another one. */
@@ -407,41 +415,58 @@ static BOOL ReplaceText(WCHAR **text, LPCWSTR by)
     return TRUE;
 }
 
-/* What the event system is to work with for a filter's text, the caller's to free, and what is
-   to be noted of it. */
-static HRESULT ReadFilter(PVOID filter, LPCWSTR text, BSTR *forTheService, LIKE_QUERY **query, PVOID *access)
+/* The maker of a permanent filter, of which the object tells, or of the one behind a filter of
+   this service's own, of whom the text does. */
+static HRESULT TakeMakerOf(PVOID filter, LPCWSTR text, DWORD *rest, PVOID *maker)
 {
-    DWORD rest;
-    HRESULT result = TakeAccess(text, &rest, access);
-    BOOL takesNobodys = result == S_FALSE_;
-    *query = NULL;
-    *forTheService = NULL;
-    if (!takesNobodys && !EXWMI_FAILED(result)) result = ExwbemListenFar(filter, text);
-    if (EXWMI_FAILED(result)) return result;
-    if (takesNobodys || result == S_OK_) text = kNoEvents;      /* those of another namespace come on their own way */
-    else {
-        text += rest;
-        result = QueryWithoutLike(text, query, forTheService);
-        if (result != S_FALSE_) return result;
+    if (!ExwbemIsPermanent(filter)) return TakeMaker(text, rest, maker);
+    *rest = 0;
+    *maker = g_makersPlace != 0 ? CopySidOf(*(PVOID *)((BYTE *)filter + g_makersPlace)) : NULL;
+    return S_OK_;
+}
+
+/* What a filter's text says, and with which query the event system is to work. When it fails
+   there is nothing to free. */
+static HRESULT ReadFilter(PVOID filter, LPCWSTR text, FILTER_FACTS *facts)
+{
+    DWORD rest, part, begin, length;
+    HRESULT result;
+    ExwbemNoFacts(facts);
+    result = TakeAccess(text, &rest, &facts->Access);
+    facts->TakesNobodys = result == S_FALSE_;
+    if (!EXWMI_FAILED(result)) result = TakeMakerOf(filter, text + rest, &part, &facts->Maker);
+    if (!EXWMI_FAILED(result)) {
+        LPCWSTR asked = text + rest + part, forTheService = asked;
+        BOOL isFar = ExwbemSplitFarQuery(asked, &begin, &length, &part);
+        facts->IsSubscriptions = asked != text + rest;
+        if (isFar) {
+            facts->FarNamespace = SysAllocStringLen(asked + begin, length);
+            asked += part;
+        }
+        if (isFar || facts->TakesNobodys) forTheService = kNoEvents;            /* those of another namespace come on their own way */
+        facts->Asked = SysAllocString(asked);
+        result = facts->Asked != NULL && (!isFar || facts->FarNamespace != NULL) ? QueryWithoutLike(forTheService, &facts->Query, &facts->Text)
+                                                                                 : WBEM_E_OUT_OF_MEMORY_;
+        if (result == S_FALSE_) {
+            facts->Text = SysAllocString(forTheService);
+            result = facts->Text != NULL ? S_OK_ : WBEM_E_OUT_OF_MEMORY_;
+        }
+        if (isFar && !facts->TakesNobodys && !EXWMI_FAILED(result)) result = ExwbemListenFar(filter, text, facts->Maker);
     }
-    *forTheService = SysAllocString(text);
-    return *forTheService != NULL ? S_OK_ : WBEM_E_OUT_OF_MEMORY_;
+    if (EXWMI_FAILED(result)) ExwbemFreeFacts(facts);
+    else facts->WantsAll = !AsksForSome(facts->Text);
+    return result;
 }
 
 /* `text` becomes what the event system is to work with. */
 static HRESULT ChangeText(PVOID filter, WCHAR **text)
 {
-    BSTR forTheService;
-    LIKE_QUERY *query;
-    PVOID access;
-    HRESULT result = ReadFilter(filter, *text, &forTheService, &query, &access);
-    if (result == S_OK_ && !(ReplaceText(text, forTheService) && NoteFilter(filter, query, !AsksForSome(forTheService), access)))
-        result = WBEM_E_OUT_OF_MEMORY_;
-    SysFreeString(forTheService);
-    if (result == S_OK_) return S_OK_;
-    if (query != NULL) ReleaseLikeQuery(query);
-    if (access != NULL) LocalFree(access);
-    return result;
+    FILTER_FACTS facts;
+    HRESULT result = ReadFilter(filter, *text, &facts);
+    if (EXWMI_FAILED(result)) return result;
+    if (ReplaceText(text, facts.Text) && ExwbemNoteFilter(filter, &facts)) return S_OK_;
+    ExwbemFreeFacts(&facts);
+    return WBEM_E_OUT_OF_MEMORY_;
 }
 
 static HRESULT THISCALL GetCoveringQuery(PVOID filter, WCHAR **language, WCHAR **text, BOOL *isExact, PVOID *expression)
@@ -465,11 +490,38 @@ static HRESULT THISCALL GetCoveringQuery(PVOID filter, WCHAR **language, WCHAR *
     return result;
 }
 
+/*---------------------------------------------------------------------------
+  Switched on and off. The event system calls the three methods below only for that:
+      CEssNamespace::ActivateFilter      GetReady, GetNonFilteringSink; and when it fails after
+                                         that, IsPermanent, to write it into the event log;
+      CEssNamespace::DeactivateFilter    GetNonFilteringSink alone.
+---------------------------------------------------------------------------*/
+static HRESULT THISCALL GetReady(PVOID filter, LPCWSTR text, PVOID expression)
+{
+    HRESULT result = ClassOf(filter)->GetReady(filter, text, expression);
+    TlsSetValue(g_gettingReadySlot, EXWMI_SUCCEEDED(result) ? filter : NULL);
+    return result;
+}
+
+static PVOID THISCALL GetNonFilteringSink(PVOID filter)
+{
+    if (TlsGetValue(g_gettingReadySlot) == filter) ExwbemFilterIsOn(filter);
+    else ExwbemFilterIsOff(filter);
+    TlsSetValue(g_gettingReadySlot, NULL);
+    return ClassOf(filter)->GetSink(filter);
+}
+
+static BOOL THISCALL IsPermanent(PVOID filter)
+{
+    ExwbemFilterHasFailed(filter);
+    return ClassOf(filter)->IsPermanent(filter);
+}
+
 static PVOID THISCALL EndFilter(PVOID filter, DWORD flags)
 {
     const FILTER_CLASS *class = ClassOf(filter);
     ExwbemForgetFarFilter(filter);
-    ForgetFilter(filter);
+    ExwbemForgetFilter(filter);
     return class->End(filter, flags);
 }
 
@@ -482,17 +534,17 @@ static HRESULT WINAPI NonFilterIndicate(PVOID filter, LONG count, WBEM_OBJECT **
     WBEM_OBJECT **answers;
     HRESULT result = S_OK_;
     LONG index, found = 0;
-    if (count > 0 && !TakesThese(filter)) return S_OK_;
-    query = count > 0 ? QueryOf(filter, &wantsAll) : NULL;
+    if (count > 0 && !ExwbemTakesThese(filter)) return S_OK_;
+    query = count > 0 ? ExwbemQueryOfFilter(filter, &wantsAll) : NULL;
     if (query == NULL && !wantsAll) {                           /* mostly they go on as they are */
-        for (index = 0; index < count && MayGet(filter, events[index]); index++) { }
+        for (index = 0; index < count && ExwbemMayGet(filter, events[index]); index++) { }
         if (index >= count) return ClassOf(filter)->NonFilterIndicate(filter, count, events);
     }
     answers = (WBEM_OBJECT **)ExwbemAllocate((SIZE_T)count * sizeof(*answers));
     if (answers != NULL) {
         for (index = 0; index < count; index++) {
             WBEM_OBJECT *event = events[index];
-            if (!MayGet(filter, event)) continue;
+            if (!ExwbemMayGet(filter, event)) continue;
             if (wantsAll) event = ExwbemTimeEvent(filter, event);
             else event->Methods->AddRef(event);
             if (query == NULL) answers[found++] = event;
@@ -559,6 +611,27 @@ static BOOL IsBegin(const EVENT_SYSTEM *system, PVOID *table)
     return FALSE;
 }
 
+/* Where a permanent filter has the pointer to its maker's SID: CEventProviderCache::CRecord::
+   ActualExecNewQuery takes it from the object GetEventFilter gives, and asks for its length:
+       CALL [reg+18h]   MOV EAX,[EAX+n]   TEST EAX,EAX   ...   CALL [GetLengthSid]
+   0: there is no such place, or there are several. */
+static DWORD FindMakersPlace(const EVENT_SYSTEM *system)
+{
+    PVOID *slot = ExCoreFindImportSlot((HMODULE)system->Image, "advapi32.dll", "GetLengthSid");
+    DWORD place = 0;
+    const BYTE *at;
+    if (slot == NULL) return 0;
+    for (at = system->Code.Begin; at + 32 <= system->Code.End; at++) {
+        DWORD further;
+        if (at[0] != 0xFF || (at[1] & 0xF8) != 0x50 || at[2] != 0x18 || at[3] != 0x8B || at[4] != 0x40 || at[6] != 0x85 || at[7] != 0xC0) continue;
+        for (further = 8; further < 24 && !(at[further] == 0xFF && at[further + 1] == 0x15 && PartAt(at + further + 2) == (LONG)(LONG_PTR)slot); further++) { }
+        if (further == 24 || at[5] == 0) continue;
+        if (place != 0 && place != at[5]) return 0;
+        place = at[5];
+    }
+    return place;
+}
+
 /* The parts of a loaded module: its code, and what is neither code nor changes. */
 static BOOL FindParts(EVENT_SYSTEM *system)
 {
@@ -607,17 +680,50 @@ static BOOL ReplaceMethod(PVOID *place, PVOID method, PVOID *before)
     return TRUE;
 }
 
-/* The three methods of one class; all of them or none. */
+/* The methods of one class; all of them or none. */
 static BOOL ChangeClass(FILTER_CLASS *class)
 {
+    const struct { DWORD Place; PVOID Method, *Before; } changes[] = {
+        { FILTER_DESTRUCTOR,          EndFilter,         (PVOID *)&class->End },
+        { FILTER_GET_CALL_CONTEXT,    GetCallContext,    (PVOID *)&class->GetCallContext },
+        { FILTER_NON_FILTER_INDICATE, NonFilterIndicate, (PVOID *)&class->NonFilterIndicate },
+        { FILTER_GET_COVERING_QUERY,  GetCoveringQuery,  (PVOID *)&class->GetCoveringQuery },
+        { FILTER_GET_SINK,            GetNonFilteringSink, (PVOID *)&class->GetSink },
+        { FILTER_GET_READY,           GetReady,          (PVOID *)&class->GetReady },
+        { FILTER_IS_PERMANENT,        IsPermanent,       (PVOID *)&class->IsPermanent }
+    };
+    DWORD count = sizeof(changes) / sizeof(changes[0]), done;
     PVOID ignored;
-    if (!ReplaceMethod(&class->Table[FILTER_DESTRUCTOR], EndFilter, (PVOID *)&class->End)) return FALSE;
-    if (ReplaceMethod(&class->Table[FILTER_NON_FILTER_INDICATE], NonFilterIndicate, (PVOID *)&class->NonFilterIndicate)) {
-        if (ReplaceMethod(&class->Table[FILTER_GET_COVERING_QUERY], GetCoveringQuery, (PVOID *)&class->GetCoveringQuery)) return TRUE;
-        ReplaceMethod(&class->Table[FILTER_NON_FILTER_INDICATE], class->NonFilterIndicate, &ignored);
-    }
-    ReplaceMethod(&class->Table[FILTER_DESTRUCTOR], class->End, &ignored);
+    for (done = 0; done < count && ReplaceMethod(&class->Table[changes[done].Place], changes[done].Method, changes[done].Before); done++) { }
+    if (done == count) return TRUE;
+    while (done-- > 0) ReplaceMethod(&class->Table[changes[done].Place], *changes[done].Before, &ignored);
     return FALSE;
+}
+
+/*---------------------------------------------------------------------------
+  The threads that give events to permanent consumers (CEventQueue, a CExecQueue of
+  wbemcomn.dll's): Windows XP tells when one comes and goes.
+---------------------------------------------------------------------------*/
+static void (THISCALL *g_initializeThread)(PVOID queue);
+static void (THISCALL *g_uninitializeThread)(PVOID queue);
+
+static void TellOfThread(LPCWSTR className)
+{
+    SELF_EVENT *event = ExwbemBeginEvent(className);
+    ExwbemPutNumber(event, L"ThreadId", GetCurrentThreadId());
+    ExwbemGiveEvent(event);
+}
+
+static void THISCALL InitializeThread(PVOID queue)
+{
+    g_initializeThread(queue);
+    TellOfThread(L"MSFT_WmiThreadPoolThreadCreated");
+}
+
+static void THISCALL UninitializeThread(PVOID queue)
+{
+    TellOfThread(L"MSFT_WmiThreadPoolThreadDeleted");
+    g_uninitializeThread(queue);
 }
 
 /* `module`: wbemess.dll, before it has made any object. Runs under a guard: it reads the
@@ -630,14 +736,19 @@ static void GetInBetween(void *argument)
     g_allocate = (PVOID (__cdecl *)(DWORD))GetProcAddress(library, "?WbemMemAlloc@CWin32DefaultArena@@SAPAXK@Z");
     g_free = (BOOL (__cdecl *)(PVOID))GetProcAddress(library, "?WbemMemFree@CWin32DefaultArena@@SAHPAX@Z");
     g_endExpression = (void (THISCALL *)(PVOID))GetProcAddress(library, "??1QL_LEVEL_1_RPN_EXPRESSION@@QAE@XZ");
+    g_copyName = (WCHAR *(THISCALL *)(PVOID))GetProcAddress(library, "?CreateLPWSTRCopy@CInternalString@@QBEPAGXZ");
     g_switchingOnSlot = TlsAlloc();
-    if (g_allocate == NULL || g_free == NULL || g_endExpression == NULL || g_switchingOnSlot == NO_SLOT || !FindParts(&system) ||
-        FindClasses(&system) != 2) return;
+    g_gettingReadySlot = TlsAlloc();
+    if (g_allocate == NULL || g_free == NULL || g_endExpression == NULL || g_switchingOnSlot == NO_SLOT || g_gettingReadySlot == NO_SLOT ||
+        !ExwbemPrepareFilterNotes() || !FindParts(&system) || FindClasses(&system) != 2) return;
+    g_makersPlace = FindMakersPlace(&system);
     /* First the filters: the parser must not take a query nobody looks after. */
     if (!ChangeClass(&g_classes[0]) || !ChangeClass(&g_classes[1])) return;
     if (!ExCoreRedirectImport(module, PARSERS_LIBRARY, "??1QL1_Parser@@UAE@XZ", EndParser, (PVOID *)&g_endParser)) return;
     ExCoreRedirectImport(module, PARSERS_LIBRARY, "??0QL1_Parser@@QAE@PAVCGenLexSource@@@Z", MakeParser, (PVOID *)&g_makeParser);
     ExCoreRedirectImport(module, PARSERS_LIBRARY, "?CreateFromQuery@CEvalTree@@QAEJPAVCContextMetaData@@PBG@Z", MakeTree, (PVOID *)&g_makeTree);
+    ExCoreRedirectImport(module, PARSERS_LIBRARY, "?InitializeThread@CExecQueue@@MAEXXZ", InitializeThread, (PVOID *)&g_initializeThread);
+    ExCoreRedirectImport(module, PARSERS_LIBRARY, "?UninitializeThread@CExecQueue@@MAEXXZ", UninitializeThread, (PVOID *)&g_uninitializeThread);
 }
 
 void ExwbemPrepareEventSystem(HMODULE module)

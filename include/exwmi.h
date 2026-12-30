@@ -37,7 +37,9 @@ typedef struct _EXWMI_GUID { DWORD Data1; WORD Data2, Data3; BYTE Data4[8]; } EX
 #define WBEM_E_INVALID_OBJECT_          ((HRESULT)0x8004100FL)
 #define WBEM_E_INVALID_QUERY_           ((HRESULT)0x80041017L)
 #define WBEM_S_FALSE_                   ((HRESULT)0x00000001L)
+#define WBEM_S_SUBJECT_TO_SDS_          ((HRESULT)0x00043003L)  /* EVENT_SECURITY: each event says who may get it */
 #define HRESULT_OF_ERROR(error)         ((HRESULT)((error) == 0 ? 0x80004005UL : 0x80070000UL | ((error) & 0xFFFFUL)))
+#define SID_BYTES_AT_MOST               68u             /* SECURITY_MAX_SID_SIZE: who somebody is, for EVENT_SECURITY and others */
 
 static __inline BOOL ExWmiSameGuid(const EXWMI_GUID *left, const EXWMI_GUID *right)
 {
@@ -204,6 +206,15 @@ typedef struct {
 } WBEM_QUERY_SINK_METHODS;
 struct _WBEM_QUERY_SINK { const WBEM_QUERY_SINK_METHODS *Methods; };
 
+/* Asked before each query: may this one listen? He is the user with the SID (who has made a
+   permanent subscription), or, without one, the client of the call. */
+typedef struct _EVENT_SECURITY EVENT_SECURITY;                          /* IWbemEventProviderSecurity */
+typedef struct {
+    EXWMI_UNKNOWN_METHODS(EVENT_SECURITY);
+    HRESULT (WINAPI *AccessCheck)(EVENT_SECURITY *self, LPCWSTR language, LPCWSTR query, LONG sidBytes, const BYTE *sid);
+} EVENT_SECURITY_METHODS;
+struct _EVENT_SECURITY { const EVENT_SECURITY_METHODS *Methods; };
+
 typedef struct _INIT_SINK INIT_SINK;                                    /* IWbemProviderInitSink */
 typedef struct {
     EXWMI_UNKNOWN_METHODS(INIT_SINK);
@@ -281,6 +292,7 @@ struct _MOF_COMPILER { const MOF_COMPILER_METHODS *Methods; };
 #define EXWMI_IID_PROVIDER_INIT_SINK { 0x1BE41571, 0x91DD, 0x11D1, { 0xAE, 0xB2, 0x00, 0xC0, 0x4F, 0xB6, 0x88, 0x20 } }
 #define EXWMI_IID_PROVIDER_IDENTITY { 0x631F7D97, 0xD993, 0x11D2, { 0xB3, 0x39, 0x00, 0x10, 0x5A, 0x1F, 0x4A, 0xAF } }
 #define EXWMI_IID_EVENT_PROVIDER    { 0xE245105B, 0xB06E, 0x11D0, { 0xAD, 0x61, 0x00, 0xC0, 0x4F, 0xD8, 0xFD, 0xFF } }
+#define EXWMI_IID_EVENT_SECURITY    { 0x631F7D96, 0xD993, 0x11D2, { 0xB3, 0x39, 0x00, 0x10, 0x5A, 0x1F, 0x4A, 0xAF } }
 #define EXWMI_IID_EVENT_QUERY_SINK  { 0x580ACAF8, 0xFA1C, 0x11D0, { 0xAD, 0x72, 0x00, 0xC0, 0x4F, 0xD8, 0xFD, 0xFF } }
 
 #endif /* EXWMI_H */

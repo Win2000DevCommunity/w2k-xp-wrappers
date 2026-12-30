@@ -59,7 +59,6 @@ __declspec(dllimport) HRESULT WINAPI CoCreateInstance(const EXWMI_GUID *classId,
 #define TOKEN_TYPE_IMPERSONATION_       2u
 #define SDDL_REVISION_1_                1u
 #define DESCRIPTOR_CHARACTERS           256
-#define SID_BYTES_AT_MOST               68
 
 static const EXWMI_GUID kContextClass = EXWMI_CLSID_WBEM_CONTEXT, kIidContext = EXWMI_IID_WBEM_CONTEXT;
 
@@ -88,8 +87,7 @@ static PVOID MakeDescriptorFor(const CLIENT *client)
     return ConvertStringSecurityDescriptorToSecurityDescriptorW(text, SDDL_REVISION_1_, &descriptor, NULL) ? descriptor : NULL;
 }
 
-/* The token of the one whose request this thread works on. */
-static HANDLE TakeRequestersToken(void)
+HANDLE TokenOfRequester(void)
 {
     HANDLE token;
     BOOL isOpen;
@@ -99,13 +97,11 @@ static HANDLE TakeRequestersToken(void)
     return isOpen ? token : NULL;
 }
 
-/* A handle in the program to a copy of that token; NULL when he lets nobody know who he
-   is, or the program has ended. */
-static HANDLE HandOverToken(const CLIENT *client)
+HANDLE HandOverToken(const CLIENT *client, HANDLE token, BOOL mayAct)
 {
     SECURITY_ATTRIBUTES_ attributes = { sizeof(attributes), NULL, FALSE };
-    DWORD level = client->Requests == REQUESTER_TO_ACT_FOR ? SECURITY_IMPERSONATION_ : SECURITY_IDENTIFICATION_;
-    HANDLE token = TakeRequestersToken(), copy = NULL, there = NULL;
+    DWORD level = mayAct ? SECURITY_IMPERSONATION_ : SECURITY_IDENTIFICATION_;
+    HANDLE copy = NULL, there = NULL;
     BOOL isMade;
     if (token == NULL) return NULL;
     attributes.Descriptor = MakeDescriptorFor(client);
@@ -116,8 +112,15 @@ static HANDLE HandOverToken(const CLIENT *client)
     if (isMade && !DuplicateHandle(GetCurrentProcess(), copy, client->Process, &there, 0, FALSE, DUPLICATE_SAME_ACCESS_ | DUPLICATE_CLOSE_SOURCE_))
         there = NULL;
     LocalFree(attributes.Descriptor);
-    CloseHandle(token);
     return there;
+}
+
+/* The handle is closed there with a copy of it, which is closed here. */
+void TakeTokenBack(const CLIENT *client, HANDLE there)
+{
+    HANDLE copy;
+    if (there != NULL && DuplicateHandle(client->Process, there, GetCurrentProcess(), &copy, 0, FALSE,
+                                         DUPLICATE_SAME_ACCESS_ | DUPLICATE_CLOSE_SOURCE_)) CloseHandle(copy);
 }
 
 /*---------------------------------------------------------------------------
@@ -133,6 +136,7 @@ static HRESULT CopyContext(PVOID context, WBEM_CONTEXT **copy)
 
 HRESULT TellWhoAsks(const CLIENT *client, PVOID context, TOLD_REQUEST *told)
 {
+    HANDLE token;
     HRESULT result = CopyContext(context, &told->Context);
     told->Token = NULL;
     if (EXWMI_FAILED(result)) {
@@ -143,7 +147,9 @@ HRESULT TellWhoAsks(const CLIENT *client, PVOID context, TOLD_REQUEST *told)
         told->Context->Methods->DeleteValue(told->Context, DECOUPLED_REQUESTER, 0);
         return S_OK_;
     }
-    told->Token = HandOverToken(client);
+    token = TokenOfRequester();
+    told->Token = HandOverToken(client, token, client->Requests == REQUESTER_TO_ACT_FOR);
+    if (token != NULL) CloseHandle(token);
     result = WBEM_E_ACCESS_DENIED_;                             /* as on Windows XP: nobody's request is no request */
     if (told->Token != NULL) {
         WMI_VALUE value;
@@ -157,11 +163,8 @@ HRESULT TellWhoAsks(const CLIENT *client, PVOID context, TOLD_REQUEST *told)
 
 void EndTelling(const CLIENT *client, TOLD_REQUEST *told)
 {
-    HANDLE copy;
     if (told->Context != NULL) told->Context->Methods->Release(told->Context);
     told->Context = NULL;
-    /* the handle is closed there with a copy of it, which is closed here */
-    if (told->Token != NULL && DuplicateHandle(client->Process, told->Token, GetCurrentProcess(), &copy, 0, FALSE,
-                                               DUPLICATE_SAME_ACCESS_ | DUPLICATE_CLOSE_SOURCE_)) CloseHandle(copy);
+    TakeTokenBack(client, told->Token);
     told->Token = NULL;
 }

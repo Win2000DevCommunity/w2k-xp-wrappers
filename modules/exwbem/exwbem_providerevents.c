@@ -17,6 +17,13 @@
       listens, the provider gets a sink of this file's, which passes everything on.
 
   As on Windows XP, HostingSpecification and HostingGroup have no value in the events.
+
+  THE CONSUMERS
+      Events of the event system about the providers of permanent consumers
+      (MSFT_WmiConsumerProviderEvent): one is loaded for the first of its consumers, and it
+      makes for each what takes the events. As on Windows XP nobody is told that this is
+      let go when its consumer is not there any more. (Windows XP's event system has events
+      of its own about providers of events, too, but not their classes: nobody can get them.)
 ===========================================================================*/
 #include "exwbem_providers.h"
 
@@ -44,6 +51,29 @@ static SELF_EVENT *BeginProviderEvent(LPCWSTR className, const EVENT_PROVIDER *a
     ExwbemPutText(event, L"User", about->User);
     ExwbemPutText(event, L"Locale", about->Locale);
     return event;
+}
+
+static SELF_EVENT *BeginConsumerEvent(LPCWSTR className, const LOADED_PROVIDER *provider, const PERMANENT_CONSUMER *consumer)
+{
+    SELF_EVENT *event = ExwbemBeginEvent(className);
+    ExwbemPutNamespace(event, consumer->NamespaceName);
+    ExwbemPutText(event, L"ProviderName", provider->Name);
+    ExwbemPutText(event, L"Machine", consumer->Machine);
+    return event;
+}
+
+void ExwbemTellOfConsumers(const LOADED_PROVIDER *provider, BOOL isLoaded)
+{
+    ExwbemGiveEvent(BeginConsumerEvent(isLoaded ? L"MSFT_WmiConsumerProviderLoaded" : L"MSFT_WmiConsumerProviderUnloaded", provider,
+                                       &provider->Consumer));
+}
+
+void ExwbemTellOfConsumersSink(const LOADED_PROVIDER *provider, const PERMANENT_CONSUMER *consumer, BOOL isLoaded)
+{
+    SELF_EVENT *event = BeginConsumerEvent(isLoaded ? L"MSFT_WmiConsumerProviderSinkLoaded" : L"MSFT_WmiConsumerProviderSinkUnloaded", provider,
+                                           consumer);
+    ExwbemPutText(event, L"Consumer", consumer->Path);
+    ExwbemGiveEventWith(event, consumer->NamespaceName, isLoaded ? NULL : consumer->PathThere);
 }
 
 /* What COM knows of the class. */
@@ -214,7 +244,7 @@ WATCHED_REQUEST *ExwbemTellOfRequest(const LOADED_PROVIDER *provider, REQUEST_KI
     WATCHED_REQUEST *request;
     ExwbemGiveEvent(BeginRequestEvent(kRequests[kind].Before, provider, kind, details));
     if (!ExwbemIsEventWanted(kRequests[kind].After)) return NULL;
-    request = (WATCHED_REQUEST *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY_, sizeof(*request));
+    request = (WATCHED_REQUEST *)ExwbemAllocateEmpty(sizeof(*request));
     if (request == NULL) return NULL;
     request->Sink.Methods = &kSinkMethods;
     request->References = 1;

@@ -186,6 +186,7 @@ BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
         ExwbemPrepareLoaded();
         ExwbemPrepareProviderEvents();
         ExwbemPrepareSelfEvents();
+        ExwbemPrepareListeners();
         ExwbemPrepareEventClasses();
     }
     return TRUE;
@@ -501,6 +502,18 @@ static HRESULT MakeLocator(const EXWMI_GUID *iid, void **object)
     return hr;
 }
 
+/* The event system of Windows 2000's, for the service's core. */
+static HRESULT MakeEventSystem(const EXWMI_GUID *iid, void **object)
+{
+    COM_CLASS_FACTORY *factory = NULL;
+    HRESULT hr = GetPreviousFactory(THE_EVENT_SYSTEM, &kIidClassFactory, (void **)&factory);
+    if (EXWMI_FAILED(hr)) return hr;
+    hr = factory->Methods->CreateInstance(factory, NULL, iid, object);
+    factory->Methods->Release(factory);
+    if (EXWMI_SUCCEEDED(hr)) ExwbemPutInFrontOfEventSystem(iid, object);
+    return hr;
+}
+
 /* No aggregation: CLASS_E_NOAGGREGATION, as both systems' factories answer. */
 static HRESULT WINAPI FactoryCreateInstance(COM_CLASS_FACTORY *base, COM_UNKNOWN *outer,
                                             const EXWMI_GUID *iid, void **object)
@@ -539,13 +552,13 @@ static const struct { EXWMI_GUID ClassId; LPCWSTR Text, Name; PFN_MakeObject Mak
 
 HRESULT WINAPI DllGetClassObject(const EXWMI_GUID *clsid, const EXWMI_GUID *iid, void **object)
 {
-    PFN_MakeObject makeObject = ExWmiSameGuid(clsid, &kTakenClasses[THE_LOCATOR].ClassId) ? MakeLocator : NULL;
+    PFN_MakeObject makeObject = ExWmiSameGuid(clsid, &kTakenClasses[THE_LOCATOR].ClassId) ? MakeLocator :
+                                ExWmiSameGuid(clsid, &kTakenClasses[THE_EVENT_SYSTEM].ClassId) ? MakeEventSystem : NULL;
     EXWBEM_FACTORY *factory;
     DWORD index;
     HRESULT hr;
     *object = NULL;
     if (ExwbemGetProxyFactory(clsid, iid, object, &hr)) return hr;
-    if (ExWmiSameGuid(clsid, &kTakenClasses[THE_EVENT_SYSTEM].ClassId)) return GetPreviousFactory(THE_EVENT_SYSTEM, iid, object);
     for (index = 0; index < NEW_CLASSES && makeObject == NULL; index++)
         if (ExWmiSameGuid(clsid, &kNewClasses[index].ClassId)) makeObject = kNewClasses[index].MakeObject;
     if (makeObject == NULL) return CLASS_E_CLASSNOTAVAILABLE_;

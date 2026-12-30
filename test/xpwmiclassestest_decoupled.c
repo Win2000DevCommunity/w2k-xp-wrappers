@@ -44,6 +44,10 @@ static const char kClasses[] =
     "instance of XPWMIC_DecoupledProvider as $Basic { Name = \"XPWMICBasic\"; };\r\n"
     "instance of XPWMIC_DecoupledProvider as $EverybodysEvents\r\n"
     "{ Name = \"XPWMICEverybodysEvents\"; SecurityDescriptor = \"O:BAG:BAD:(A;;0x1;;;WD)\"; };\r\n"
+    "instance of XPWMIC_DecoupledProvider as $Guarding { Name = \"XPWMICGuarding\"; ImpersonationLevel = 1; };\r\n"
+    "instance of XPWMIC_DecoupledProvider as $GuardingActing\r\n"
+    "{ Name = \"XPWMICGuardingActing\"; ImpersonationLevel = 1; HostingModel = \"Decoupled:Com:FoldIdentity(FALSE)\"; };\r\n"
+    "instance of XPWMIC_DecoupledProvider as $GuardingPlain { Name = \"XPWMICGuardingPlain\"; };\r\n"
     "instance of __InstanceProviderRegistration\r\n"
     "{\r\n"
     "    Provider = $Items; SupportsGet = TRUE; SupportsPut = TRUE; SupportsDelete = TRUE; SupportsEnumeration = TRUE;\r\n"
@@ -83,13 +87,29 @@ static const char kClasses[] =
     "class XPWMIC_Happening : __ExtrinsicEvent { uint32 Program; uint32 Number; };\r\n"
     "class XPWMIC_BasicHappening : __ExtrinsicEvent { uint32 Program; uint32 Number; };\r\n"
     "class XPWMIC_EverybodysHappening : __ExtrinsicEvent { uint32 Program; uint32 Number; };\r\n"
+    "class XPWMIC_GuardedHappening : __ExtrinsicEvent { uint32 Number; };\r\n"
+    "class XPWMIC_SharedHappening : __ExtrinsicEvent { uint32 Number; };\r\n"
+    "class XPWMIC_ActingHappening : __ExtrinsicEvent { uint32 Number; };\r\n"
+    "class XPWMIC_PlainHappening : __ExtrinsicEvent { uint32 Number; };\r\n"
     "class XPWMIC_Thing { [key] uint32 Number; };\r\n"
     "instance of __EventProviderRegistration\r\n"
     "{ Provider = $Items; EventQueryList = { \"select * from XPWMIC_Happening\" }; };\r\n"
     "instance of __EventProviderRegistration\r\n"
     "{ Provider = $Basic; EventQueryList = { \"select * from XPWMIC_BasicHappening\" }; };\r\n"
     "instance of __EventProviderRegistration\r\n"
-    "{ Provider = $EverybodysEvents; EventQueryList = { \"select * from XPWMIC_EverybodysHappening\" }; };\r\n";
+    "{ Provider = $EverybodysEvents; EventQueryList = { \"select * from XPWMIC_EverybodysHappening\" }; };\r\n"
+    "instance of __EventProviderRegistration\r\n"
+    "{\r\n"
+    "    Provider = $Guarding;\r\n"
+    "    EventQueryList = { \"select * from XPWMIC_GuardedHappening\", \"select * from XPWMIC_SharedHappening\" };\r\n"
+    "};\r\n"
+    "instance of __EventProviderRegistration\r\n"
+    "{ Provider = $GuardingActing; EventQueryList = { \"select * from XPWMIC_ActingHappening\" }; };\r\n"
+    "instance of __EventProviderRegistration\r\n"
+    "{\r\n"
+    "    Provider = $GuardingPlain;\r\n"
+    "    EventQueryList = { \"select * from XPWMIC_PlainHappening\", \"select * from XPWMIC_SharedHappening\" };\r\n"
+    "};\r\n";
 
 static void RemoveNamespace(BOOL isChecked)
 {
@@ -581,7 +601,8 @@ static void CheckRegistrar(void)
     Release(provider);
 }
 
-/* "/ask PROVIDER PROGRAM": another user's question to the program. */
+/* "/ask PROVIDER PROGRAM": another user's question to the program, or his wish to listen to
+   its events. */
 DWORD RunAsRequester(LPCWSTR line)
 {
     WBEM_SERVICES *services = NULL;
@@ -592,8 +613,9 @@ DWORD RunAsRequester(LPCWSTR line)
     while (*program == ' ') program++;
     CoInitializeEx(NULL, 0);
     g_part = "decoupled another user";
-    if (Same("the namespace", (DWORD)Connect(TEST_NAMESPACE, &services), 0))
-        CallDouble(services, isActing ? ACTING_CLASS : ITEM_CLASS, NumberOf(program), 1, 1, &identity);
+    if (!Same("the namespace", (DWORD)Connect(TEST_NAMESPACE, &services), 0)) services = NULL;
+    else if (Contains(line, GUARDING_PROVIDER)) identity = ListenAsAnother(services, line);
+    else CallDouble(services, isActing ? ACTING_CLASS : ITEM_CLASS, NumberOf(program), 1, 1, &identity);
     Release(services);
     CoUninitialize();
     return identity;
@@ -847,6 +869,7 @@ void CheckDecoupled(void)
         if (IsWanted(L"basic")) CheckBasicProgram(L"basic");
         if (IsWanted(L"basic")) CheckBasicProgram(L"basic leave");
         if (IsWanted(L"security")) CheckSinkSecurity(services);
+        if (IsWanted(L"guard")) CheckGuard(services);
         if (IsWanted(L"identity")) CheckIdentity(services, ITEMS_PROVIDER, ITEM_CLASS, 0);
         if (IsWanted(L"identity")) CheckIdentity(services, ACTING_PROVIDER, ACTING_CLASS, 1);
         if (IsWanted(L"access")) CheckWhoMay();

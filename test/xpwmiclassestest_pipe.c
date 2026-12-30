@@ -347,7 +347,10 @@ static void CheckOrdinaryUser(WBEM_SERVICES *services)
 }
 
 /*---------------------------------------------------------------------------
-  A program that does not read what the host tells it.
+  Programs that hang: one does not read what the host tells it, the other never says whether
+  somebody may listen. As on Windows XP nobody new may then, for nobody has said that he may.
+  Who listens already gets his events here; Windows XP takes the silence as a refusal and ends
+  his listening, too.
 ---------------------------------------------------------------------------*/
 /* So many classes that the answers do not fit into the pipe. */
 #define CLASSES_OF_HANGING_PROGRAM 6000u
@@ -367,6 +370,21 @@ static DWORD RunAsHangingProgram(void)
     return 0;
 }
 
+static HRESULT WINAPI NeverAnswer(HANDLE source, DWORD message, PVOID user, PVOID data)
+{
+    (void)source; (void)user; (void)data;
+    if (message == 4) Sleep(0xFFFFFFFFu);                                       /* ESM_ACCESS_CHECK */
+    return S_OK_;
+}
+
+static DWORD RunAsSilentProgram(void)
+{
+    if (FindLibrary() != LIBRARY_FUNCTIONS) return 1;
+    if (g_library.Connect(NOCOM_NAMESPACE, NOCOM_PROVIDER, FALSE, 0, 0, NULL, NeverAnswer) == NULL) return 2;
+    Sleep(0xFFFFFFFFu);
+    return 0;
+}
+
 /* From a new listener's beginning until it gets the first event of a program that sends
    one after the other. */
 static DWORD MillisecondsToFirstEvent(WBEM_SERVICES *services, HANDLE object)
@@ -382,26 +400,51 @@ static DWORD MillisecondsToFirstEvent(WBEM_SERVICES *services, HANDLE object)
     return GetTickCount() - start;
 }
 
-static void CheckHangingProgram(WBEM_SERVICES *services)
+/* A new listener is refused, after so many milliseconds. */
+static void CheckNobodyMayListen(WBEM_SERVICES *services, const char *check, DWORD atLeast, DWORD atMost)
+{
+    BSTR language = SysAllocString(L"WQL"), query = SysAllocString(L"SELECT * FROM " COUNTED L" WHERE Thread = 75");
+    WBEM_ENUMERATOR *events = NULL;
+    WBEM_OBJECT *event = NULL;
+    ULONG count = 0;
+    DWORD start = GetTickCount(), milliseconds;
+    HRESULT result = services->Methods->ExecNotificationQuery(services, language, query, WBEM_FLAG_FORWARD_ONLY_ | WBEM_FLAG_RETURN_IMMEDIATELY_,
+                                                              NULL, (PVOID *)&events);
+    if (EXWMI_SUCCEEDED(result)) {
+        GiveIdentity(events);
+        result = events->Methods->Next(events, 20000, 1, &event, &count);
+    }
+    milliseconds = GetTickCount() - start;
+    Same("a new listener learns", (DWORD)result, 0x80041001);                   /* WBEM_E_FAILED */
+    Check(milliseconds >= atLeast && milliseconds < atMost, check, milliseconds);
+    Release(event);
+    Release(events);
+    SysFreeString(query);
+    SysFreeString(language);
+}
+
+static void CheckHangingProgram(WBEM_SERVICES *services, LPCWSTR behaviour, const char *part)
 {
     WBEM_ENUMERATOR *others;
     HANDLE source, object, child;
-    DWORD childId, exitCode = 0, milliseconds;
-    g_part = "nocom a program that hangs";
-    source = g_library.Connect(NOCOM_NAMESPACE, NOCOM_PROVIDER, FALSE, 0, 0, NULL, NULL);
+    DWORD childId, exitCode = 0, milliseconds, tries;
+    g_part = part;
+    source = ConnectSource(NULL, NULL);
     object = g_library.CreateWithFormat(source, COUNTED, 0, COUNTED_FORMAT);
-    others = ListenTo(services, L"SELECT * FROM " EVERYTHING);  /* so that the pipe is there */
+    others = ListenTo(services, L"SELECT * FROM " COUNTED L" WHERE Thread = 74");
     milliseconds = MillisecondsToFirstEvent(services, object);
     Info("milliseconds without it", milliseconds);
-    child = StartSelf(L"/nocomprogram hangs", &childId);
+    child = StartSelf(behaviour, &childId);
     if (!Check(child != NULL, "it is started", GetLastError())) return;
     Same("it hangs", WaitForSingleObject(child, 5000), 258);
     GetExitCodeProcess(child, &exitCode);
     Same("... and has not ended", exitCode, 259);
-    milliseconds = MillisecondsToFirstEvent(services, object);
-    Check(milliseconds < 25000, "milliseconds beside it", milliseconds);
-    milliseconds = MillisecondsToFirstEvent(services, object);
-    Check(milliseconds < 5000, "... once it is known that it hangs", milliseconds);
+    CheckNobodyMayListen(services, "... after milliseconds", 4000, 12000);
+    CheckNobodyMayListen(services, "... once it is known that it hangs", 0, IS_WINDOWS_XP() ? 12000 : 3000);
+    while (NextNumber(others, 500) != 0) { }
+    for (tries = 0; tries < 20 && NextNumber(others, 500) == 0; tries++) g_library.SetAndCommit(object, 0, BESIDE_HANGING, 1, L"for one that has begun before");
+    if (IS_WINDOWS_XP()) Info("who listens already gets his events", tries < 20);
+    else Check(tries < 20, "who listens already gets his events", tries);
     TerminateProcess(child, 0);
     WaitForSingleObject(child, 5000);
     CloseHandle(child);
@@ -548,17 +591,24 @@ DWORD RunAsNoComProgram(LPCWSTR behaviour)
     case 'b': return RunAsBareProgram();
     case 'u': return RunAsOrdinaryUser();
     case 'h': return RunAsHangingProgram();
+    case 's': return RunAsSilentProgram();
     default:  return 99;
     }
+}
+
+void CheckSilentProgram(WBEM_SERVICES *services)
+{
+    CheckHangingProgram(services, L"/nocomprogram silent", "nocom a program that does not answer");
 }
 
 void CheckOtherPrograms(WBEM_SERVICES *services)
 {
     CheckBareProgram(services);
+    CheckSilentProgram(services);
     if (IS_WINDOWS_XP()) return;                /* the pipe has another language there */
     CheckClosedWhileUnloading();
     CheckBrokenRules(services);
     CheckOrdinaryUser(services);
-    CheckHangingProgram(services);
+    CheckHangingProgram(services, L"/nocomprogram hangs", "nocom a program that hangs");
     CheckEndOfHost(services);
 }

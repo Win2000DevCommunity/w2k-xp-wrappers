@@ -14,7 +14,10 @@
   each is about, and the library
       - knows which event objects are active;
       - calls the program back: ESM_START_SENDING_EVENTS, ESM_NEW_QUERY,
-        ESM_CANCEL_QUERY, ESM_STOP_SENDING_EVENTS.
+        ESM_CANCEL_QUERY, ESM_STOP_SENDING_EVENTS; and before a query that is new
+        ESM_ACCESS_CHECK: an error from the program, and he who has asked it may not
+        listen. (Who it is the program learns only of the maker of a permanent
+        subscription.)
   Events go into the pipe at once, or, when the program wants that ("batched"), as
   soon as the buffer is full or the first of them has waited long enough (1 second
   when the program names no time).
@@ -172,13 +175,16 @@ void LetSourceGo(SOURCE *source)
     Give(source);
 }
 
-/* The program is told something, always by the source's thread: one thing after the other. */
-static void Tell(SOURCE *source, EVENT_SOURCE_MSG message, PVOID data)
+/* The program is told or asked something, always by the source's thread: one thing after the
+   other. What it says to it; one without a callback says nothing against it. */
+static HRESULT Tell(SOURCE *source, EVENT_SOURCE_MSG message, PVOID data)
 {
-    if (source->Callback == NULL) return;
+    HRESULT answer;
+    if (source->Callback == NULL) return S_OK_;
     source->TellingThreadId = GetCurrentThreadId();
-    source->Callback(source, message, source->User, data);
+    answer = source->Callback(source, message, source->User, data);
     source->TellingThreadId = 0;
+    return answer;
 }
 
 /*---------------------------------------------------------------------------
@@ -301,11 +307,12 @@ static BOOL Write(SOURCE *source, const void *bytes, DWORD count)
     return GetOverlappedResult(source->Pipe, &source->Writing, &written, FALSE) && written == count;
 }
 
-static BOOL WriteNumber(SOURCE *source, DWORD kind, DWORD number)
+static BOOL WriteNumbers(SOURCE *source, DWORD kind, DWORD number, DWORD more)
 {
-    PIPE_NUMBER message = { { sizeof(message), kind }, number, 0 };
+    PIPE_NUMBER message = { { sizeof(message), kind }, number, more };
     return Write(source, &message, sizeof(message));
 }
+static BOOL WriteNumber(SOURCE *source, DWORD kind, DWORD number) { return WriteNumbers(source, kind, number, 0); }
 
 /* Events are written together, as many as there are and fit. */
 static BOOL WriteGathered(SOURCE *source)
@@ -412,6 +419,17 @@ static BOOL TakeQuery(SOURCE *source, const PIPE_QUERY_MESSAGE *message)
     return TRUE;
 }
 
+static BOOL AnswerQuestion(SOURCE *source, const PIPE_QUESTION_MESSAGE *question)
+{
+    const BYTE *bytes = (const BYTE *)question;
+    ES_ACCESS_CHECK asked = { question->Language, (LPCWSTR)(bytes + question->TextPlace), question->SidBytes,
+                              question->SidBytes != 0 ? bytes + question->SidPlace : NULL };
+    DWORD room = question->Head.Bytes;
+    if (question->TextPlace < __builtin_offsetof(PIPE_QUESTION_MESSAGE, Language) || question->TextPlace >= room || (question->TextPlace & 1) != 0 ||
+        question->SidPlace > room || question->SidBytes > room - question->SidPlace) return FALSE;
+    return WriteNumbers(source, PIPE_ANSWER, question->Number, (DWORD)Tell(source, ESM_ACCESS_CHECK, &asked));
+}
+
 static void EndQuery(SOURCE *source, DWORD id)
 {
     QUERY **place = PlaceOfQuery(source, id), *query = *place;
@@ -439,6 +457,8 @@ static BOOL TakeMessage(SOURCE *source, const PIPE_HEAD *head)
     const PIPE_NUMBER *number = (const PIPE_NUMBER *)head;
     if (head->Kind == PIPE_QUERY)
         return head->Bytes > __builtin_offsetof(PIPE_QUERY_MESSAGE, Language) && TakeQuery(source, (const PIPE_QUERY_MESSAGE *)head);
+    if (head->Kind == PIPE_MAY_LISTEN)
+        return head->Bytes > __builtin_offsetof(PIPE_QUESTION_MESSAGE, Language) && AnswerQuestion(source, (const PIPE_QUESTION_MESSAGE *)head);
     if (head->Bytes < sizeof(*number)) return FALSE;
     switch (head->Kind) {
     case PIPE_CLASS_STATE: return SetClassState(source, number->Number, number->More != 0);

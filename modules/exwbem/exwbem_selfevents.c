@@ -7,7 +7,8 @@
   begins -- the service is in the middle of its work and has things of its own locked. So an
   event is only written down there, and only when somebody listens to its class; a thread of
   this file's makes the WMI objects and gives them to the event system, in the order in which
-  they came. The thread is there as long as somebody listens.
+  they came. The thread is there as long as somebody listens. When it can still turn out that
+  something has not happened after all, the event waits for that, and those behind it, too.
 
   The event system knows this module as an event provider like any other: it says which
   queries there are (exwbem_aboutproviders.c has the provider's other half), and looks itself
@@ -21,6 +22,7 @@ __declspec(dllimport) BOOL    WINAPI SetEvent(HANDLE event);
 __declspec(dllimport) DWORD   WINAPI WaitForSingleObject(HANDLE handle, DWORD milliseconds);
 __declspec(dllimport) HANDLE  WINAPI CreateThread(PVOID attributes, SIZE_T stackBytes, DWORD (WINAPI *routine)(PVOID), PVOID parameter,
                                                   DWORD flags, DWORD *threadId);
+__declspec(dllimport) DWORD   WINAPI GetTickCount(void);
 __declspec(dllimport) HRESULT WINAPI CoInitializeEx(PVOID reserved, DWORD apartment);
 __declspec(dllimport) VOID    WINAPI CoUninitialize(void);
 __declspec(dllimport) HRESULT WINAPI VariantClear(WMI_VALUE *value);
@@ -30,10 +32,14 @@ __declspec(dllimport) WMI_ARRAY *WINAPI SafeArrayCreateVector(WORD kind, LONG fi
 #define INFINITE_                       0xFFFFFFFFu
 #define VALUES_AT_MOST                  16u
 #define WAITING_AT_MOST                 1000u           /* events nobody takes are not kept forever */
+#define UNCERTAIN_AT_MOST_MS            1000u           /* what nobody says anything more about has happened */
 
 struct _SELF_EVENT {
     SELF_EVENT *Next;
     LPCWSTR     ClassName;
+    const void *UncertainOf;                            /* what it is about, until it is known whether it has happened; else NULL */
+    BSTR        WithNamespace, WithPath;                /* an object without which nobody is told; else NULL */
+    DWORD       GivenAt;                                /* GetTickCount */
     DWORD       ValueCount;
     struct { LPCWSTR Property; WMI_VALUE Value; } Values[VALUES_AT_MOST];
 };
@@ -73,6 +79,21 @@ static LPCWSTR ClassAbove(LPCWSTR className)
         { L"Msft_WmiProvider_OperationEvent_Pre",  L"Msft_WmiProvider_OperationEvent" },
         { L"Msft_WmiProvider_OperationEvent_Post", L"Msft_WmiProvider_OperationEvent" },
         { L"Msft_WmiProvider_OperationEvent",      L"MSFT_WmiSelfEvent" },
+        { L"MSFT_WmiRegisterNotificationSink",     L"MSFT_WmiEssEvent" },
+        { L"MSFT_WmiCancelNotificationSink",       L"MSFT_WmiEssEvent" },
+        { L"MSFT_WmiConsumerProviderLoaded",       L"MSFT_WmiConsumerProviderEvent" },
+        { L"MSFT_WmiConsumerProviderUnloaded",     L"MSFT_WmiConsumerProviderEvent" },
+        { L"MSFT_WmiConsumerProviderSinkLoaded",   L"MSFT_WmiConsumerProviderEvent" },
+        { L"MSFT_WmiConsumerProviderSinkUnloaded", L"MSFT_WmiConsumerProviderEvent" },
+        { L"MSFT_WmiThreadPoolThreadCreated",      L"MSFT_WmiThreadPoolEvent" },
+        { L"MSFT_WmiThreadPoolThreadDeleted",      L"MSFT_WmiThreadPoolEvent" },
+        { L"MSFT_WmiFilterActivated",              L"MSFT_WmiFilterEvent" },
+        { L"MSFT_WmiFilterDeactivated",            L"MSFT_WmiFilterEvent" },
+        { L"MSFT_WmiConsumerProviderEvent",        L"MSFT_WmiProviderEvent" },
+        { L"MSFT_WmiProviderEvent",                L"MSFT_WmiEssEvent" },
+        { L"MSFT_WmiThreadPoolEvent",              L"MSFT_WmiEssEvent" },
+        { L"MSFT_WmiFilterEvent",                  L"MSFT_WmiEssEvent" },
+        { L"MSFT_WmiEssEvent",                     L"MSFT_WmiSelfEvent" },
         { L"MSFT_WmiSelfEvent",                    L"__ExtrinsicEvent" },
         { L"__ExtrinsicEvent",                     L"__Event" },
         { L"__Event",                              L"__IndicationRelated" },
@@ -122,6 +143,8 @@ static void FreeEvent(SELF_EVENT *event)
 {
     DWORD index;
     for (index = 0; index < event->ValueCount; index++) VariantClear(&event->Values[index].Value);
+    SysFreeString(event->WithNamespace);
+    SysFreeString(event->WithPath);
     ExwbemFree(event);
 }
 
@@ -139,7 +162,7 @@ SELF_EVENT *ExwbemBeginEvent(LPCWSTR className)
 {
     SELF_EVENT *event;
     if (!ExwbemIsEventWanted(className)) return NULL;
-    event = (SELF_EVENT *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY_, sizeof(*event));
+    event = (SELF_EVENT *)ExwbemAllocateEmpty(sizeof(*event));
     if (event != NULL) event->ClassName = className;
     return event;
 }
@@ -163,12 +186,44 @@ void ExwbemPutText(SELF_EVENT *event, LPCWSTR property, LPCWSTR text)
     if (value->Text != NULL) value->Kind = VT_BSTR_;
 }
 
+/* Windows XP's event system writes "//./root/cimv2", whatever way the name has been given. */
+void ExwbemPutNamespace(SELF_EVENT *event, LPCWSTR namespaceName)
+{
+    static const WCHAR kThisComputer[] = L"//./";
+    const DWORD before = sizeof(kThisComputer) / sizeof(kThisComputer[0]) - 1;
+    BSTR name = event != NULL && namespaceName != NULL ? ExWmiNamespaceOf(namespaceName) : NULL, whole;
+    DWORD length = 0;
+    if (name == NULL) return;
+    while (name[length] != 0) length++;
+    whole = SysAllocStringLen(NULL, before + length);
+    if (whole != NULL) {
+        ExWmiCopyBytes(whole, kThisComputer, before * sizeof(WCHAR));
+        while (length-- != 0) whole[before + length] = name[length] == '\\' ? '/' : name[length];
+        ExwbemPutText(event, L"Namespace", whole);
+    }
+    SysFreeString(whole);
+    SysFreeString(name);
+}
+
 void ExwbemPutNumber(SELF_EVENT *event, LPCWSTR property, DWORD number)
 {
     WMI_VALUE *value = event != NULL ? NewValue(event, property) : NULL;
     if (value == NULL) return;
     value->Kind = VT_I4_;
     value->Number = (LONG)number;
+}
+
+/* WMI has a number of 64 bits as a text. */
+void ExwbemPutAddress(SELF_EVENT *event, LPCWSTR property, const void *address)
+{
+    WCHAR digits[12];
+    DWORD number = (DWORD)(ULONG_PTR)address, place = sizeof(digits) / sizeof(digits[0]) - 1;
+    digits[place] = 0;
+    do {
+        digits[--place] = (WCHAR)('0' + number % 10);
+        number /= 10;
+    } while (number != 0);
+    ExwbemPutText(event, property, digits + place);
 }
 
 void ExwbemPutTruth(SELF_EVENT *event, LPCWSTR property, BOOL isTrue)
@@ -216,14 +271,88 @@ void ExwbemGiveEvent(SELF_EVENT *event)
     else SetEvent(g_events.HasCome);
 }
 
+void ExwbemGiveEventWith(SELF_EVENT *event, LPCWSTR namespaceName, LPCWSTR path)
+{
+    if (event == NULL) return;
+    event->WithNamespace = ExWmiNamespaceOf(namespaceName);
+    event->WithPath = SysAllocString(path);
+    ExwbemGiveEvent(event);
+}
+
+void ExwbemGiveUncertainEvent(SELF_EVENT *event, const void *of)
+{
+    if (event == NULL) return;
+    event->UncertainOf = of;
+    event->GivenAt = GetTickCount();
+    ExwbemGiveEvent(event);
+}
+
+void ExwbemSettleEvent(const void *of, BOOL hasHappened)
+{
+    SELF_EVENT **place, *event, *gone = NULL;
+    if (g_events.Provider == NULL) return;              /* on most computers */
+    EnterCriticalSection(&g_events.Lock);
+    for (place = &g_events.First; (event = *place) != NULL; ) {
+        if (event->UncertainOf != of) place = &event->Next;
+        else if (hasHappened) event->UncertainOf = NULL;
+        else {
+            *place = event->Next;
+            event->Next = gone;
+            gone = event;
+            g_events.Waiting--;
+        }
+    }
+    g_events.End = place;
+    LeaveCriticalSection(&g_events.Lock);
+    if (g_events.HasCome != NULL) SetEvent(g_events.HasCome);
+    while ((event = gone) != NULL) {
+        gone = event->Next;
+        FreeEvent(event);
+    }
+}
+
 /*---------------------------------------------------------------------------
   The thread.
 ---------------------------------------------------------------------------*/
+/* Under the lock: the first event, out of the queue; NULL: there is none, or only one about
+   which it is not known yet, for so many milliseconds more. */
+static SELF_EVENT *TakeFirst(DWORD *pause)
+{
+    SELF_EVENT *event = g_events.First;
+    *pause = INFINITE_;
+    if (event != NULL && event->UncertainOf != NULL) {
+        DWORD age = GetTickCount() - event->GivenAt;
+        if (age < UNCERTAIN_AT_MOST_MS) {
+            *pause = UNCERTAIN_AT_MOST_MS - age;
+            return NULL;
+        }
+    }
+    if (event != NULL) {
+        g_events.First = event->Next;
+        if (g_events.First == NULL) g_events.End = &g_events.First;
+        g_events.Waiting--;
+    }
+    return event;
+}
+
+/* Whether the object is there that belongs to the event. */
+static BOOL IsWorthTelling(const SELF_EVENT *event)
+{
+    WBEM_SERVICES *services;
+    WBEM_OBJECT *object = NULL;
+    if (event->WithPath == NULL) return TRUE;
+    if (event->WithNamespace == NULL || EXWMI_FAILED(ExWmiConnectInside(event->WithNamespace, &services))) return FALSE;
+    if (EXWMI_SUCCEEDED(services->Methods->GetObject(services, event->WithPath, 0, NULL, (PVOID *)&object, NULL)) && object != NULL)
+        object->Methods->Release(object);
+    services->Methods->Release(services);
+    return object != NULL;
+}
+
 static void GiveOut(WBEM_SERVICES *namespace, WBEM_OBJECT_SINK *sink, SELF_EVENT *event)
 {
     WBEM_OBJECT *object;
     DWORD index;
-    if (EXWMI_FAILED(ExwbemNewObject(namespace, event->ClassName, &object))) return;
+    if (!IsWorthTelling(event) || EXWMI_FAILED(ExwbemNewObject(namespace, event->ClassName, &object))) return;
     for (index = 0; index < event->ValueCount; index++)
         object->Methods->Put(object, event->Values[index].Property, 0, &event->Values[index].Value, 0);
     sink->Methods->Indicate(sink, 1, &object);
@@ -233,23 +362,18 @@ static void GiveOut(WBEM_SERVICES *namespace, WBEM_OBJECT_SINK *sink, SELF_EVENT
 static DWORD WINAPI EventThread(PVOID unused)
 {
     BOOL goesOn = TRUE;
+    DWORD pause = INFINITE_;
     (void)unused;
     CoInitializeEx(NULL, COINIT_MULTITHREADED_);
     while (goesOn) {
         WBEM_OBJECT_SINK *sink;
         WBEM_SERVICES *namespace;
         SELF_EVENT *event;
-        WaitForSingleObject(g_events.HasCome, INFINITE_);
+        WaitForSingleObject(g_events.HasCome, pause);
         do {
             EnterCriticalSection(&g_events.Lock);
-            event = g_events.First;
-            if (event != NULL) {
-                g_events.First = event->Next;
-                if (g_events.First == NULL) g_events.End = &g_events.First;
-                g_events.Waiting--;
-            } else if (!IsAnyoneListening()) {
-                g_events.HasThread = goesOn = FALSE;
-            }
+            event = TakeFirst(&pause);
+            if (event == NULL && pause == INFINITE_ && !IsAnyoneListening()) g_events.HasThread = goesOn = FALSE;
             sink = NULL;
             namespace = NULL;
             if (event != NULL && g_events.Provider != NULL) {

@@ -122,7 +122,8 @@ static HRESULT WINAPI ServicesCancelAsyncCall(WBEM_SERVICES *self, PVOID sink)
     handedOut = (COM_UNKNOWN *)ExwbemFindHandedOut(ExwbemProxyOf(self), sink);
     result = generated->Methods->CancelAsyncCall(generated, handedOut != NULL ? handedOut : sink);
     if (handedOut != NULL) handedOut->Methods->Release(handedOut);
-    return ExwbemCancelLikeQueries(generated, sink, result);
+    result = ExwbemCancelLikeQueries(generated, sink, result);
+    return result == WBEM_E_NOT_FOUND_ ? S_OK_ : result;        /* what has ended already: Windows XP's service does not mind */
 }
 
 static HRESULT WINAPI ServicesQueryObjectSink(WBEM_SERVICES *self, LONG flags, PVOID *sink)

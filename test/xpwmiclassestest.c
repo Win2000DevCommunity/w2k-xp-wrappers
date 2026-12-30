@@ -70,6 +70,9 @@
     /providers      the providers WMI has loaded, as objects: suspended, unloaded and
                     loaded again, and the events about them
                                                  (xpwmiclassestest_providers.c)
+    /eventsystem    what WMI's event system tells about itself: who listens, which queries are
+                    on, the providers of permanent consumers; and why it refuses a query
+                                                 (xpwmiclassestest_eventsystem.c)
     /scenarios      the consumers of root\subscription that work with many events:
                     objects that are there as long as the service, statements that
                     change objects, templates    (xpwmiclassestest_scenarios.c)
@@ -639,6 +642,8 @@ static HRESULT WINAPI SinkSetStatus(TEST_SINK *self, LONG flags, HRESULT result,
     (void)text;
     (void)object;
     if (flags != 0) return S_OK_;                       /* a report on the way (WBEM_STATUS_COMPLETE is 0) */
+    if (self->ResultCount < RESULTS_KEPT) self->Results[self->ResultCount] = result;
+    InterlockedIncrement(&self->ResultCount);
     self->Result = result;
     SetEvent(self->Done);
     return S_OK_;
@@ -651,7 +656,7 @@ TEST_SINK *MakeSink(void (*onObject)(WBEM_OBJECT *, PVOID), PVOID context)
     if (sink == NULL) return NULL;
     sink->Methods = &methods;
     sink->References = 1;
-    sink->Objects = 0;
+    sink->Objects = sink->ResultCount = 0;
     sink->Done = CreateEventW(NULL, TRUE, FALSE, NULL);
     sink->Result = WBEM_S_TIMEDOUT_;
     sink->OnObject = onObject;
@@ -828,7 +833,8 @@ static const PART kParts[] = {
     { L"/filters", CheckFilters }, { L"/times", CheckTimes }, { L"/triggers", CheckTriggers }, { L"/performance", CheckPerformance }, { L"/drivers", CheckDrivers },
     { L"/machine", CheckMachine }, { L"/network", CheckNetwork, TRUE }, { L"/decoupled", CheckDecoupled },
     { L"/nocom", CheckNoCom }, { L"/services", CheckServices }, { L"/like", CheckLike }, { L"/sessions", CheckSessions },
-    { L"/providers", CheckProviders }, { L"/scenarios", CheckScenarios }, { L"/forwarding", CheckForwarding }, { L"/blocks", CheckBlocks },
+    { L"/providers", CheckProviders }, { L"/eventsystem", CheckEventSystem }, { L"/scenarios", CheckScenarios }, { L"/forwarding", CheckForwarding },
+    { L"/blocks", CheckBlocks },
 };
 #define PART_COUNT (sizeof(kParts) / sizeof(kParts[0]))
 /* What is no part, or is started by this program itself. */

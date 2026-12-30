@@ -19,6 +19,7 @@ static const EXWMI_GUID kIidProviderInit =     EXWMI_IID_PROVIDER_INIT;
 static const EXWMI_GUID kIidServices =         EXWMI_IID_WBEM_SERVICES;
 static const EXWMI_GUID kIidEventProvider =    EXWMI_IID_EVENT_PROVIDER;
 static const EXWMI_GUID kIidQuerySink =        EXWMI_IID_EVENT_QUERY_SINK;
+static const EXWMI_GUID kIidEventSecurity =    EXWMI_IID_EVENT_SECURITY;
 static const EXWMI_GUID kIidProviderIdentity = EXWMI_IID_PROVIDER_IDENTITY;
 
 #define OWN_OF(field, self) ((OWN_PROVIDER *)((BYTE *)(self) - __builtin_offsetof(OWN_PROVIDER, field)))
@@ -34,6 +35,7 @@ static HRESULT Interface(OWN_PROVIDER *provider, const EXWMI_GUID *interfaceId, 
     else if (ExWmiSameGuid(interfaceId, &kIidServices)) *object = &provider->Requests;
     else if (provider->Kind->ProvideEvents != NULL && ExWmiSameGuid(interfaceId, &kIidEventProvider)) *object = &provider->Events;
     else if (provider->Kind->ProvideEvents != NULL && ExWmiSameGuid(interfaceId, &kIidQuerySink)) *object = &provider->Queries;
+    else if (provider->Kind->MayListen != NULL && ExWmiSameGuid(interfaceId, &kIidEventSecurity)) *object = &provider->Security;
     else if (provider->Kind->TakeRegistration != NULL && ExWmiSameGuid(interfaceId, &kIidProviderIdentity)) *object = &provider->Identity;
     else return E_NOINTERFACE_;
     InterlockedIncrement(&provider->References);
@@ -63,6 +65,7 @@ UNKNOWN_OF_INTERFACE(PROVIDER_INIT, Init)
 UNKNOWN_OF_INTERFACE(WBEM_SERVICES, Requests)
 UNKNOWN_OF_INTERFACE(WBEM_EVENT_PROVIDER, Events)
 UNKNOWN_OF_INTERFACE(WBEM_QUERY_SINK, Queries)
+UNKNOWN_OF_INTERFACE(EVENT_SECURITY, Security)
 UNKNOWN_OF_INTERFACE(PROVIDER_IDENTITY, Identity)
 
 /*---------------------------------------------------------------------------
@@ -98,6 +101,12 @@ static HRESULT WINAPI QueriesCancelQuery(WBEM_QUERY_SINK *self, DWORD id)
 {
     OWN_PROVIDER *provider = OWN_OF(Queries, self);
     return provider->Kind->CancelQuery(provider, id);
+}
+
+static HRESULT WINAPI SecurityAccessCheck(EVENT_SECURITY *self, LPCWSTR language, LPCWSTR query, LONG sidBytes, const BYTE *sid)
+{
+    OWN_PROVIDER *provider = OWN_OF(Security, self);
+    return provider->Kind->MayListen(provider, language, query, sidBytes, sid);
 }
 
 static HRESULT WINAPI IdentitySetRegistrationObject(PROVIDER_IDENTITY *self, LONG flags, WBEM_OBJECT *registration)
@@ -171,6 +180,9 @@ static const WBEM_EVENT_PROVIDER_METHODS kEventsMethods = {
 static const WBEM_QUERY_SINK_METHODS kQueriesMethods = {
     QueriesQueryInterface, QueriesAddRef, QueriesRelease, QueriesNewQuery, QueriesCancelQuery
 };
+static const EVENT_SECURITY_METHODS kSecurityMethods = {
+    SecurityQueryInterface, SecurityAddRef, SecurityRelease, SecurityAccessCheck
+};
 static const PROVIDER_IDENTITY_METHODS kIdentityMethods = {
     IdentityQueryInterface, IdentityAddRef, IdentityRelease, IdentitySetRegistrationObject
 };
@@ -198,6 +210,7 @@ HRESULT MakeOwnProvider(const OWN_PROVIDER_KIND *kind, const EXWMI_GUID *interfa
     provider->Requests.Methods = &kRequestMethods;
     provider->Events.Methods = &kEventsMethods;
     provider->Queries.Methods = &kQueriesMethods;
+    provider->Security.Methods = &kSecurityMethods;
     provider->Identity.Methods = &kIdentityMethods;
     provider->References = 1;
     provider->Kind = kind;

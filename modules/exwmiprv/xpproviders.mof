@@ -1,9 +1,10 @@
 /*===========================================================================
-  xpproviders.mof -- Windows XP's classes about the providers the WMI service has loaded
+  xpproviders.mof -- Windows XP's classes about the WMI service itself: the providers it has
+                     loaded, and what its event system does
                      (modules/exwbem/exwbem_aboutproviders.c, in the service itself).
 
   The classes' names, their properties, methods and numbers are those of Windows XP's
-  system.mof.
+  system.mof and ncprov.mof.
 
   Compiled by ExWmiPrv.exe /register, taken out by xpproviders-remove.mof.
 ===========================================================================*/
@@ -37,7 +38,7 @@ instance of __MethodProviderRegistration
 instance of __EventProviderRegistration
 {
     Provider = $AboutProviders;
-    EventQueryList = { "SELECT * FROM Msft_WmiProvider_OperationEvent" };
+    EventQueryList = { "SELECT * FROM Msft_WmiProvider_OperationEvent", "SELECT * FROM MSFT_WmiEssEvent" };
 };
 
 [dynamic, provider("Msft_ProviderSubSystem"), Description("The providers that are loaded.")]
@@ -503,4 +504,204 @@ class Msft_WmiProvider_ProvideEvents_Post : Msft_WmiProvider_OperationEvent_Post
 {
     [Description("The flags of the request.")] uint32 Flags;
     [Description("How it ended: an HRESULT.")] uint32 Result;
+};
+
+/*---------------------------------------------------------------------------
+  What the event system does.
+---------------------------------------------------------------------------*/
+[Description("What WMI's event system tells about itself.")]
+class MSFT_WmiEssEvent : MSFT_WmiSelfEvent
+{
+};
+
+[Description("A program begins to listen to events.")]
+class MSFT_WmiRegisterNotificationSink : MSFT_WmiEssEvent
+{
+    [Description("Where it listens.")] string Namespace;
+    [Description("WQL.")] string QueryLanguage;
+    [Description("What it listens to.")] string Query;
+    [Description("A number for this listener, as long as it listens.")] uint64 Sink;
+};
+
+[Description("A program does not listen any more.")]
+class MSFT_WmiCancelNotificationSink : MSFT_WmiEssEvent
+{
+    [Description("Where it has listened.")] string Namespace;
+    [Description("WQL.")] string QueryLanguage;
+    [Description("What it has listened to.")] string Query;
+    [Description("The listener's number.")] uint64 Sink;
+};
+
+[Description("The event system has to do with a provider.")]
+class MSFT_WmiProviderEvent : MSFT_WmiEssEvent
+{
+    [Description("Where the provider is registered.")] string Namespace;
+    [Description("The provider's name.")] string ProviderName;
+};
+
+[Description("The event system has to do with a provider of consumers.")]
+class MSFT_WmiConsumerProviderEvent : MSFT_WmiProviderEvent
+{
+    [Description("The computer the provider is on; nothing for this one.")] string Machine;
+};
+
+[Description("A provider of consumers has been loaded.")]
+class MSFT_WmiConsumerProviderLoaded : MSFT_WmiConsumerProviderEvent
+{
+};
+
+[Description("A provider of consumers is not needed any more.")]
+class MSFT_WmiConsumerProviderUnloaded : MSFT_WmiConsumerProviderEvent
+{
+};
+
+[Description("A provider of consumers has made what takes the events for one of them.")]
+class MSFT_WmiConsumerProviderSinkLoaded : MSFT_WmiConsumerProviderEvent
+{
+    [Description("The consumer.")] __EventConsumer ref Consumer;
+};
+
+[Description("What takes the events for a consumer is not needed any more.")]
+class MSFT_WmiConsumerProviderSinkUnloaded : MSFT_WmiConsumerProviderEvent
+{
+    [Description("The consumer.")] __EventConsumer ref Consumer;
+};
+
+[Description("One of the threads that give events to permanent consumers.")]
+class MSFT_WmiThreadPoolEvent : MSFT_WmiEssEvent
+{
+    [Description("The thread's number.")] uint32 ThreadId;
+};
+
+[Description("There is one more thread that gives events to permanent consumers.")]
+class MSFT_WmiThreadPoolThreadCreated : MSFT_WmiThreadPoolEvent
+{
+};
+
+[Description("A thread that has given events to permanent consumers ends.")]
+class MSFT_WmiThreadPoolThreadDeleted : MSFT_WmiThreadPoolEvent
+{
+};
+
+[Description("The event system switches a query for events on or off.")]
+class MSFT_WmiFilterEvent : MSFT_WmiEssEvent
+{
+    [Description("Where the events happen.")] string Namespace;
+    [Description("A permanent subscription's filter; for a program that listens a name the event system has made.")] string Name;
+    [Description("WQL.")] string QueryLanguage;
+    [Description("The query.")] string Query;
+};
+
+[Description("From now on the event system looks for events that answer the query.")]
+class MSFT_WmiFilterActivated : MSFT_WmiFilterEvent
+{
+};
+
+[Description("The event system does not look for events that answer the query any more.")]
+class MSFT_WmiFilterDeactivated : MSFT_WmiFilterEvent
+{
+};
+
+/*---------------------------------------------------------------------------
+  Classes Windows XP defines and does not use itself: its service gives none of these events,
+  and there are no objects of the others. They are here for whoever looks for them.
+---------------------------------------------------------------------------*/
+[Description("What WMI's core tells about itself. Windows XP has the class, and gives no such event.")]
+class MSFT_WmiCoreEvent : MSFT_WmiSelfEvent
+{
+};
+
+[Description("A user begins to work with WMI. Not given.")]
+class MSFT_WmiCoreLogonEvent : MSFT_WmiCoreEvent
+{
+    [subtype("SID")] uint32 UserSid[];
+    string Namespace;
+};
+
+[Description("A user does not work with WMI any more. Not given.")]
+class MSFT_WmiCoreLogoffEvent : MSFT_WmiCoreEvent
+{
+    [subtype("SID")] uint32 UserSid[];
+    string Namespace;
+};
+
+[Description("Something a user has asked for has failed. Not given.")]
+class MSFT_WmiCoreTaskFailure : MSFT_WmiCoreEvent
+{
+    uint64 TaskID;
+    [subtype("SID")] uint32 UserSid[];
+    string Namespace;
+    string Request;
+    uint32 HRESULT;
+    string Comment;
+};
+
+[Description("What WMI's core has. There are no such objects.")]
+class MSFT_WmiCoreObject
+{
+};
+
+[Description("A user of WMI. There are no such objects.")]
+class MSFT_WmiCoreUser : MSFT_WmiCoreObject
+{
+    [subtype("SID")] uint32 UserSid[];
+    datetime TimeOfLastRequest;
+};
+
+[singleton, Description("How much WMI's core has to do. There is no such object.")]
+class MSFT_WmiCoreStatus : MSFT_WmiCoreObject
+{
+    uint32 Users;
+    uint32 Connections;
+    uint32 Tasks;
+    uint32 TasksExecuted;
+    uint32 DeliveryBacklogBytes;
+    uint32 TotalApiCallsMade;
+    uint32 InternalObjectCount;
+    uint32 InternalSinkCount;
+};
+
+[Description("What the provider for programs without COM tells about itself. Windows XP has the class, and gives no such event.")]
+class MSFT_NCProvEvent : __ExtrinsicEvent
+{
+    string Namespace;
+    string ProviderName;
+    uint32 Result;
+};
+
+[Description("A program is told of a query. Not given.")]
+class MSFT_NCProvNewQuery : MSFT_NCProvEvent
+{
+    string QueryLanguage;
+    string Query;
+    uint32 ID;
+};
+
+[Description("A program is told of a query's end. Not given.")]
+class MSFT_NCProvCancelQuery : MSFT_NCProvEvent
+{
+    uint32 ID;
+};
+
+[Description("A program is asked whether somebody may listen. Not given.")]
+class MSFT_NCProvAccessCheck : MSFT_NCProvEvent
+{
+    string QueryLanguage;
+    string Query;
+    uint8 Sid[];
+};
+
+[Description("A program has connected itself. Not given.")]
+class MSFT_NCProvClientConnected : MSFT_NCProvEvent
+{
+    boolean Inproc;
+};
+
+[Description("An event whose class nobody has defined. Not given.")]
+class MSFT_WMI_GenericNonCOMEvent : __ExtrinsicEvent
+{
+    string PropertyNames[];
+    string PropertyValues[];
+    string ProviderName;
+    uint32 ProcessId;
 };

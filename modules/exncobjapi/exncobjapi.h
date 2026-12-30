@@ -56,12 +56,12 @@ typedef enum {                                          /* EVENT_SOURCE_MSG ... 
     ESM_START_SENDING_EVENTS, ESM_STOP_SENDING_EVENTS,  /* none                               */
     ESM_NEW_QUERY,                                      /* ES_NEW_QUERY                       */
     ESM_CANCEL_QUERY,                                   /* ES_CANCEL_QUERY                    */
-    ESM_ACCESS_CHECK                                    /* never here: Windows 2000's service
-                                                           does not ask a provider that       */
+    ESM_ACCESS_CHECK                                    /* ES_ACCESS_CHECK: the result says it */
 } EVENT_SOURCE_MSG;
 typedef HRESULT (WINAPI *EVENT_SOURCE_CALLBACK)(HANDLE source, EVENT_SOURCE_MSG message, PVOID user, PVOID data);
 typedef struct { DWORD Id; LPCWSTR Language, Query; } ES_NEW_QUERY;
 typedef struct { DWORD Id; } ES_CANCEL_QUERY;
+typedef struct { LPCWSTR Language, Query; DWORD SidBytes; const BYTE *Sid; } ES_ACCESS_CHECK;
 
 /*---------------------------------------------------------------------------
   exncobjapi_data.c: the values of an event.

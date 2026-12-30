@@ -4,6 +4,7 @@
       exwbem_loading.c      the service asks COM for a provider, and COM is asked here
       exwbem_loaded.c       what the service holds in a provider's place: requests are
                             counted, and it can be suspended, unloaded and loaded again
+      exwbem_admission.c    a provider is asked who may listen to its events
       exwbem_aboutproviders.c  Windows XP's classes about them, Msft_Providers and
                             Msft_WmiProvider_Counters
       exwbem_providerevents.c  ... and the events: a provider is loaded, a request goes to it
@@ -46,13 +47,6 @@ typedef struct {
 } PROPERTY_PROVIDER_METHODS;
 struct _PROPERTY_PROVIDER { const PROPERTY_PROVIDER_METHODS *Methods; };
 
-typedef struct _EVENT_SECURITY EVENT_SECURITY;                          /* IWbemEventProviderSecurity */
-typedef struct {
-    EXWMI_UNKNOWN_METHODS(EVENT_SECURITY);
-    HRESULT (WINAPI *AccessCheck)(EVENT_SECURITY *self, LPCWSTR language, LPCWSTR query, LONG sidBytes, const BYTE *sid);
-} EVENT_SECURITY_METHODS;
-struct _EVENT_SECURITY { const EVENT_SECURITY_METHODS *Methods; };
-
 typedef struct _CONSUMER_PROVIDER CONSUMER_PROVIDER;                    /* IWbemEventConsumerProvider */
 typedef struct {
     EXWMI_UNKNOWN_METHODS(CONSUMER_PROVIDER);
@@ -88,6 +82,12 @@ typedef enum {
 
 typedef enum { PROVIDER_IN_USE, PROVIDER_SUSPENDED, PROVIDER_UNLOADED } PROVIDER_STATE;
 
+/* A permanent consumer, for whom a provider of consumers works. */
+typedef struct {
+    BSTR NamespaceName, Path, PathThere;                /* its __PATH and its __RELPATH; NULL: not known */
+    BSTR Machine;                                       /* where its provider is to run; NULL: here */
+} PERMANENT_CONSUMER;
+
 typedef struct _LOADED_PROVIDER LOADED_PROVIDER;
 /* One of its interfaces: the service calls a pointer to this. `Copy` is NULL but for a copy
    that the service has made for a request in somebody's name (exwbem_loaded.c). */
@@ -107,6 +107,9 @@ struct _LOADED_PROVIDER {
     DWORD            ClassContext;                      /* CLSCTX_..., as the service has asked for the class */
     const void      *Record;                            /* until the start: where the service has the name; else NULL */
     BOOL             IsForEvents;                       /* the event system has it, as a provider of events */
+    BOOL             IsConsumersSink;                   /* no provider: what one has made to take the events of its Consumer */
+    LONG volatile    IsConsumerKnown;                   /* a provider of consumers: it is in use, ... */
+    PERMANENT_CONSUMER Consumer;                        /* ... for this one first */
     LONG volatile    Requests[REQUEST_KINDS];
     /* Under Lock from here on. */
     CRITICAL_SECTION_ Lock;
@@ -174,12 +177,19 @@ typedef struct _SELF_EVENT SELF_EVENT;
 BOOL        ExwbemIsEventWanted(LPCWSTR className);
 SELF_EVENT *ExwbemBeginEvent(LPCWSTR className);
 void        ExwbemPutText(SELF_EVENT *event, LPCWSTR property, LPCWSTR text);            /* NULL: it stays without a value */
+void        ExwbemPutNamespace(SELF_EVENT *event, LPCWSTR namespaceName);                /* ... "Namespace", as the event system's own events have it */
 void        ExwbemPutNumber(SELF_EVENT *event, LPCWSTR property, DWORD number);
 void        ExwbemPutTruth(SELF_EVENT *event, LPCWSTR property, BOOL isTrue);
 void        ExwbemPutObject(SELF_EVENT *event, LPCWSTR property, WBEM_OBJECT *object);
 void        ExwbemPutBytes(SELF_EVENT *event, LPCWSTR property, const BYTE *bytes, DWORD count);
 void        ExwbemGiveEvent(SELF_EVENT *event);
+void        ExwbemGiveEventWith(SELF_EVENT *event, LPCWSTR namespaceName, LPCWSTR path); /* ... if this object is there (NULL: in any case) */
 void        ExwbemForgetEvent(SELF_EVENT *event);                                        /* it is not given after all */
+void        ExwbemPutAddress(SELF_EVENT *event, LPCWSTR property, const void *address);  /* as a number of 64 bits */
+/* One of which is not known yet whether it has really happened: it waits until that is said for
+   what it is about, `of`, or a second. */
+void        ExwbemGiveUncertainEvent(SELF_EVENT *event, const void *of);
+void        ExwbemSettleEvent(const void *of, BOOL hasHappened);
 /* ... and the provider that gives them: its state and its routines. The event system tells
    the queries before it gives the sink. */
 #define LISTENED_CLASS_CHARACTERS       64
@@ -202,6 +212,10 @@ void    ExwbemEndSelfEvents(OWN_PROVIDER *provider);
 void    ExwbemTellOfFailedClass(const EXWMI_GUID *classId, LPCWSTR namespaceName, LPCWSTR name, HRESULT result);     /* NULL: not known */
 void    ExwbemTellOfStart(const LOADED_PROVIDER *provider, HRESULT result);
 void    ExwbemTellOfEnd(const LOADED_PROVIDER *provider);
+/* A provider of consumers is used, for this one first; and what it has made for one. Both later
+   not any more. */
+void    ExwbemTellOfConsumers(const LOADED_PROVIDER *provider, BOOL isLoaded);
+void    ExwbemTellOfConsumersSink(const LOADED_PROVIDER *provider, const PERMANENT_CONSUMER *consumer, BOOL isLoaded);
 /* What a request is about: what of it a kind has. */
 typedef struct {
     LPCWSTR      First, Second;                         /* the path, the class or the query's language; the method or the query */
@@ -219,5 +233,15 @@ WATCHED_REQUEST *ExwbemTellOfRequest(const LOADED_PROVIDER *provider, REQUEST_KI
 void    ExwbemRequestHasComeBack(WATCHED_REQUEST *request, HRESULT result);
 /* The one an earlier request has got for this sink of the service's, with a reference, or NULL. */
 PVOID   ExwbemFindToldSink(PVOID servicesSink);
+
+/*---------------------------------------------------------------------------
+  exwbem_admission.c: the event system's question whether somebody may listen (`isInPrograms`:
+  the provider is one of programs' own), and the query that comes next (`isAsked`: the provider
+  wants to be asked).
+---------------------------------------------------------------------------*/
+#define WBEM_E_PROVIDER_NOT_CAPABLE_    ((HRESULT)0x80041024L)
+#define WBEM_E_ACCESS_DENIED_           ((HRESULT)0x80041003L)
+HRESULT ExwbemMayListen(EVENT_SECURITY *provider, BOOL isInPrograms, LPCWSTR language, LPCWSTR query, LONG sidBytes, const BYTE *sid);
+HRESULT ExwbemTellQuery(WBEM_QUERY_SINK *provider, BOOL isAsked, DWORD id, LPWSTR language, LPWSTR query);
 
 #endif /* EXWBEM_PROVIDERS_H */

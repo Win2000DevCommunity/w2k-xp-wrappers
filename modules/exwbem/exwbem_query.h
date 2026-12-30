@@ -72,6 +72,9 @@ void    ReleaseLikeQuery(LIKE_QUERY *query);
 LIKE_QUERY *NewQueryForFilters(void);
 /* "SELECT Name, Handle ...", and not "SELECT *" or anything else. */
 BOOL    AsksForSome(LPCWSTR text);
+/* The classes a query names, the one it asks and those behind each ISA, one after the other
+   until `isFine` says FALSE of one. FALSE: it has. */
+BOOL    LookAtClasses(LPCWSTR text, BOOL (*isFine)(LPCWSTR className, PVOID context), PVOID context);
 
 /* exwbem_condition.c */
 BOOL    IsAnswer(const LIKE_QUERY *query, WBEM_OBJECT *object);

@@ -7,7 +7,10 @@
                           namespace the provider is given (exwmiprv_namespace.c);
       IWbemServices       for the provider's answers (exwmiprv_answers.c);
       IWbemEventProvider and IWbemEventProviderQuerySink
-                          for its events (exwmiprv_events.c).
+                          for its events (exwmiprv_events.c);
+      IWbemEventProviderSecurity
+                          in a program: who listens it does not learn from COM there
+                          (modules/exwbem/exwbem_requester.c).
 
   ExWbem.dll has this file, the answers and the events as well: for a provider that
   runs in a program of its own ("decoupled", modules/exwbem/exwbem_registrar.c),
@@ -20,6 +23,7 @@ static const EXWMI_GUID kIidWbemServices =          EXWMI_IID_WBEM_SERVICES;
 static const EXWMI_GUID kIidWbemProviderInit =      EXWMI_IID_PROVIDER_INIT;
 static const EXWMI_GUID kIidEventProvider =         EXWMI_IID_EVENT_PROVIDER;
 static const EXWMI_GUID kIidEventQuerySink =        EXWMI_IID_EVENT_QUERY_SINK;
+static const EXWMI_GUID kIidEventSecurity =         EXWMI_IID_EVENT_SECURITY;
 
 LONG volatile g_providersAlive;
 
@@ -32,6 +36,7 @@ static PVOID StandInFor(HOSTED_PROVIDER *hosted, const EXWMI_GUID *interfaceId)
     if (hosted->ProviderServices != NULL && ExWmiSameGuid(interfaceId, &kIidWbemServices)) return &hosted->Requests;
     if (hosted->ProviderEvents != NULL && ExWmiSameGuid(interfaceId, &kIidEventProvider)) return &hosted->Events;
     if (hosted->ProviderEvents != NULL && ExWmiSameGuid(interfaceId, &kIidEventQuerySink)) return &hosted->Queries;
+    if (hosted->ProviderSecurity != NULL && hosted->MayListen != NULL && ExWmiSameGuid(interfaceId, &kIidEventSecurity)) return &hosted->Security;
     return NULL;
 }
 
@@ -58,6 +63,7 @@ static ULONG WINAPI ProviderRelease(COM_UNKNOWN *self)
     if (remaining == 0) {
         if (hosted->Gone != NULL) hosted->Gone(hosted);
         if (hosted->Namespace != NULL) EndNamespace(hosted->Namespace);     /* no answers for the provider any more */
+        if (hosted->ProviderSecurity != NULL) hosted->ProviderSecurity->Methods->Release(hosted->ProviderSecurity);
         if (hosted->ProviderQueries != NULL) hosted->ProviderQueries->Methods->Release(hosted->ProviderQueries);
         if (hosted->ProviderEvents != NULL) hosted->ProviderEvents->Methods->Release(hosted->ProviderEvents);
         if (hosted->ProviderServices != NULL) hosted->ProviderServices->Methods->Release(hosted->ProviderServices);
@@ -81,6 +87,7 @@ static ULONG WINAPI field##Release(type *self) { return ProviderRelease(&HOSTED_
 UNKNOWN_OF_INTERFACE(PROVIDER_INIT, Init)
 UNKNOWN_OF_INTERFACE(WBEM_EVENT_PROVIDER, Events)
 UNKNOWN_OF_INTERFACE(WBEM_QUERY_SINK, Queries)
+UNKNOWN_OF_INTERFACE(EVENT_SECURITY, Security)
 
 static HRESULT WINAPI InitInitialize(PROVIDER_INIT *self, LPWSTR user, LONG flags, LPWSTR namespaceName, LPWSTR locale,
                                      WBEM_SERVICES *services, PVOID context, INIT_SINK *initSink)
@@ -113,6 +120,12 @@ static HRESULT WINAPI QueriesCancelQuery(WBEM_QUERY_SINK *self, DWORD id)
     return RemoveQuery(HOSTED_OF(Queries, self), id);
 }
 
+static HRESULT WINAPI SecurityAccessCheck(EVENT_SECURITY *self, LPCWSTR language, LPCWSTR query, LONG sidBytes, const BYTE *sid)
+{
+    HOSTED_PROVIDER *hosted = HOSTED_OF(Security, self);
+    return hosted->MayListen(hosted, language, query, sidBytes, sid);
+}
+
 static const COM_UNKNOWN_METHODS kProviderMethods = { ProviderQueryInterface, ProviderAddRef, ProviderRelease };
 static const PROVIDER_INIT_METHODS kInitMethods = { InitQueryInterface, InitAddRef, InitRelease, InitInitialize };
 static const WBEM_EVENT_PROVIDER_METHODS kEventsMethods = {
@@ -120,6 +133,9 @@ static const WBEM_EVENT_PROVIDER_METHODS kEventsMethods = {
 };
 static const WBEM_QUERY_SINK_METHODS kQueriesMethods = {
     QueriesQueryInterface, QueriesAddRef, QueriesRelease, QueriesNewQuery, QueriesCancelQuery
+};
+static const EVENT_SECURITY_METHODS kSecurityMethods = {
+    SecurityQueryInterface, SecurityAddRef, SecurityRelease, SecurityAccessCheck
 };
 
 /* An interface of the provider's own, or NULL when it does not have it. */
@@ -139,6 +155,7 @@ HRESULT WrapProvider(COM_UNKNOWN *provider, const EXWMI_GUID *interfaceId, PVOID
     hosted->Init.Methods = &kInitMethods;
     hosted->Events.Methods = &kEventsMethods;
     hosted->Queries.Methods = &kQueriesMethods;
+    hosted->Security.Methods = &kSecurityMethods;
     hosted->Requests.Methods = &g_requestMethods;
     hosted->References = 1;
     hosted->Provider = provider;
@@ -149,6 +166,7 @@ HRESULT WrapProvider(COM_UNKNOWN *provider, const EXWMI_GUID *interfaceId, PVOID
     InterlockedIncrement(&g_providersAlive);
     if (hosted->ProviderEvents != NULL) {
         hosted->ProviderQueries = (WBEM_QUERY_SINK *)OwnInterface(provider, &kIidEventQuerySink);
+        hosted->ProviderSecurity = (EVENT_SECURITY *)OwnInterface(provider, &kIidEventSecurity);
         hosted->Audience = MakeAudience();
     }
     if (hosted->ProviderEvents == NULL || hosted->Audience != NULL)

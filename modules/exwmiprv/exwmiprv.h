@@ -27,6 +27,7 @@
                   exwmiprv_decoupled.c  ... for such a provider: its programs are asked
                   exwmiprv_listeners.c  ... those who listen to its events, and the
                                         programs that give them
+                  exwmiprv_admission.c  ... whether they may
                   exwmiprv_pipes.c      ... programs without COM, through a pipe
                   exwmiprv_eventdata.c  ... and their events
                   exwmiprv_register.c   the classes put into WMI's database, and
@@ -80,12 +81,14 @@ typedef struct _HOSTED_PROVIDER {
     PROVIDER_INIT        Init;
     WBEM_EVENT_PROVIDER  Events;
     WBEM_QUERY_SINK      Queries;
+    EVENT_SECURITY       Security;
     WBEM_SERVICES        Requests;
     LONG volatile        References;
     COM_UNKNOWN         *Provider;              /* ... and the provider's own object behind it         */
-    PROVIDER_INIT       *ProviderInit;          /* NULL, as the next three: it has no such interface   */
+    PROVIDER_INIT       *ProviderInit;          /* NULL, as the next four: it has no such interface    */
     WBEM_EVENT_PROVIDER *ProviderEvents;
     WBEM_QUERY_SINK     *ProviderQueries;
+    EVENT_SECURITY      *ProviderSecurity;
     WBEM_SERVICES       *ProviderServices;
     WBEM_SERVICES       *Namespace;             /* what it was given at its start; NULL before         */
     AUDIENCE            *Audience;              /* an event provider's                                 */
@@ -97,6 +100,9 @@ typedef struct _HOSTED_PROVIDER {
        the call gets the identity of the one who asks. */
     HRESULT            (*Before)(PVOID context, PVOID *state);
     void               (*After)(PVOID state);
+    /* ... and how the provider is asked whether somebody may listen, for the same reason.
+       (In the host it is asked directly.) */
+    HRESULT            (*MayListen)(struct _HOSTED_PROVIDER *hosted, LPCWSTR language, LPCWSTR query, LONG sidBytes, const BYTE *sid);
     /* In the host (exwmiprv_service.c): told when nobody has it any more; its place in the
        list of all; and whether it has been taken back from the service. NULL and nothing
        in a program with a provider of its own. */
@@ -206,6 +212,7 @@ typedef struct _OWN_PROVIDER {
     WBEM_SERVICES            Requests;
     WBEM_EVENT_PROVIDER      Events;
     WBEM_QUERY_SINK          Queries;
+    EVENT_SECURITY           Security;
     PROVIDER_IDENTITY        Identity;
     LONG volatile            References;
     const OWN_PROVIDER_KIND *Kind;
@@ -229,6 +236,8 @@ struct _OWN_PROVIDER_KIND {
     HRESULT (*ProvideEvents)(OWN_PROVIDER *provider, WBEM_OBJECT_SINK *sink, LONG flags);
     HRESULT (*NewQuery)(OWN_PROVIDER *provider, DWORD id, BSTR language, BSTR query);
     HRESULT (*CancelQuery)(OWN_PROVIDER *provider, DWORD id);
+    /* ... and may have this one: whether somebody may ask the query (EVENT_SECURITY) */
+    HRESULT (*MayListen)(OWN_PROVIDER *provider, LPCWSTR language, LPCWSTR query, LONG sidBytes, const BYTE *sid);
     /* the instance of __Win32Provider it is made for, which the service tells event providers */
     HRESULT (*TakeRegistration)(OWN_PROVIDER *provider, WBEM_OBJECT *registration);
     SIZE_T  StateBytes;
@@ -290,6 +299,12 @@ BOOL    IsCallOf(const CLIENT *client);
 typedef struct { WBEM_CONTEXT *Context; HANDLE Token; } TOLD_REQUEST;
 HRESULT TellWhoAsks(const CLIENT *client, PVOID context, TOLD_REQUEST *told);
 void    EndTelling(const CLIENT *client, TOLD_REQUEST *told);
+/* The same by hand. The token of the one whose request this thread works on, the caller's to
+   close; NULL: he lets nobody know who he is. A handle in the program to a copy of it, with
+   which the program may act for him or only ask who he is; NULL: the program has ended. */
+HANDLE  TokenOfRequester(void);
+HANDLE  HandOverToken(const CLIENT *client, HANDLE token, BOOL mayAct);
+void    TakeTokenBack(const CLIENT *client, HANDLE there);
 
 /* exwmiprv_listeners.c: a program has registered a provider, or taken it back: whoever
    listens to its events learns of it before these return. */
@@ -307,7 +322,8 @@ HRESULT RegisterClasses(void);
 HRESULT UnregisterClasses(void);
 /* Is a provider's class ("{...}") one this program serves? */
 BOOL    IsOurProvider(LPCWSTR classText);
-/* exwmiprv_revive.c: "/revive". */
+/* exwmiprv_revive.c: "/revive"; and the same for one provider in its namespace. */
 HRESULT ReviveEventProviders(void);
+HRESULT ReviveProvider(WBEM_SERVICES *services, LPCWSTR provider);
 
 #endif /* EXWMIPRV_H */

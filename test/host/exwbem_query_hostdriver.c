@@ -17,6 +17,7 @@
       ASK number              "1" when the object is an answer to the last QUERY, else "0"
       WITHOUT-MEMORY text     the query with each request for memory failing in turn: how
                               many there were
+      CLASSES stop text       the classes the query names, up to the one called `stop`
       BLOCKS                  how many blocks of memory have not been given back
 ===========================================================================*/
 #include <stdio.h>
@@ -32,6 +33,13 @@ INT     WideCharToMultiByte(DWORD codePage, DWORD flags, LPCWSTR text, INT lengt
 {
     (void)codePage; (void)flags; (void)text; (void)length; (void)bytes; (void)room; (void)unknown; (void)isUnknownUsed;
     return 0;
+}
+
+static BOOL PrintClass(LPCWSTR className, PVOID stop)
+{
+    PrintHex(className);
+    putchar(' ');
+    return !ExWmiSameName(className, (LPCWSTR)stop);
 }
 
 /*---------------------------------------------------------------------------
@@ -84,6 +92,15 @@ int main(void)
             }
             free(own);
             printf("%ld\t%d\n", at, !hasFailed && g_blocks == before && result == S_OK_);
+        } else if (strcmp(line, "CLASSES") == 0) {
+            char *text = strchr(rest, '\t') + 1;
+            LPWSTR stop, own;
+            text[-1] = 0;
+            stop = CopyText(FromHex(rest));
+            own = CopyText(FromHex(text));
+            puts(LookAtClasses(own, PrintClass, stop) ? "all" : "stopped");
+            free(own);
+            free(stop);
         } else if (strcmp(line, "BLOCKS") == 0) {
             if (query != NULL) ReleaseLikeQuery(query);
             query = NULL;

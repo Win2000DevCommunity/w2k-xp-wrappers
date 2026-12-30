@@ -40,6 +40,7 @@
 ===========================================================================*/
 #include "exwbem_providers.h"
 #include "exwmiclient.h"
+#include "exwmidecoupled.h"
 
 __declspec(dllimport) HANDLE WINAPI CreateEventW(PVOID attributes, BOOL manualReset, BOOL initialState, LPCWSTR name);
 __declspec(dllimport) BOOL   WINAPI SetEvent(HANDLE event);
@@ -65,7 +66,7 @@ static const EXWMI_GUID kInterfaceIds[PROVIDER_INTERFACES] = {
     { 0x49353C93, 0x516B, 0x11D1, { 0xAE, 0xA6, 0x00, 0xC0, 0x4F, 0xB6, 0x88, 0x20 } },         /* IWbemHiPerfProvider        */
     EXWMI_IID_EVENT_PROVIDER,
     EXWMI_IID_EVENT_QUERY_SINK,
-    { 0x631F7D96, 0xD993, 0x11D2, { 0xB3, 0x39, 0x00, 0x10, 0x5A, 0x1F, 0x4A, 0xAF } },         /* IWbemEventProviderSecurity */
+    EXWMI_IID_EVENT_SECURITY,
     EXWMI_IID_PROVIDER_IDENTITY,
     { 0xE246107A, 0xB06E, 0x11D0, { 0xAD, 0x61, 0x00, 0xC0, 0x4F, 0xD8, 0xFD, 0xFF } },         /* IWbemEventConsumerProvider */
     { 0xE246107B, 0xB06E, 0x11D0, { 0xAD, 0x61, 0x00, 0xC0, 0x4F, 0xD8, 0xFD, 0xFF } },         /* IWbemUnboundObjectSink     */
@@ -261,9 +262,10 @@ static HRESULT BeginRequest(PVOID self, REQUEST_KIND request, PVOID *own)
 }
 
 /* The same for a request that has events: `sinkPlace` is where its sink stands, or NULL, and
-   `details` are the fields of a REQUEST_DETAILS. One that is refused has none. */
+   `details` are the fields of a REQUEST_DETAILS. One that is refused has none. `doIt` does
+   something with `own`, the provider's interface. */
 #define DETAILS(...) __VA_ARGS__
-#define PASS_ON_AND_TELL(type, request, sinkPlace, details, call) \
+#define DO_AND_TELL(type, request, sinkPlace, details, doIt) \
 { \
     PVOID held; \
     HRESULT result = BeginRequest(self, request, &held); \
@@ -271,12 +273,14 @@ static HRESULT BeginRequest(PVOID self, REQUEST_KIND request, PVOID *own)
         const REQUEST_DETAILS about = { details }; \
         WATCHED_REQUEST *watched = ExwbemTellOfRequest(((LOADED_INTERFACE *)self)->Provider, request, &about, sinkPlace); \
         type *own = (type *)held; \
-        result = own->Methods->call; \
+        result = doIt; \
         own->Methods->Release(own); \
         if (watched != NULL) ExwbemRequestHasComeBack(watched, result); \
     } \
     return result; \
 }
+#define PASS_ON_AND_TELL(type, request, sinkPlace, details, call) \
+    DO_AND_TELL(type, request, sinkPlace, DETAILS(details), own->Methods->call)
 
 /*---------------------------------------------------------------------------
   The object: one count, and the interfaces the provider has.
@@ -291,6 +295,14 @@ static void ForgetStart(LOADED_PROVIDER *provider)
     ReleaseUnknown(provider->Namespace);
     provider->NamespaceName = provider->User = provider->Locale = NULL;
     provider->Namespace = NULL;
+}
+
+static void ForgetConsumer(PERMANENT_CONSUMER *consumer)
+{
+    SysFreeString(consumer->NamespaceName);
+    SysFreeString(consumer->Path);
+    SysFreeString(consumer->PathThere);
+    SysFreeString(consumer->Machine);
 }
 
 /* The list holds no reference: a provider whose count is zero leaves it before it goes, and
@@ -308,8 +320,11 @@ ULONG ExwbemReleaseLoaded(LOADED_PROVIDER *provider)
     LeaveCriticalSection(&g_listLock);
     if (remaining != 0) return (ULONG)remaining;
     if (provider->IsStarted && provider->State != PROVIDER_UNLOADED) ExwbemTellOfEnd(provider);
+    if (provider->IsConsumersSink) ExwbemTellOfConsumersSink(provider, &provider->Consumer, FALSE);
+    else if (provider->IsConsumerKnown) ExwbemTellOfConsumers(provider, FALSE);
     LetOwnGo(provider);
     ForgetStart(provider);
+    ForgetConsumer(&provider->Consumer);
     SysFreeString(provider->Name);
     DeleteCriticalSection(&provider->Lock);
     ExwbemFree(provider);
@@ -681,19 +696,84 @@ PASS_ON(PERFORMANCE_PROVIDER, REQUEST_GET_OBJECTS, GetObjects(own, services, cou
 static HRESULT WINAPI EventsProvideEvents(WBEM_EVENT_PROVIDER *self, WBEM_OBJECT_SINK *sink, LONG flags)
 PASS_ON_AND_TELL(WBEM_EVENT_PROVIDER, REQUEST_PROVIDE_EVENTS, NULL, DETAILS(.Flags = flags),
                  ProvideEvents(own, sink, flags))
+/* A provider of programs' own, which come and go behind one object (exwmidecoupled.h). */
+static BOOL IsInPrograms(PVOID self)
+{
+    static const EXWMI_GUID decoupled = EXWMI_CLSID_DECOUPLED_PROVIDER;
+    return ExWmiSameGuid(&((LOADED_INTERFACE *)self)->Provider->ClassId, &decoupled);
+}
+
+/* Whether the event system asks the provider who may listen. */
+static BOOL IsAskedWhoListens(PVOID self) { return ((LOADED_INTERFACE *)self)->Provider->Own[INTERFACE_SECURITY] != NULL; }
+
 static HRESULT WINAPI QueriesNewQuery(WBEM_QUERY_SINK *self, DWORD id, LPWSTR language, LPWSTR query)
-PASS_ON_AND_TELL(WBEM_QUERY_SINK, REQUEST_NEW_QUERY, NULL, DETAILS(.First = language, .Second = query, .QueryId = id),
-                 NewQuery(own, id, language, query))
+DO_AND_TELL(WBEM_QUERY_SINK, REQUEST_NEW_QUERY, NULL, DETAILS(.First = language, .Second = query, .QueryId = id),
+            ExwbemTellQuery(own, IsAskedWhoListens(self), id, language, query))
 static HRESULT WINAPI QueriesCancelQuery(WBEM_QUERY_SINK *self, DWORD id)
 PASS_ON_AND_TELL(WBEM_QUERY_SINK, REQUEST_CANCEL_QUERY, NULL, DETAILS(.QueryId = id),
                  CancelQuery(own, id))
 static HRESULT WINAPI EventSecurityAccessCheck(EVENT_SECURITY *self, LPCWSTR language, LPCWSTR query, LONG sidBytes, const BYTE *sid)
-PASS_ON_AND_TELL(EVENT_SECURITY, REQUEST_ACCESS_CHECK, NULL, DETAILS(.First = language, .Second = query, .Sid = sid, .SidBytes = (DWORD)sidBytes),
-                 AccessCheck(own, language, query, sidBytes, sid))
-static HRESULT WINAPI ConsumersFindConsumer(CONSUMER_PROVIDER *self, WBEM_OBJECT *consumer, PVOID *sink)
+DO_AND_TELL(EVENT_SECURITY, REQUEST_ACCESS_CHECK, NULL, DETAILS(.First = language, .Second = query, .Sid = sid, .SidBytes = (DWORD)sidBytes),
+            ExwbemMayListen(own, IsInPrograms(self), language, query, sidBytes, sid))
+/* What there is to know of a permanent consumer. */
+static PERMANENT_CONSUMER ReadConsumer(const LOADED_PROVIDER *provider, WBEM_OBJECT *object)
+{
+    PERMANENT_CONSUMER consumer = { NULL, ExWmiText(object, L"__PATH"), ExWmiText(object, L"__RELPATH"), ExWmiText(object, L"MachineName") };
+    BSTR itsNamespace = provider->NamespaceName == NULL ? ExWmiText(object, L"__NAMESPACE") : NULL;
+    LPCWSTR name = provider->NamespaceName != NULL ? provider->NamespaceName : itsNamespace;
+    if (name != NULL) consumer.NamespaceName = ExWmiNamespaceOf(name);
+    SysFreeString(itsNamespace);
+    return consumer;
+}
+
+/* A provider of consumers gets something to do: for the first consumer it has just been
+   loaded. TRUE: this is he. */
+static BOOL IsFirstConsumer(LOADED_PROVIDER *provider, WBEM_OBJECT *consumer)
+{
+    if (provider->IsConsumersSink || consumer == NULL || InterlockedExchange(&provider->IsConsumerKnown, TRUE)) return FALSE;
+    provider->Consumer = ReadConsumer(provider, consumer);
+    ExwbemTellOfConsumers(provider, TRUE);
+    return TRUE;
+}
+
+/* What a provider has made for a consumer gets an object like the providers' in front of it,
+   whose end is his end. Without memory, or when it does not know its own interface, it stays
+   alone. */
+static void PutInFrontOfSink(const LOADED_PROVIDER *provider, WBEM_OBJECT *consumer, PVOID *sink)
+{
+    COM_UNKNOWN *own = (COM_UNKNOWN *)*sink;
+    LOADED_PROVIDER *front = ExwbemMakeLoadedProvider(own, &provider->ClassId, provider->ClassContext, provider->Name);
+    PVOID inFront;
+    if (front == NULL) return;
+    front->IsConsumersSink = TRUE;
+    front->Consumer = ReadConsumer(provider, consumer);
+    ExwbemTellOfConsumersSink(front, &front->Consumer, TRUE);
+    if (EXWMI_SUCCEEDED(ExwbemLoadedInterface(front, &kInterfaceIds[INTERFACE_CONSUMER_SINK], &inFront))) *sink = inFront;
+    else own->Methods->AddRef(own);                     /* its reference goes with the object in front */
+    ExwbemReleaseLoaded(front);
+}
+
+static HRESULT WINAPI PassFindConsumer(CONSUMER_PROVIDER *self, WBEM_OBJECT *consumer, PVOID *sink)
 PASS_ON(CONSUMER_PROVIDER, REQUEST_FIND_CONSUMER, FindConsumer(own, consumer, sink))
-static HRESULT WINAPI ConsumerSinkIndicateToConsumer(CONSUMER_SINK *self, WBEM_OBJECT *consumer, LONG count, WBEM_OBJECT **events)
+static HRESULT WINAPI ConsumersFindConsumer(CONSUMER_PROVIDER *self, WBEM_OBJECT *consumer, PVOID *sink)
+{
+    LOADED_PROVIDER *provider = ((LOADED_INTERFACE *)self)->Provider;
+    HRESULT result;
+    IsFirstConsumer(provider, consumer);
+    result = PassFindConsumer(self, consumer, sink);
+    if (EXWMI_SUCCEEDED(result) && consumer != NULL && sink != NULL && *sink != NULL) PutInFrontOfSink(provider, consumer, sink);
+    return result;
+}
+
+static HRESULT WINAPI PassIndicateToConsumer(CONSUMER_SINK *self, WBEM_OBJECT *consumer, LONG count, WBEM_OBJECT **events)
 PASS_ON(CONSUMER_SINK, REQUEST_NOT_COUNTED, IndicateToConsumer(own, consumer, count, events))
+/* A provider that takes the events itself, for all its consumers. */
+static HRESULT WINAPI ConsumerSinkIndicateToConsumer(CONSUMER_SINK *self, WBEM_OBJECT *consumer, LONG count, WBEM_OBJECT **events)
+{
+    LOADED_PROVIDER *provider = ((LOADED_INTERFACE *)self)->Provider;
+    if (IsFirstConsumer(provider, consumer)) ExwbemTellOfConsumersSink(provider, &provider->Consumer, TRUE);
+    return PassIndicateToConsumer(self, consumer, count, events);
+}
 
 /* The event system tells an event provider which registration it is loaded for: the name. A
    provider that does not want to know is not asked. */
@@ -879,7 +959,7 @@ static HRESULT WINAPI SecurityCopyProxy(CLIENT_SECURITY *self, PVOID proxy, PVOI
     *copied = NULL;
     called = InterfaceAt(proxy);
     if (called == NULL) return E_INVALIDARG_;           /* COM does not copy an object's IUnknown either */
-    copy = (INTERFACE_COPY *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY_, sizeof(*copy));
+    copy = (INTERFACE_COPY *)ExwbemAllocateEmpty(sizeof(*copy));
     if (copy == NULL) return E_OUTOFMEMORY_;
     copy->Index = called->Copy != NULL ? called->Copy->Index : (DWORD)(called - provider->Interfaces);
     result = CopyOwn(provider, copy->Index, &copy->Own, &copy->TimesLoaded);
@@ -910,7 +990,7 @@ static const CLIENT_SECURITY_METHODS kSecurityOfProxy = {
 ---------------------------------------------------------------------------*/
 LOADED_PROVIDER *ExwbemMakeLoadedProvider(COM_UNKNOWN *own, const EXWMI_GUID *classId, DWORD classContext, LPCWSTR name)
 {
-    LOADED_PROVIDER *provider = (LOADED_PROVIDER *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY_, sizeof(*provider));
+    LOADED_PROVIDER *provider = (LOADED_PROVIDER *)ExwbemAllocateEmpty(sizeof(*provider));
     DWORD index;
     if (provider == NULL) return NULL;
     provider->Identity.Methods = &kIdentityMethods;

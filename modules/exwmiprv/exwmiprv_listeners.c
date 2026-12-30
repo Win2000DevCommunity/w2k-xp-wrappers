@@ -16,7 +16,8 @@
   So each program has a thread here that works with it: it compares what the program
   knows with what it should know, and tells it. The service's call, and the program's
   registration, wait for that only so long, and for a program that has let them wait in
-  vain once not again until it answers.
+  vain once not again until it answers. The same thread asks the program whether somebody
+  may listen (exwmiprv_admission.c).
 
   There are two kinds of programs. One with COM has registered an object of its own
   (exwmiprv_clients.c), which is called. One without COM (ncobjapi.dll, HostingModel
@@ -46,6 +47,7 @@ __declspec(dllimport) HRESULT WINAPI CoDisconnectObject(PVOID object, DWORD rese
 static const EXWMI_GUID kIidObjectSink =    EXWMI_IID_WBEM_OBJECT_SINK;
 static const EXWMI_GUID kIidEventProvider = EXWMI_IID_EVENT_PROVIDER;
 static const EXWMI_GUID kIidQuerySink =     EXWMI_IID_EVENT_QUERY_SINK;
+static const EXWMI_GUID kIidEventSecurity = EXWMI_IID_EVENT_SECURITY;
 
 static CRITICAL_SECTION_ g_listenersLock;       /* for the list */
 static LISTENERS *g_listeners;
@@ -62,6 +64,7 @@ static void ForgetListenedQuery(LISTENED_QUERY *query)
     SysFreeString(query->Language);
     SysFreeString(query->Text);
     SysFreeString(query->ClassName);
+    ForgetUser(&query->User);
     Give(query);
 }
 
@@ -76,6 +79,8 @@ static void ReleaseListeners(LISTENERS *listeners)
     if (listeners->Registration != NULL) listeners->Registration->Methods->Release(listeners->Registration);
     if (listeners->Namespace != NULL) listeners->Namespace->Methods->Release(listeners->Namespace);
     ReleasePipeServer(listeners->Server);
+    SysFreeString(listeners->AskedText);
+    ForgetUser(&listeners->AskedUser);
     SysFreeString(listeners->Scope);
     SysFreeString(listeners->Provider);
     DeleteCriticalSection(listeners->Lock);
@@ -93,6 +98,8 @@ typedef struct {
     LONG volatile    References;
     LISTENERS       *Listeners;                 /* held, both */
     CLIENT          *Client;
+    BOOL volatile    IsShut;                    /* somebody listens whom the program refuses: no event goes
+                                                   on before the service has asked anew */
 } EVENT_GATE;
 
 static HRESULT WINAPI GateQueryInterface(WBEM_OBJECT_SINK *self, const EXWMI_GUID *interfaceId, PVOID *object)
@@ -135,7 +142,7 @@ static HRESULT WINAPI GateIndicate(WBEM_OBJECT_SINK *self, LONG count, WBEM_OBJE
     CLIENT_CALL call;
     if (sink == NULL) return RPC_E_DISCONNECTED_;
     if (!IsCallOf(gate->Client)) result = E_ACCESSDENIED_;
-    else if (count != 0) {
+    else if (count != 0 && !gate->IsShut) {
         BeginCallTo(gate->Client, &call);
         result = sink->Methods->Indicate(sink, count, events);
         EndCallTo(&call);
@@ -193,35 +200,47 @@ static BOOL IsListenedFor(const LISTENERS *listeners, DWORD id)
     return FALSE;
 }
 
-BOOL NextToTell(EVENT_LINK *link, DWORD *id, BSTR *language, BSTR *text)
+BOOL NextToTell(EVENT_LINK *link, QUERY_NEWS *news)
 {
     LISTENERS *listeners = link->Listeners;
     const LISTENED_QUERY *query;
     TOLD_QUERY **at, *told;
     BOOL isFound = FALSE;
-    *language = *text = NULL;
+    news->Language = news->Text = NULL;
+    news->IsUnasked = FALSE;
+    news->User.Token = NULL;
+    news->User.SidBytes = 0;
     EnterCriticalSection(listeners->Lock);
     for (at = &link->Told; !isFound && (told = *at) != NULL; ) {
         if (IsListenedFor(listeners, told->Id)) {
             at = &told->Next;
             continue;
         }
-        *id = told->Id;
+        news->Id = told->Id;
         *at = told->Next;
         Give(told);
         isFound = TRUE;
     }
     for (query = listeners->Queries; !isFound && query != NULL; query = query->Next) {
         if (IsTold(link, query->Id) || (told = (TOLD_QUERY *)Take(sizeof(*told))) == NULL) continue;
-        told->Id = *id = query->Id;
+        told->Id = news->Id = query->Id;
         told->Next = link->Told;
         link->Told = told;
-        *language = SysAllocString(query->Language);
-        *text = SysAllocString(query->Text);
+        news->Language = SysAllocString(query->Language);
+        news->Text = SysAllocString(query->Text);
+        news->IsUnasked = query->Asked < link->Begun;
+        if (news->IsUnasked && !CopyUser(&news->User, &query->User)) news->User.Token = NULL;
         isFound = TRUE;
     }
     LeaveCriticalSection(listeners->Lock);
     return isFound;
+}
+
+void ForgetNews(QUERY_NEWS *news)
+{
+    SysFreeString(news->Language);
+    SysFreeString(news->Text);
+    ForgetUser(&news->User);
 }
 
 DWORD ChangesOf(LISTENERS *listeners)
@@ -263,22 +282,38 @@ static void WakeAll(LISTENERS *listeners)
     for (link = listeners->Links; link != NULL; link = link->Next) SetEvent(link->Changed);
 }
 
-/* Until every program knows everything there is now, but not for ever: a program may hang, or
-   have no right to connect. */
+/* How many programs without COM are here, and how many could be. */
+static DWORD CountMissing(LISTENERS *listeners)
+{
+    const EVENT_LINK *link;
+    DWORD connected = 0, expected;
+    if (listeners->Server == NULL) return 0;
+    EnterCriticalSection(listeners->Lock);
+    for (link = listeners->Links; link != NULL; link = link->Next) if (link->Client == NULL) connected++;
+    LeaveCriticalSection(listeners->Lock);
+    expected = ProgramsOf(listeners->Server);
+    return expected > connected ? expected - connected : 0;
+}
+
+void AwaitConnections(LISTENERS *listeners)
+{
+    DWORD waited;
+    for (waited = 0; waited < PROGRAMS_WAIT_MS && CountMissing(listeners) > listeners->Absent; waited += LOOK_AGAIN_MS) Sleep(LOOK_AGAIN_MS);
+    listeners->Absent = CountMissing(listeners);
+}
+
+/* Until every program knows everything there is now, but not for ever: a program may hang. */
 static void AwaitAll(LISTENERS *listeners)
 {
     DWORD changes = ChangesOf(listeners), waited;
     EVENT_LINK *link;
+    AwaitConnections(listeners);
     for (waited = 0; waited < LISTENERS_WAIT_MS; waited += LOOK_AGAIN_MS) {
-        DWORD connected = 0;
         BOOL isMissing = FALSE;
         EnterCriticalSection(listeners->Lock);
-        for (link = listeners->Links; link != NULL; link = link->Next) {
-            if (link->Client == NULL) connected++;
-            if (!link->IsLate && (LONG)(link->Known - changes) < 0) isMissing = TRUE;
-        }
+        for (link = listeners->Links; link != NULL; link = link->Next) if (!link->IsLate && (LONG)(link->Known - changes) < 0) isMissing = TRUE;
         LeaveCriticalSection(listeners->Lock);
-        if (!isMissing && (listeners->Server == NULL || waited >= PROGRAMS_WAIT_MS || connected >= ProgramsOf(listeners->Server))) return;
+        if (!isMissing) return;
         Sleep(LOOK_AGAIN_MS);
     }
     EnterCriticalSection(listeners->Lock);
@@ -300,6 +335,7 @@ BOOL StartLink(LISTENERS *listeners, EVENT_LINK *link, THREAD_ROUTINE routine)
         InterlockedIncrement(&listeners->References);
         link->Listeners = listeners;
         link->Known = listeners->Changes - 1;                   /* nothing yet */
+        link->Begun = ++listeners->Moment;
         link->Next = listeners->Links;
         listeners->Links = link;
         thread = CreateThread(NULL, 0, routine, link, 0, NULL);
@@ -318,10 +354,12 @@ void EndLink(EVENT_LINK *link)
 {
     LISTENERS *listeners = link->Listeners;
     EVENT_LINK **at;
+    QUESTION *question;
     EnterCriticalSection(listeners->Lock);
     for (at = &listeners->Links; *at != NULL && *at != link; at = &(*at)->Next) { }
     if (*at != NULL) *at = link->Next;
     LeaveCriticalSection(listeners->Lock);
+    while ((question = TakeQuestion(link)) != NULL) AnswerQuestion(question, PROGRAM_IS_GONE);
     while (link->Told != NULL) {
         TOLD_QUERY *told = link->Told;
         link->Told = told->Next;
@@ -339,20 +377,24 @@ static PVOID OwnInterfaceOf(CLIENT *client, const EXWMI_GUID *interfaceId)
     return EXWMI_SUCCEEDED(ClientInterface(client, interfaceId, &object)) ? object : NULL;
 }
 
-/* The queries that have come and gone since the last time. */
-static void TellOfQueries(EVENT_LINK *link, WBEM_QUERY_SINK *queries)
+/* The queries that have come and gone since the last time. FALSE: among them is one of
+   somebody who listens already, and whom the program refuses. */
+static BOOL TellOfQueries(EVENT_LINK *link, WBEM_QUERY_SINK *queries, EVENT_SECURITY *security)
 {
-    DWORD id = 0;
-    BSTR language, text;
+    QUERY_NEWS news;
     CLIENT_CALL call;
-    while (NextToTell(link, &id, &language, &text)) {
-        BeginCallTo(link->Client, &call);
-        if (queries != NULL && text != NULL) queries->Methods->NewQuery(queries, id, language, text);
-        else if (queries != NULL) queries->Methods->CancelQuery(queries, id);
-        EndCallTo(&call);
-        SysFreeString(language);
-        SysFreeString(text);
+    BOOL isNobodyRefused = TRUE;
+    while (NextToTell(link, &news)) {
+        if (news.IsUnasked && IsRefusal(AskProgram(link->Client, security, news.Language, news.Text, &news.User))) isNobodyRefused = FALSE;
+        else if (queries != NULL) {
+            BeginCallTo(link->Client, &call);
+            if (news.Text != NULL) queries->Methods->NewQuery(queries, news.Id, news.Language, news.Text);
+            else queries->Methods->CancelQuery(queries, news.Id);
+            EndCallTo(&call);
+        }
+        ForgetNews(&news);
     }
+    return isNobodyRefused;
 }
 
 /* The WMI service has ended: it has cancelled none of its queries, but nobody listens any more. */
@@ -377,6 +419,8 @@ static DWORD WINAPI WorkWithProgram(PVOID parameter)
     CLIENT *client = link->Client;
     WBEM_EVENT_PROVIDER *events;
     WBEM_QUERY_SINK *queries;
+    EVENT_SECURITY *security;
+    QUESTION *question;
     HANDLE either[2] = { link->Changed, client->Process };
     EVENT_GATE *gate = MakeGate(listeners, client);
     BOOL isProviding = FALSE;
@@ -385,6 +429,7 @@ static DWORD WINAPI WorkWithProgram(PVOID parameter)
     CoInitializeEx(NULL, COINIT_MULTITHREADED_);
     events = (WBEM_EVENT_PROVIDER *)OwnInterfaceOf(client, &kIidEventProvider);
     queries = events != NULL ? (WBEM_QUERY_SINK *)OwnInterfaceOf(client, &kIidQuerySink) : NULL;
+    security = events != NULL ? (EVENT_SECURITY *)OwnInterfaceOf(client, &kIidEventSecurity) : NULL;
     while (!link->IsOver) {
         DWORD changes = ChangesOf(listeners);
         WBEM_OBJECT_SINK *sink = SinkOfTheService(listeners);
@@ -394,13 +439,19 @@ static DWORD WINAPI WorkWithProgram(PVOID parameter)
             EndCallTo(&call);
         }
         if (sink != NULL) sink->Methods->Release(sink);
+        while ((question = TakeQuestion(link)) != NULL)
+            AnswerQuestion(question, AskProgram(client, security, question->Language, question->Text, &question->User));
         /* the sink first: with it the program forgets what a former host has told it (StartEvents) */
-        if (isProviding) TellOfQueries(link, queries);
+        if (isProviding && !TellOfQueries(link, queries, security) && !gate->IsShut) {
+            gate->IsShut = TRUE;
+            HaveServiceAskAnew(listeners);
+        }
         LinkKnows(link, changes);
         if (WaitForMultipleObjects(2, either, FALSE, INFINITE_) != WAIT_OBJECT_0_) break;       /* the program has ended */
     }
     if (listeners->IsOver && !IsClientGone(client)) EndQueries(link, queries);
     BeginCallTo(client, &call);
+    if (security != NULL) security->Methods->Release(security);
     if (queries != NULL) queries->Methods->Release(queries);
     if (events != NULL) events->Methods->Release(events);
     EndCallTo(&call);
@@ -413,8 +464,8 @@ static DWORD WINAPI WorkWithProgram(PVOID parameter)
     return 0;
 }
 
-/* The programs with COM that have registered the provider and are not in the list yet. */
-static void FindNewPrograms(LISTENERS *listeners)
+/* The programs with COM. */
+void MeetPrograms(LISTENERS *listeners)
 {
     CLIENT *clients[CLIENTS_AT_MOST];
     EVENT_LINK *link;
@@ -474,7 +525,7 @@ static void LetJoin(LISTENERS *listeners, PVOID context)
 {
     const REGISTERED_PROVIDER *registered = (const REGISTERED_PROVIDER *)context;
     if (!IsSameRegistration(listeners, registered->Scope, registered->Provider)) return;
-    FindNewPrograms(listeners);
+    MeetPrograms(listeners);
     AwaitAll(listeners);
 }
 
@@ -556,7 +607,7 @@ HRESULT ListenersTakeSink(LISTENERS *listeners, WBEM_OBJECT_SINK *sink, LONG fla
     WakeAll(listeners);
     LeaveCriticalSection(listeners->Lock);
     if (former != NULL) former->Methods->Release(former);
-    FindNewPrograms(listeners);
+    MeetPrograms(listeners);
     AwaitAll(listeners);
     return S_OK_;
 }
@@ -574,6 +625,7 @@ HRESULT ListenersAddQuery(LISTENERS *listeners, DWORD id, BSTR language, BSTR te
         return WBEM_E_OUT_OF_MEMORY_;
     }
     EnterCriticalSection(listeners->Lock);
+    TakeAskedUser(listeners, query);
     for (at = &listeners->Queries; *at != NULL && (*at)->Id != id; at = &(*at)->Next) { }
     if (*at != NULL) {
         replaced = *at;

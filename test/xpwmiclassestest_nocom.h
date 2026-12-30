@@ -41,9 +41,17 @@ typedef struct {
     LONG volatile Starts, Stops, NewQueries, CancelledQueries, AccessChecks, Others;
     HANDLE Source;
     WCHAR LastQuery[TEXT_CHARACTERS];
+    /* Who may listen: what the program answers, and what it was asked last. */
+    HRESULT Answer;
+    WCHAR AskedQuery[TEXT_CHARACTERS];
+    LONG ToldBefore;                            /* the queries it knew then */
+    DWORD SidBytes;
+    BOOL HasSid;
 } TOLD;
 extern TOLD g_told;
 HRESULT WINAPI TakeMessage(HANDLE source, DWORD message, PVOID user, PVOID data);
+
+HANDLE ConnectSource(PVOID user, CALLBACK_FUNCTION callback);
 
 /* Until a number has reached a value, or an object is active or not, or the time is over. */
 BOOL Await(LONG volatile *number, LONG value, DWORD milliseconds);
@@ -57,5 +65,6 @@ WBEM_OBJECT *NextEvent(WBEM_ENUMERATOR *events, LONG milliseconds);
 void BeginWithNewHost(void);                    /* one that knows all listeners, whatever was before */
 void AwaitOldWmi(void);                         /* until WMI's start is so long ago that nobody is waited for */
 void CheckOtherPrograms(WBEM_SERVICES *services);
+void CheckSilentProgram(WBEM_SERVICES *services);
 
 #endif /* XPWMICLASSESTEST_NOCOM_H */

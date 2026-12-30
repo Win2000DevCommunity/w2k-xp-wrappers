@@ -2058,7 +2058,7 @@ whatever device follows. On a virtual machine that was the USB controller, which
 address hundreds of times stopped the mouse. /network now changes routes, and an address only four times. (2) A "Found New
 Hardware" wizard that waits for the user holds every other new device back, a new volume too.
 
-### A34. Windows XP's WMI classes, events, formatted counters, programs' own providers, the service controller's events, queries with LIKE, permanent subscriptions and their consumers, who may get whose events, trace sessions, loaded providers, scripting objects and wmic -- DONE (ExWmiPrv.exe, ExWbem.dll, ncobjapi.dll, wmicookr.dll, ExNtos.sys, ExAdvapi.dll, ExCompat.dll, 2026-12-29)
+### A34. Windows XP's WMI classes, events, formatted counters, programs' own providers, the service controller's events, queries with LIKE, permanent subscriptions and their consumers, who may get whose events and who may listen, trace sessions, loaded providers, the event system's events about itself, scripting objects and wmic -- DONE (ExWmiPrv.exe, ExWbem.dll, ncobjapi.dll, wmicookr.dll, ExNtos.sys, ExAdvapi.dll, ExCompat.dll, 2026-12-30)
 **Why.** A program asks WMI for `Win32_PingStatus`, for the command line in `Win32_Process`, for the processor's load in
 `Win32_PerfFormattedData_PerfOS_Processor`, for the name of a network connection. Windows 2000's WMI answers "invalid class"
 or an object without the property. Administrators' scripts, inventory agents, monitoring programs and installers that read
@@ -2076,11 +2076,13 @@ media; nothing of them is in this repository), unchanged. What they stand on is 
 |---|---|---|
 | ExWmiPrv.exe, the provider host | A process of its own for Windows XP's providers, as on Windows XP: Windows 2000's service loads providers into itself, where they would meet the older framedyn.dll and cimwin32.dll of the same names. On the user's desktop, as Windows XP's; only the system and administrators get a provider from it | `modules/exwmiprv` |
 | The provider between the two systems | the namespace it is given (with the identity of the program that asks, Windows XP's CInterceptor_IWbemServices), the sink for its answers, the sink for its events with IWbemEventSink (restricted sinks, IsActive), lists written by a handle (`_IWmiObject`), the device keys and printer commands of Windows XP's DLLs | `exwmiprv_provider.c`, `_answers.c`, `_events.c`, `_objects.c`, `_imports.c`, `_printers.c` |
-| Windows XP's proxy of IWbemServices | methods called with ordinary strings instead of BSTRs, as Windows XP's own providers and very many programs do; a provider's process that has ended does not hold up the request it was working on | `modules/exwbem/exwbem_namespace.c` |
+| Windows XP's proxy of IWbemServices | methods called with ordinary strings instead of BSTRs, as Windows XP's own providers and very many programs do; a provider's process that has ended does not hold up the request it was working on; cancelling a call that has ended already is no error | `modules/exwbem/exwbem_namespace.c` |
 | The event system's proxy | a provider's process that has ended costs the event system nothing any more | `exwbem_filters.c` |
 | Queries with LIKE | the word of Windows XP's query language that Windows 2000's service does not know, for objects, classes and events, those of permanent subscriptions among them ("Queries with LIKE" below) | `modules/exwbem/exwbem_query.c`, `exwbem_condition.c`, `exwbem_select.c`, `exwbem_answers.c`, `exwbem_eventsystem.c` |
 | Permanent subscriptions and events as Windows XP has them | `__EventFilter` with its EventNamespace and EventAccess, in programs; in the service the events of that namespace, and each event with its TIME_CREATED ("Permanent subscriptions" below) | `exwbem_filterobjects.c`, `exwbem_wider.c`, `exwbem_farevents.c`, `exwbem_eventtime.c`, `exwbem_eventclasses.c`, `exwbem_subscription.h` |
-| Who may get whose events | an event and a sink say who may get it, a filter from whom it takes any ("Who may get whose events" below) | `exwbem_eventaccess.c`, `exwbem_eventsystem.c`, `modules/exwmiprv/exwmiprv_sinksecurity.c`, `exwmiprv_listeners.c` |
+| Who may get whose events | an event and a sink say who may get it, a filter from whom it takes any ("Who may get whose events" below) | `exwbem_eventaccess.c`, `exwbem_maker.c`, `exwbem_filternotes.c`, `exwbem_eventsystem.c`, `modules/exwmiprv/exwmiprv_sinksecurity.c`, `exwmiprv_listeners.c` |
+| Who may listen | a provider is asked before somebody listens to its events, as if he had called it himself, and can refuse him ("Who may listen" below) | `exwbem_admission.c`, `exwbem_subsystem.c`, `modules/exwmiprv/exwmiprv_admission.c`, `exwmiprv_requester.c`, `modules/exncobjapi` |
+| The event system's events about itself | who begins to listen and who ends, which filter is on, which consumer's provider is loaded, which thread is there for it (section of this name below) | `exwbem_subsystem.c`, `exwbem_filternotes.c`, `exwbem_providerevents.c`, `exwbem_selfevents.c` |
 | The consumers of `root\subscription` that work with many events | objects in memory, statements, templates, events for other computers: providers Windows XP runs inside its WMI service ("The consumers of `root\subscription`" below) | `exwmiprv_insidewmi.c`, `exwmiprv_objects.c`, `exwmiprv_received.c`, `exwmiprv_objectblock.c` |
 | The loaded providers | an object in front of each provider the service loads, which counts, suspends and unloads; the classes and events about them ("The loaded providers" below) | `exwbem_loading.c`, `exwbem_loaded.c`, `exwbem_aboutproviders.c`, `exwbem_providerevents.c`, `exwbem_selfevents.c`, the classes in `modules/exwmiprv/xpproviders.mof` |
 | Sessions of event tracing with Windows XP's rules | what its evntrprv.dll goes by: a name belongs to one session, a list of up to 64, a file with its whole path, one file after the other (B5) | `modules/exadvapi/exadvapi_tracestart.c`, `exadvapi_etw.c`, `exadvapi_tracefiles.c`, `modules/exsvchost/exsvchost_tracefiles.c` |
@@ -2128,7 +2130,8 @@ media; nothing of them is in this repository), unchanged. What they stand on is 
 - *Trace sessions and logs* (`root\wmi`): TraceLogger, a session of event tracing as an object -- written it begins one or
   changes it, with StopTrace, FlushTrace and EnableTrace --, and SysmonLog, a log of "Performance Logs and Alerts".
 - *WMI itself* (`root\cimv2`): Msft_Providers, each provider that is loaded, with Suspend, Resume, UnLoad and Load;
-  Msft_WmiProvider_Counters; MSFT_WmiSelfEvent and the 36 classes of events derived from it.
+  Msft_WmiProvider_Counters; MSFT_WmiSelfEvent and the 55 classes of events derived from it, those of the event system
+  among them: who listens to what (MSFT_WmiRegisterNotificationSink), which filter is on (MSFT_WmiFilterActivated).
 - *Programs' own objects and events:* those of the .NET Framework (System.Management.Instrumentation), of WCF
   (`root\ServiceModel`), of ASP.NET (`root\aspnet`) and of any program that uses Windows XP's registrar.
 - *Tools:* wmic.exe with its aliases and all output formats; the scripting objects SWbemRefresher, SWbemDateTime,
@@ -2148,8 +2151,7 @@ messages, which are not: each end has only the other one to talk to).
 - Everybody of this computer may try to connect. The host asks who it is and lets those stay whom the provider's registration
   allows (`SecurityDescriptor`; without one the system, the two service accounts and the administrators). What comes through
   the pipe is looked at from end to end before anything of it is used: the host is the system, the program need not be.
-- A program that does not read what it is told is waited for ten seconds, by the first new listener; the later ones do not
-  wait for it any more.
+- A program that hangs keeps nobody waiting for long, and those who listen already not at all ("Who may listen" below).
 
 **The service controller's events.** Windows XP's services.exe is an event provider of this kind ("SCM Event Provider"), and
 each of its messages an event of a class of its own with the message's values as properties. Windows 2000's writes messages
@@ -2220,7 +2222,10 @@ subscription can say from whom it takes events (`__EventFilter.EventAccess`, the
 event system gives every event to everybody whose query it meets. But it knows who has asked each query, and an event of
 another process is a call of that process, from one end of the event system to the other:
 - An event that brings a descriptor is judged before it goes on to a listener, with the token of the call the listener's
-  query has come with; one that comes from somebody a filter does not want goes no further (`exwbem_eventaccess.c`). What WMI
+  query has come with. The maker of a permanent subscription is not there; WMI keeps his SID. Windows XP's authz.dll finds
+  out his groups and asks with him and them. Here the kernel makes a token of the SID and the groups, which the service, as
+  the system, may have it do (`exwbem_maker.c`): it is good for the question only, nobody can act with it.
+- An event that comes from somebody a filter does not want goes no further (`exwbem_eventaccess.c`). What WMI
   tells on its own -- an instance has been made -- nobody asks for its sender, as on Windows XP: there the call's object is not
   COM's but WMI's.
 - A sink with a descriptor gives it to its events: each becomes an instance of a class with the two properties of Windows XP's
@@ -2228,6 +2233,40 @@ another process is a call of that process, from one end of the event system to t
   (`exwbem_eventclasses.c`). An event that cannot be given its descriptor goes to nobody.
 - A program with a provider of its own gives its events to the provider host, and the host is the system. So that the service
   sees whose they are, each program has a way of its own there, on which its events go on with its identity.
+
+**Who may listen.** An event provider can have a say in it (`IWbemEventProviderSecurity`): before it is told of a query, its
+AccessCheck gets the query. The event systems of both Windows do that, but Windows 2000's only with providers in the
+service's own process in mind: who wants to listen, such a one finds out from the service's own call. Providers in another
+process, programs with a provider of their own and those without COM (ESM_ACCESS_CHECK) learned nothing of it, or were not
+asked. Now it is as on Windows XP:
+- *The answer.* S_OK: he may have every event, whatever the events say about who may. WBEM_S_SUBJECT_TO_SDS, or no such
+  interface: he may listen, and each event says it itself. An error: he learns it, and nothing begins. Of several providers
+  with the same class, and of several programs with the same provider, one that refuses is enough.
+- *Who he is.* The call to another process is made in his name (`exwbem_admission.c`); to the program behind the host his token
+  goes along, and there he is the client of the call (`exwmiprv_requester.c`). The maker of a permanent subscription comes with
+  his SID.
+- *A program that comes later* is asked about those who listen already. When it refuses one, he learns WBEM_E_CALL_CANCELLED
+  and gets no more events; Windows 2000's event system would leave him waiting for nothing (`exwbem_subsystem.c`).
+- *A program that hangs* has not said that he may. So he is refused with WBEM_E_FAILED, after five seconds, or ten when the
+  program works with COM, and the next one at once, until the program answers again. Who listens already goes on getting the
+  other programs' events.
+
+**The event system's events about itself.** Something asks WMI for all processes every second, and nobody knows what:
+`SELECT * FROM MSFT_WmiEssEvent` shows on Windows XP who listens to what. Windows 2000's event system tells nothing.
+- *Who listens*: MSFT_WmiRegisterNotificationSink and -CancelNotificationSink, with namespace, query and sink, also of a query
+  that is refused. The service's core gets an object of ExWbem.dll's in the place of its event system, and every beginning and
+  every end goes through it (`exwbem_subsystem.c`).
+- *Which filter is on*: MSFT_WmiFilterActivated and -Deactivated, with the name of the permanent subscription, or "$" and a
+  number for what a program asks. The event system has no one place for it. It asks a filter for its query when it begins to
+  switch it on, and can still fail then (the provider refuses): such an event waits until that is known, and those behind it
+  with it, so all come in the order in which things happened (`exwbem_filternotes.c`, `exwbem_selfevents.c`).
+- *Consumers*: when the provider of a consumer is loaded and let go, and when it gets and gives back what takes the events of
+  one consumer, with the consumer's path (MSFT_WmiConsumerProviderLoaded, -SinkLoaded, -SinkUnloaded, -Unloaded).
+- *Threads* that give events to consumers (MSFT_WmiThreadPoolThreadCreated, -Deleted).
+- *Why a query is refused.* The two answer one about a class there is not with different errors, Windows 2000 as if a property
+  was missing. Now it is WBEM_E_INVALID_CLASS as on Windows XP, also for a class behind ISA. The event system tells the program's
+  sink the error itself before it returns it, and only the first one gets to the program; so it is given a sink of ExWbem.dll's
+  in front of the core's, which keeps that one back until it is known which it is.
 
 **The consumers of `root\subscription`.** Windows XP brings four more kinds, made to work with each other:
 - *Objects that live as long as the service* (`MSFT_TransientStateBase`, trnsprov.dll): a script or a consumer counts in them. A
@@ -2337,6 +2376,9 @@ without Windows XP's files, too.
   here now (`exwmiprv_events.c`).
 - *One object for many events.* A provider may give the event system the same object again with other values in it. So the time
   of an event is remembered with a copy of the event, not with the object.
+- *An event that said who may get it, and went to everybody.* A program without COM puts a SECURITY_DESCRIPTOR into its event,
+  but a class compiled on Windows 2000 has no such property, and a value the class has no place for was left out. The host
+  makes such events of a class that has it (`exwbem_wider.h`), like the events of all other providers.
 - *Counters that are gone.* Windows 2000's synchronizer never deletes a raw performance class. The one of the logical disks,
   which only the uninstall can make superfluous, goes with it.
 - *Two classes of Windows XP that never had data.* MS_SystemInformation and MSAcpiInfo exist on Windows XP SP3, but its
@@ -2346,9 +2388,18 @@ without Windows XP's files, too.
 
 **What is different from Windows XP.**
 - Who gets an event of a sink with a security descriptor sees that in the event's SECURITY_DESCRIPTOR; on Windows XP only one the
-  event itself has had. A permanent subscription gets what the system may get, not what its maker may: Windows 2000 keeps only his
-  name. The descriptor of a sink is looked at at once, also as long as nobody listens; Windows XP says then what it thinks of it
-  to nobody.
+  event itself has had. The descriptor of a sink is looked at at once, also as long as nobody listens; Windows XP says then what
+  it thinks of it to nobody. For the maker of a permanent subscription a domain's groups inside other groups are not found.
+- Who may listen: when no program has the provider at the moment somebody begins, Windows XP's service says for it that he may
+  have every event, and then he gets those of a later program, too, that are not for him; here each event is asked. A program
+  that hangs refuses everybody there as well, those who listen already among them, and each new one waits for it anew; with
+  COM they wait as long as it hangs. When a later program has refused somebody, all programs are asked once more here.
+  A subscription for another namespace whose maker is refused is tried again every minute. A provider is not told
+  here that a query it has refused has ended.
+- The event system's events: Windows XP's switches on a filter of its own for each class somebody listens to, and tells of it; it
+  tells again of a filter that is on when something in the namespace changes. Of a provider that takes its consumers' events
+  itself, the end is told here once, for the first consumer. MSFT_NCProvEvent and its classes are there, as on Windows XP,
+  and on both nothing is ever told with them.
 - An event of a provider Windows XP runs inside its service (the consumers of `root\subscription`, forwarded events) is asked for
   its sender by a filter with EventAccess: it is the system. Windows XP asks nobody there.
 - The objects of MSFT_TransientStateBase go with the service. On Windows XP the service is one of many in a process, and when it
@@ -2377,8 +2428,7 @@ without Windows XP's files, too.
   counts as wanted, those sent one by one stay in the buffer, and what does not fit is lost (its ncobjapi.dll, seen live with
   a debugger). Here administrators' programs may, too, and it works whenever the program connects. A property for which the
   class has another kind of value is left out; Windows XP drops the event. One without a value has none; Windows XP's provider
-  gives it the value of the event before. The program is not asked who may listen
-  (ESM_ACCESS_CHECK): Windows 2000's event system never asks a provider that.
+  gives it the value of the event before.
 - Windows 2000's service tells who asks only when a provider's registration has ImpersonationLevel 1. Class files compiled
   with mofcomp.exe get that for a program's own provider; one registered in another way with 0 finds the program's own user
   when it asks who has sent a request.
@@ -2392,8 +2442,7 @@ without Windows XP's files, too.
   nobody listens any more.
 
 **What Windows XP's WMI has besides, and Windows 2000 still not:** in `root\wmi` the firmware revision of USB devices and the
-event about newly registered drivers' data; in `root\cimv2` the events of the event system about its own work
-(`MSFT_WmiEssEvent`) and of ncprov.dll (`MSFT_NCProvEvent`). Not sensible here: product activation, System Restore, Group
+event about newly registered drivers' data. Not sensible here: product activation, System Restore, Group
 Policy's result sets, the connection sharing and terminal server settings, the network protection agent.
 
 **Validation.** `test/xpwmiclassestest*.c` (XPWMIC.EXE), `test/xpwmiscripttest.vbs`; the same program on both systems
@@ -2435,11 +2484,11 @@ registry or the folders.
 
 On the build host, all under AddressSanitizer and UndefinedBehaviorSanitizer: `test/host/exwbem_query_hosttest.py` asks queries
 with LIKE of chance, for objects of chance: what the service would give for the query made for it, and the module lets
-through, is what the rules of Windows XP, written down a second time, say (706646 checks);
+through, is what the rules of Windows XP, written down a second time, say (706670 checks);
 `test/host/exwbem_eventsystem_hosttest.py` does the same in a model of wbemess.dll and its parser, with events and filters that
-are not for everybody (21140 checks);
+are not for everybody, with listeners a provider refuses, and with what is told of the filters (25303 checks);
 `test/host/exwbem_farevents_hosttest.py` lets filters for other namespaces come and go with a service that has no namespace, no
-class, no memory, or ends (41793); `test/host/exwbem_eventtime_hosttest.py` gives one event to many filters, one object for many
+class, no memory, or ends, and with makers who may not have the events (41825); `test/host/exwbem_eventtime_hosttest.py` gives one event to many filters, one object for many
 events, and a clock that goes backwards (36006); `test/host/exwmiprv_sinksecurity_hosttest.py` sends events through sinks with
 and without a descriptor, with one that is changed meanwhile, and without memory: none ever goes on without its own (5909).
 `test/host/exwmiprv_objectblock_hosttest.py` makes objects by chance, cuts them short and changes them, and has what is let
@@ -2449,6 +2498,10 @@ chance with every kind of value arrive as they were sent; blocks cut short, chan
 each request for memory fails in turn (43964 checks). `test/host/exadvapi_serviceevents_hosttest.py` runs the controller's part
 in a model of services.exe: every message of Windows 2000's controller, controls and states, the words of six kinds of Windows,
 a WMI that hangs, no memory, no thread, no library; and, under ThreadSanitizer, too, eight threads at once (901 checks).
+Under all three sanitizers, too: `test/host/exwbem_subsystem_hosttest.py`, eight programs that begin and end to listen, are
+refused or are ended, in front of a model of Windows 2000's event system: each hears the right reason, once, and every sink is
+let go (54152 checks); and `test/host/exwbem_selfevents_hosttest.py`, WMI's events about itself given by six threads at once,
+some of which turn out not to have happened: the others come once, and in their order (32828).
 
 ## B. Needs a USER-MODE low-level foundation (dispatcher/loader hook or a subsystem)
 

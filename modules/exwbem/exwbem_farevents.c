@@ -16,12 +16,12 @@
   filter as if it had met the filter's own query, and from there to its consumers.
     - The question is asked by a thread of this file's: the event system tells a filter's
       query while it holds its locks. Whose events the filter takes stands in front of it
-      there, too: who sends an event is known only where it comes in.
+      there, too: who sends an event is known only where it comes in. And who has made the
+      subscription: it is he who has to be allowed to listen, and to get an event.
     - When the namespace or the class of events is not there yet, or the provider cannot be
       loaded, the thread asks again after a while; Windows XP does so when something in the
-      namespace changes.
-    - Whoever can write a filter into a namespace with consumers can have the system run
-      programs there. So nobody gets events by this that he could not have otherwise.
+      namespace changes. A provider that has refused the maker is asked again, too, but
+      seldom.
     - When the service ends, its core refuses every call; from then on the thread leaves
       everything as it is.
 ===========================================================================*/
@@ -45,9 +45,12 @@ __declspec(dllimport) BSTR    WINAPI SysAllocStringLen(LPCWSTR text, UINT length
 __declspec(dllimport) void    WINAPI SysFreeString(BSTR text);
 __declspec(dllimport) INT     WINAPI lstrlenW(LPCWSTR text);
 __declspec(dllimport) HRESULT WINAPI CoInitializeEx(PVOID reserved, DWORD apartment);
+__declspec(dllimport) BOOL    WINAPI ConvertSidToStringSidW(PVOID sid, LPWSTR *text);
+__declspec(dllimport) HANDLE  WINAPI LocalFree(HANDLE memory);
 
 #define COINIT_MULTITHREADED_           0x0u
 #define CO_E_SERVER_STOPPING_           ((HRESULT)0x80080008L)
+#define WBEM_E_ACCESS_DENIED_           ((HRESULT)0x80041003L)
 #define WBEM_STATUS_COMPLETE_           0
 #define ASK_AGAIN_FIRST_MS              5000u
 #define ASK_AGAIN_LAST_MS               60000u
@@ -61,15 +64,16 @@ typedef struct {
     FAR_FILTER      *For;                       /* NULL when nobody waits for them any more */
 } FAR_SINK;
 
-/* A filter, from the first time it is switched on until the event system lets it go. Only
-   the thread changes and frees it, but for `Filter` and `IsOver`. */
+/* A filter, as long as it is switched on. Only the thread changes and frees it, but for
+   `Filter` and `IsOver`. */
 struct _FAR_FILTER {
     FAR_FILTER    *Next;
-    PVOID          Filter;                      /* NULL: it is gone */
-    BSTR           NamespaceName, Query;        /* with whose events it takes in front of it */
+    PVOID          Filter;                      /* NULL: it is off, or gone */
+    BSTR           NamespaceName, Query;        /* with whose events it takes and who has made it in front of it */
     WBEM_SERVICES *Services;                    /* the other namespace, and ... */
     FAR_SINK      *Sink;                        /* ... what listens there; both or none */
-    BOOL           IsOver;                      /* the service has ended the listening */
+    BOOL           IsOver;                      /* the service has ended the listening, ... */
+    BOOL           IsRefused;                   /* ... because he may not                */
     DWORD          Pause, AskAgainAt;           /* GetTickCount */
 };
 
@@ -118,10 +122,13 @@ static HRESULT WINAPI SinkIndicate(WBEM_OBJECT_SINK *self, LONG count, WBEM_OBJE
 static HRESULT WINAPI SinkSetStatus(WBEM_OBJECT_SINK *self, LONG flags, HRESULT status, BSTR text, WBEM_OBJECT *object)
 {
     FAR_SINK *sink = (FAR_SINK *)self;
-    (void)status; (void)text; (void)object;
+    (void)text; (void)object;
     if (flags != WBEM_STATUS_COMPLETE_) return S_OK_;
     EnterCriticalSection(g_lock);
-    if (sink->For != NULL) sink->For->IsOver = TRUE;
+    if (sink->For != NULL) {
+        sink->For->IsOver = TRUE;
+        sink->For->IsRefused = status == WBEM_E_ACCESS_DENIED_;
+    }
     LeaveCriticalSection(g_lock);
     SetEvent(g_somethingToDo);
     return S_OK_;
@@ -178,11 +185,12 @@ static void StartListening(FAR_FILTER *far)
 
 static void PutOff(FAR_FILTER *far)
 {
-    far->Pause = far->Pause == 0 ? ASK_AGAIN_FIRST_MS : far->Pause * 2 < ASK_AGAIN_LAST_MS ? far->Pause * 2 : ASK_AGAIN_LAST_MS;
+    if (far->IsRefused || far->Pause * 2 > ASK_AGAIN_LAST_MS) far->Pause = ASK_AGAIN_LAST_MS;
+    else far->Pause = far->Pause == 0 ? ASK_AGAIN_FIRST_MS : far->Pause * 2;
     far->AskAgainAt = GetTickCount() + far->Pause;
 }
 
-/* One that is gone, out of the list. */
+/* One that is off, out of the list. */
 static FAR_FILTER *TakeGone(void)
 {
     FAR_FILTER **place, *gone;
@@ -225,6 +233,7 @@ static DWORD LookAfterFilters(void)
         if (far->Sink != NULL) continue;                        /* it listens */
         left = far->Pause == 0 ? 0 : (LONG)(far->AskAgainAt - GetTickCount());
         if (left <= 0) {
+            far->IsRefused = FALSE;
             StartListening(far);
             if (far->Sink != NULL) continue;
             PutOff(far);
@@ -272,27 +281,43 @@ static FAR_FILTER *Find(PVOID filter)
     return far;
 }
 
-/* The text without the namespace in the middle of it. */
-static BSTR JoinTexts(LPCWSTR first, DWORD firstLength, LPCWSTR second)
+static void Put(BSTR whole, DWORD *length, LPCWSTR text, DWORD characters)
 {
-    DWORD secondLength = (DWORD)lstrlenW(second);
-    BSTR whole = SysAllocStringLen(NULL, firstLength + secondLength);
-    if (whole == NULL) return NULL;
-    ExWmiCopyBytes(whole, first, firstLength * sizeof(WCHAR));
-    ExWmiCopyBytes(whole + firstLength, second, secondLength * sizeof(WCHAR));
+    ExWmiCopyBytes(whole + *length, text, characters * sizeof(WCHAR));
+    *length += characters;
+}
+
+/* The text for the other namespace: the first `before` characters, who has made the
+   subscription (nothing when nobody knows it), and the query. */
+static BSTR TextOverThere(LPCWSTR text, DWORD before, PVOID maker, LPCWSTR query)
+{
+    LPWSTR sid = NULL;
+    DWORD length = 0;
+    BSTR whole;
+    if (maker != NULL && !ConvertSidToStringSidW(maker, &sid)) return NULL;
+    whole = SysAllocStringLen(NULL, before + (DWORD)(lstrlenW(MAKER_BEGIN) + (sid != NULL ? lstrlenW(sid) : 0) + lstrlenW(KEPT_PROPERTY_END) +
+                                                     lstrlenW(query)));
+    if (whole != NULL) {
+        Put(whole, &length, text, before);
+        Put(whole, &length, MAKER_BEGIN, (DWORD)lstrlenW(MAKER_BEGIN));
+        if (sid != NULL) Put(whole, &length, sid, (DWORD)lstrlenW(sid));
+        Put(whole, &length, KEPT_PROPERTY_END, (DWORD)lstrlenW(KEPT_PROPERTY_END));
+        Put(whole, &length, query, (DWORD)lstrlenW(query));
+    }
+    if (sid != NULL) LocalFree(sid);
     return whole;
 }
 
 /* Into the list, for the thread to begin with. The namespace stands at `begin` behind the
    first `before` characters of the text, the query at `queryBegin`. */
-static BOOL Add(PVOID filter, LPCWSTR text, DWORD before, DWORD begin, DWORD length, DWORD queryBegin)
+static BOOL Add(PVOID filter, LPCWSTR text, PVOID maker, DWORD before, DWORD begin, DWORD length, DWORD queryBegin)
 {
-    FAR_FILTER *far = HasThread() ? (FAR_FILTER *)HeapAlloc(GetProcessHeap(), 0x8 /* HEAP_ZERO_MEMORY */, sizeof(*far)) : NULL;
+    FAR_FILTER *far = HasThread() ? (FAR_FILTER *)ExwbemAllocateEmpty(sizeof(*far)) : NULL;
     BSTR asWritten = SysAllocStringLen(text + before + begin, length);
     if (far != NULL && asWritten != NULL) {
         far->Filter = filter;
         far->NamespaceName = ExWmiNamespaceOf(asWritten);
-        far->Query = JoinTexts(text, before, text + before + queryBegin);
+        far->Query = TextOverThere(text, before, maker, text + before + queryBegin);
     }
     SysFreeString(asWritten);
     if (far == NULL) return FALSE;
@@ -307,14 +332,14 @@ static BOOL Add(PVOID filter, LPCWSTR text, DWORD before, DWORD begin, DWORD len
     return TRUE;
 }
 
-HRESULT ExwbemListenFar(PVOID filter, LPCWSTR text)
+HRESULT ExwbemListenFar(PVOID filter, LPCWSTR text, PVOID maker)
 {
     DWORD begin, length, before = 0, query;
     BOOL isNoted;
     ExwbemSplitAccess(text, &begin, &length, &before);
     if (!ExwbemSplitFarQuery(text + before, &begin, &length, &query)) return S_FALSE_;
     EnterCriticalSection(g_lock);
-    isNoted = Find(filter) != NULL || Add(filter, text, before, begin, length, query);          /* or switched on once more */
+    isNoted = Find(filter) != NULL || Add(filter, text, maker, before, begin, length, query);           /* or switched on once more */
     if (g_somethingToDo != NULL) SetEvent(g_somethingToDo);
     LeaveCriticalSection(g_lock);
     return isNoted ? S_OK_ : WBEM_E_OUT_OF_MEMORY_;

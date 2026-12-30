@@ -23,6 +23,8 @@
       HEARD, when it has taken in all
       that came before the mark          ->
       EVENT                              ->
+                                         <-   MAY_LISTEN, before a query that is new
+      ANSWER                             ->
 
   CLASS, CLASS_STATE, QUERY, QUERY_ENDS and MARK also come later, whenever there is
   something new. A class's state comes before the query it belongs to: a program may
@@ -77,18 +79,23 @@ enum {
     PIPE_CLASS,                                         /* a text; the classes have the numbers 0, 1, 2 ... */
     PIPE_EVENT,                                         /* PIPE_EVENT_MESSAGE                               */
     PIPE_HEARD,                                         /* PIPE_NUMBER: the mark's                          */
+    PIPE_ANSWER,                                        /* PIPE_NUMBER: the question's; More: an HRESULT    */
     /* from the host */
     PIPE_CLASS_STATE = 0x101,                           /* PIPE_NUMBER: the class's; More: is it wanted?    */
     PIPE_QUERY,                                         /* PIPE_QUERY_MESSAGE                               */
     PIPE_QUERY_ENDS,                                    /* PIPE_NUMBER: the query's                         */
-    PIPE_MARK                                           /* PIPE_NUMBER: any                                 */
+    PIPE_MARK,                                          /* PIPE_NUMBER: any                                 */
+    PIPE_MAY_LISTEN                                     /* PIPE_QUESTION_MESSAGE                            */
 };
-#define PIPE_VERSION                    1u
+#define PIPE_VERSION                    2u              /* 1 had no questions */
 #define PIPE_MESSAGE_BYTES_AT_MOST      0x1000000u      /* 16 MB; nothing longer is sent, and nothing longer taken */
 #define PIPE_ALIGNED(bytes)             (((bytes) + 7u) & ~7u)
 
 typedef struct { PIPE_HEAD Head; DWORD Number, More; } PIPE_NUMBER;
 typedef struct { PIPE_HEAD Head; DWORD Id, TextPlace; WCHAR Language[1]; } PIPE_QUERY_MESSAGE;      /* TextPlace: from the message's beginning */
+/* May somebody ask this query? The SID, of a permanent subscription's maker, is at SidPlace;
+   SidBytes 0: nobody says who he is. */
+typedef struct { PIPE_HEAD Head; DWORD Number, TextPlace, SidPlace, SidBytes; WCHAR Language[1]; } PIPE_QUESTION_MESSAGE;
 
 /*---------------------------------------------------------------------------
   An event: the values a program gives for the properties of a class.
