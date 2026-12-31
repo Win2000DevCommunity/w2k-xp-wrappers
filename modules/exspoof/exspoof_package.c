@@ -1,5 +1,5 @@
 /*===========================================================================
-  exspoofgui_package.c -- which Windows a Windows Installer package asks for.
+  exspoof_package.c -- which Windows a Windows Installer package asks for.
 
   A program's file header says for which Windows it was linked. A package says
   it in its launch conditions, the rows of its LaunchCondition table:
@@ -16,7 +16,7 @@
   of them is about something else, which another version cannot help, and does
   not count.
 ===========================================================================*/
-#include "exspoofgui_package.h"
+#include "exspoof_package.h"
 #include "exverpresets.h"
 
 __declspec(dllimport) HMODULE WINAPI LoadLibraryW(LPCWSTR name);
@@ -64,7 +64,7 @@ static const struct { LPCSTR Name; FARPROC *Function; } kInstallerFunctions[] = 
 #define CONDITION_NONE                    2       /* an empty one, which holds */
 #define CONDITION_CHARACTERS              2048u   /* a longer one is not asked */
 
-BOOL ExgPathIsPackage(const WCHAR *path)
+BOOL ExsPathIsPackage(const WCHAR *path)
 {
     static const char kExtension[] = ".msi";
     ULONG length = 0, i;
@@ -114,8 +114,8 @@ static void PutProperty(INSTALLER_HANDLE package, LPCWSTR name, unsigned number)
 /* What Windows Installer tells a package on the Windows of a preset. */
 static void PresentWindows(INSTALLER_HANDLE package, const EX_VER_PRESET *windows)
 {
-    PutProperty(package, L"VersionNT", windows->major * 100 + windows->minor);
-    PutProperty(package, L"WindowsBuild", windows->build);
+    PutProperty(package, L"VersionNT", ExVerInstallerVersionNT(windows->major, windows->minor));
+    PutProperty(package, L"WindowsBuild", ExVerInstallerBuild(windows->major, windows->build));
     PutProperty(package, L"ServicePackLevel", windows->servicePack);
 }
 
@@ -132,7 +132,21 @@ static unsigned AskCondition(INSTALLER_HANDLE package, LPCWSTR condition)
     return holds;
 }
 
-static EXG_PACKAGE_ANSWER AskLaunchConditions(INSTALLER_HANDLE package, INSTALLER_HANDLE database, int *presetIndex)
+/* The first preset of the table that is acceptable and not older than another
+   one -- or acceptable at all, when there is no such. (The table's first suits
+   most programs.) */
+static int FirstPreset(unsigned acceptable, int atLeast)
+{
+    int preset;
+    for (preset = 0; preset < EX_VER_PRESET_COUNT; preset++)
+        if ((acceptable & (1u << preset)) != 0 && !ExVerIsOlder(preset, atLeast)) return preset;
+    for (preset = 0; preset < EX_VER_PRESET_COUNT; preset++)
+        if ((acceptable & (1u << preset)) != 0) return preset;
+    return atLeast;
+}
+
+static EXS_PACKAGE_ANSWER AskLaunchConditions(INSTALLER_HANDLE package, INSTALLER_HANDLE database, int atLeast,
+                                              int *presetIndex)
 {
     static WCHAR condition[CONDITION_CHARACTERS];
     INSTALLER_HANDLE view = 0, record;
@@ -160,19 +174,14 @@ static EXG_PACKAGE_ANSWER AskLaunchConditions(INSTALLER_HANDLE package, INSTALLE
         }
     }
     if (view != 0) g_installer.CloseInstallerHandle(view);
-    if (!asksForNewer) return ExgPackageTakesWindows2000;
-
-    /* The first of the table is the one that suits most programs. */
-    *presetIndex = EX_VER_PRESET_DEFAULT;
-    for (preset = EX_VER_PRESET_COUNT - 1; preset >= 0; preset--)
-        if (acceptable & (1u << preset)) *presetIndex = preset;
-    return ExgPackageAsksForNewer;
+    *presetIndex = FirstPreset(acceptable, atLeast);
+    return asksForNewer ? ExsPackageAsksForNewer : ExsPackageTakesWindows2000;
 }
 
-EXG_PACKAGE_ANSWER ExgAnalyzePackage(const WCHAR *path, int *presetIndex)
+EXS_PACKAGE_ANSWER ExsAnalyzePackage(const WCHAR *path, int atLeast, int *presetIndex)
 {
     HMODULE engine = LoadLibraryW(L"msi.dll");
-    EXG_PACKAGE_ANSWER answer = ExgPackageUnreadable;
+    EXS_PACKAGE_ANSWER answer = ExsPackageUnreadable;
     INSTALLER_HANDLE package = 0, database;
     BOOL  hasAll = engine != NULL;
     ULONG i;
@@ -186,7 +195,8 @@ EXG_PACKAGE_ANSWER ExgAnalyzePackage(const WCHAR *path, int *presetIndex)
         formerLevel = g_installer.SetInternalUI(INSTALLUILEVEL_NONE, NULL);
         if (g_installer.OpenPackageEx(path, OPENPACKAGE_IGNOREMACHINESTATE, &package) == 0) {
             database = g_installer.GetActiveDatabase(package);
-            answer = IsForX86(database) ? AskLaunchConditions(package, database, presetIndex) : ExgPackageForOtherProcessor;
+            answer = IsForX86(database) ? AskLaunchConditions(package, database, atLeast, presetIndex)
+                                        : ExsPackageForOtherProcessor;
             if (database != 0) g_installer.CloseInstallerHandle(database);
             g_installer.CloseInstallerHandle(package);
         }

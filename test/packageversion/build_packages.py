@@ -9,6 +9,7 @@ build_packages.py -- the Windows Installer packages PKGVER.EXE installs
   PKGANY.MSI  is the same package without a launch condition
   PKGNEW.MSI  is a newer version of both: it removes the one that is installed
   PKGRST.MSI  restarts Windows in the middle, before the product is registered
+  PKGNT7.MSI  asks for Windows 7 the strict way
 
 and three that are only looked at (what ExSpoofGui says about a package):
 
@@ -41,6 +42,7 @@ PACKAGES = {
     "Any":     {"file": "pkgany.msi", "digit": "2", "version": "1.0.0", "condition": None},
     "New":     {"file": "pkgnew.msi", "digit": "3", "version": "2.0.0", "condition": None, "replaces": ("Xp", "Any")},
     "Restart": {"file": "pkgrst.msi", "digit": "4", "version": "1.0.0", "condition": None, "restarts": True},
+    "Seven":   {"file": "pkgnt7.msi", "digit": "8", "version": "1.0.0", "condition": "VersionNT>=601"},
 }
 
 # The packages that are only looked at: the summary information's platform and
@@ -137,7 +139,7 @@ def tables_of(name, package):
     }
     if package["condition"]:
         tables["LaunchCondition"] = (("Condition", "s255", True), ("Description", "l255", False),
-                                     [(package["condition"], "This package is for Windows XP.")])
+                                     [(package["condition"], "This package is for a newer Windows.")])
     if replaces:
         tables["Upgrade"] = (("UpgradeCode", "s38", True), ("VersionMin", "S20", True), ("VersionMax", "S20", True),
                              ("Language", "S255", True), ("Attributes", "i4", True), ("Remove", "S255", False),

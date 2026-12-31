@@ -31,7 +31,12 @@
   HOW IT GETS THERE
     msi.dll looks the functions of SDBAPIU.DLL up by name when it needs them
     the first time (exmsi_startup.c). It gets these, which pass everything on
-    that is not about the added entry.
+    that is not about the added entry. In a program that was given Windows XP or
+    later msi.dll asks for APPHELP.DLL instead, as it does there, and gets the
+    same library and the same functions; and before it applies an entry's
+    transforms it asks APPHELP.DLL whether the user is to be warned of the
+    package (SdbGetMsiPackageInformation), which Windows 2000's library does not
+    know: not for the added entry.
 ===========================================================================*/
 #include "exmsi_private.h"
 
@@ -415,6 +420,27 @@ static BOOL WINAPI ExmSdbReadMsiTransformInfo(HSDB handle, TAGREF reference, EXM
            g_windows.ReadMsiTransformInfo(database->Windows, reference, information);
 }
 
+/* What Windows XP's database says about a package besides the transforms:
+   MSIPACKAGEINFO -- the numbers (GUIDs) of the database and of the entry, and
+   whether there is a warning for the user, or worse. */
+typedef struct _EXM_PACKAGE_INFORMATION {
+    DWORD Numbers[12];
+    DWORD Flags;                             /* 1: ApphelpCheckMsiPackage has something to say */
+} EXM_PACKAGE_INFORMATION;
+
+/* (FALSE is no obstacle: msi.dll notes it in its log and applies the entry's
+   transforms, as on Windows 2000, where it does not ask.) */
+static BOOL WINAPI ExmSdbGetMsiPackageInformation(HSDB handle, TAGREF reference, EXM_PACKAGE_INFORMATION *information)
+{
+    ULONG i;
+
+    (void)handle;
+    if (!ExmIsOurs(reference) || information == NULL) return FALSE;
+    for (i = 0; i < sizeof(information->Numbers) / sizeof(information->Numbers[0]); i++) information->Numbers[i] = 0;
+    information->Flags = 0;
+    return TRUE;
+}
+
 static BOOL WINAPI ExmSdbCreateMsiTransformFile(HSDB handle, LPCWSTR path, const EXM_TRANSFORM_INFO *information)
 {
     EXM_DATABASE *database = (EXM_DATABASE *)handle;
@@ -472,6 +498,7 @@ static BOOL ExmLearnWindowsFunctions(HMODULE library)
 FARPROC ExmCompatibilityFunction(HMODULE library, LPCSTR name)
 {
     ULONG i;
+    if (ExmIsNamed(name, "SdbGetMsiPackageInformation")) return (FARPROC)ExmSdbGetMsiPackageInformation;
     for (i = 0; i < EXM_FUNCTION_COUNT; i++)
         if (ExmIsNamed(name, g_functions[i].Name))
             return ExmLearnWindowsFunctions(library) ? g_functions[i].Replacement : NULL;

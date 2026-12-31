@@ -25,7 +25,8 @@
  *   ExCompatCfg /set <image.exe> [version] [/product P]
  *       Save a per-application compatibility. <image.exe> is the program's file
  *       name (e.g. setup.exe, EXCEL.EXE). [version] is either a friendly name
- *       (xp, xpsp3, xpsp2, xpsp1, xprtm, 2003, vista, 2000) or an explicit
+ *       (xp, xpsp3, xpsp2, xpsp1, xprtm, 2003, vista, win7, win8, win81, win10,
+ *       2000 -- the presets of include/exverpresets.h) or an explicit
  *       "major.minor.build.servicepack" (e.g. 5.1.2600.3). Defaults to xpsp3.
  *       /product P restricts the entry to an image whose version resource
  *       gives that product version (stored as "<version> product=P"), so a
@@ -375,39 +376,38 @@ static void FormatPresetVersion(const EX_VER_PRESET *p, WCHAR *stored)
  */
 static BOOL ResolveVersion(const WCHAR *arg, WCHAR *stored, DWORD storedChars)
 {
-    const char *token;
-    int i;
+    /* What people call the presets besides their own names. */
+    static const struct { const char *alias, *token; } kAliases[] = {
+        { "xp", "xpsp3" },        { "winxpsp3", "xpsp3" }, { "winxpsp2", "xpsp2" }, { "winxpsp1", "xpsp1" },
+        { "winxp", "xprtm" },     { "srv2003", "2003" },   { "win2003", "2003" },   { "winvista", "vista" },
+        { "7", "win7" },          { "8", "win8" },         { "8.1", "win81" },      { "win8.1", "win81" },
+        { "10", "win10" },        { "win2000", "2000" }
+    };
+    int preset = EX_VER_PRESET_DEFAULT, i;
 
-    /* Known friendly names/aliases are matched FIRST, so a bare token that also
-       looks numeric ("2003", "2000") resolves to its version rather than being
-       mistaken for an explicit version number. A genuine explicit version always
-       contains dots (e.g. 5.1.2600.3) and so is never a preset token. */
-    if (arg == NULL)
-        token = kExVerPresets[EX_VER_PRESET_DEFAULT].token;
-    else if (WEqualAsciiI(arg, "xp")    || WEqualAsciiI(arg, "xpsp3") ||
-             WEqualAsciiI(arg, "winxpsp3"))                       token = "xpsp3";
-    else if (WEqualAsciiI(arg, "xpsp2") || WEqualAsciiI(arg, "winxpsp2")) token = "xpsp2";
-    else if (WEqualAsciiI(arg, "xpsp1") || WEqualAsciiI(arg, "winxpsp1")) token = "xpsp1";
-    else if (WEqualAsciiI(arg, "xprtm") || WEqualAsciiI(arg, "winxp"))    token = "xprtm";
-    else if (WEqualAsciiI(arg, "2003")  || WEqualAsciiI(arg, "srv2003"))  token = "2003";
-    else if (WEqualAsciiI(arg, "vista"))                                  token = "vista";
-    else if (WEqualAsciiI(arg, "2000")  || WEqualAsciiI(arg, "win2000"))  token = "2000";
-    else if (LooksNumeric(arg)) {                /* an explicit dotted version  */
-        if (WLen(arg) < storedChars) { WCopy(stored, arg); return TRUE; }
-        return FALSE;                            /* numeric version too long   */
-    }
-    else return FALSE;
-
-    /* Resolve the token to concrete numbers via the shared table. storedChars
-       is always ample for a version string (< 16 chars), but keep the guard. */
-    if (storedChars < 16) return FALSE;
-    for (i = 0; i < EX_VER_PRESET_COUNT; i++) {
-        if (AsciiEqual(token, kExVerPresets[i].token)) {
-            FormatPresetVersion(&kExVerPresets[i], stored);
-            return TRUE;
+    /* Friendly names are matched FIRST, so a bare token that also looks numeric
+       ("2003", "2000") resolves to its version rather than being mistaken for an
+       explicit version number (which has at least the numbers of a version with
+       its dots, 5.1.2600.3). */
+    if (arg != NULL) {
+        for (preset = 0; preset < EX_VER_PRESET_COUNT; preset++)
+            if (WEqualAsciiI(arg, kExVerPresets[preset].token)) break;
+        for (i = 0; preset == EX_VER_PRESET_COUNT && i < (int)(sizeof(kAliases) / sizeof(kAliases[0])); i++) {
+            if (!WEqualAsciiI(arg, kAliases[i].alias)) continue;
+            for (preset = 0; preset < EX_VER_PRESET_COUNT; preset++)
+                if (AsciiEqual(kAliases[i].token, kExVerPresets[preset].token)) break;
         }
     }
-    return FALSE;
+    if (preset < EX_VER_PRESET_COUNT) {
+        /* storedChars is always ample for a version string (15 characters at
+           most), but keep the guard. */
+        if (storedChars < 16) return FALSE;
+        FormatPresetVersion(&kExVerPresets[preset], stored);
+        return TRUE;
+    }
+    if (!LooksNumeric(arg) || WLen(arg) >= storedChars) return FALSE;
+    WCopy(stored, arg);                          /* an explicit dotted version */
+    return TRUE;
 }
 
 /*===========================================================================

@@ -13,13 +13,14 @@ set -e
 cd "$(dirname "$0")"
 INC=../include
 GUIDIR=../modules/exspoofgui
+SPOOFDIR=../modules/exspoof
 
 # Freestanding, Pentium-baseline, no stack-arg probe (no __chkstk; every stack
-# frame here is well under one page). Both the include dir and the module dir
-# are on the header search path (resource.h lives with the sources).
+# frame here is well under one page). The include dir and the module dirs are on
+# the header search path (resource.h lives with the sources).
 CFLAGS="--target=i686-windows-msvc -march=i586 -c -Os -ffreestanding \
         -fno-stack-protector -fno-builtin -fms-extensions -mno-stack-arg-probe \
-        -Wall -I$INC -I$GUIDIR"
+        -Wall -I$INC -I$GUIDIR -I$SPOOFDIR"
 LDEXE="/machine:x86 /subsystem:windows,5.00 /osversion:5.00 /entry:start /nodefaultlib /Brepro"
 
 echo "== import libraries =="
@@ -27,24 +28,35 @@ for imp in kernel32 user32 advapi32 comdlg32; do
     llvm-dlltool -m i386 -k -d $imp.def -l $imp.lib
 done
 
-echo "== ExSpoof.exe (console launcher; kernel32 only, ntdll resolved at run time) =="
-clang $CFLAGS ../modules/exspoof/exspoof.c -o exspoof.obj
+# Which Windows a program or a package needs (modules/exspoof): ExSpoof.exe acts by
+# it, ExSpoofGui.exe shows it, and test/packageversiontest.c (PKGVER.EXE) asks it.
+echo "== what programs and packages need =="
+NEEDS="exspoof_needs exspoof_newerfunctions exspoof_package"
+for unit in $NEEDS; do
+    clang $CFLAGS "$SPOOFDIR/$unit.c" -o $unit.obj
+done
+NEEDS_OBJECTS=$(for unit in $NEEDS; do echo $unit.obj; done)
+
+echo "== ExSpoof.exe (console launcher; kernel32 only, ntdll and msi.dll resolved at run time) =="
+clang $CFLAGS "$SPOOFDIR/exspoof.c" -o exspoof.obj
+clang $CFLAGS "$SPOOFDIR/exspoof_choice.c" -o exspoof_choice.obj
 lld-link /machine:x86 /subsystem:console,5.00 /osversion:5.00 /entry:start /nodefaultlib /Brepro \
-         exspoof.obj kernel32.lib /out:ExSpoof.exe
+         exspoof.obj exspoof_choice.obj $NEEDS_OBJECTS kernel32.lib /out:ExSpoof.exe
 python3 ../tools/fix_w2k_bss.py    ExSpoof.exe
 python3 ../tools/fix_forwarders.py ExSpoof.exe
 
-echo "== compile exspoofgui.c, exspoofgui_package.c =="
-clang $CFLAGS "$GUIDIR/exspoofgui.c" -o exspoofgui.obj
-# exspoofgui_package.c asks a Windows Installer package which Windows it is for
-# (test/packageversiontest.c, PKGVER.EXE, asks the same unit).
-clang $CFLAGS "$GUIDIR/exspoofgui_package.c" -o exspoofgui_package.obj
+echo "== ExSpoofGui.exe =="
+GUI="exspoofgui exspoofgui_common exspoofgui_launch exspoofgui_newer exspoofgui_refusal exspoofgui_tree exspoofgui_watch"
+for unit in $GUI; do
+    clang $CFLAGS "$GUIDIR/$unit.c" -o $unit.obj
+done
+GUI_OBJECTS=$(for unit in $GUI; do echo $unit.obj; done)
 
 echo "== compile dialog resources (llvm-rc) =="
 llvm-rc /I "$GUIDIR" /FO exspoofgui.res "$GUIDIR/exspoofgui.rc"
 
 echo "== link ExSpoofGui.exe =="
-lld-link $LDEXE exspoofgui.obj exspoofgui_package.obj exspoofgui.res \
+lld-link $LDEXE $GUI_OBJECTS $NEEDS_OBJECTS exspoofgui.res \
          user32.lib comdlg32.lib kernel32.lib advapi32.lib /out:ExSpoofGui.exe
 
 echo "== apply Windows 2000 loader fix-ups =="

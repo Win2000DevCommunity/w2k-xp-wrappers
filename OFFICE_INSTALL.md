@@ -335,8 +335,8 @@ in place, and why each matters:
 `cmd` fails with `ERROR_BAD_EXE_FORMAT (193)` because the launcher's own version gate rejects
 the 5.1 child, and ExCompat then never gets to touch it.
 
-**With ExWrapper installed by its setup, that is one step:** choose `<SRC>\OFF\setup.exe` in ExSpoofGui
-and press Go, or
+**With ExWrapper installed by its setup, that is one step:** right-click `<SRC>\OFF\setup.exe` and choose
+**"Run as newer NT"** (README, "Run as newer NT"), or choose it in ExSpoofGui and press Go, or
 
 ```bat
 "%ProgramFiles%\ExWrapper\ExSpoof.exe" <SRC>\OFF\setup.exe
@@ -344,7 +344,7 @@ and press Go, or
 
 Everything else is there: the entries for `ose.exe` and `osppsvc.exe`, the resident, and Windows
 Installer, which tells every package what setup.exe sees. Checked on 2026-12-31 on a new Windows 2000 with
-nothing but ExWrapper (with `/config OIC.XML`): 0, all 18 packages installed for Windows XP SP3. The
+nothing but ExWrapper (with `/config OIC.XML`), by ExSpoof and by "Run as newer NT": 0, all 18 packages installed for Windows XP SP3. The
 block below is what a machine needs whose files were put there by hand, and does no harm on others.
 
 ```bat

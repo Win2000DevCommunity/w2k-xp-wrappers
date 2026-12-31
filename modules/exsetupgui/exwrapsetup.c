@@ -64,6 +64,9 @@
       ExWerFault (a tool) as the AeDebug debugger, the debugger that was set
       before recorded and handed every crash on (Section 10i).
     * Start Menu shortcuts: the spoofer (ExSpoofGui) and an uninstall entry.
+    * "Run as newer NT" in Windows Explorer's menu for programs and Windows
+      Installer packages: ExSpoofGui, which finds out which Windows the program
+      needs (Section 10s).
     * Add/Remove Programs registration, so it appears and uninstalls normally.
 
   ONE BINARY, THREE ROLES
@@ -298,6 +301,7 @@ typedef struct IPersistFile { IPersistFileVtbl *lpVtbl; } IPersistFile;
 /* Registry. */
 #define HKEY_LOCAL_MACHINE    ((HKEY)(ULONG_PTR)0x80000002u)
 #define HKEY_CURRENT_USER     ((HKEY)(ULONG_PTR)0x80000001u)
+#define HKEY_USERS            ((HKEY)(ULONG_PTR)0x80000003u)
 #define KEY_QUERY_VALUE       0x00000001u
 #define KEY_ENUMERATE_SUB_KEYS 0x00000008u
 #define KEY_SET_VALUE         0x00000002u
@@ -9291,6 +9295,139 @@ static DWORD FollowWindows(BOOL tell)
 }
 
 /*===========================================================================
+  Section 10s -- "Run as newer NT" in the menu of Windows Explorer.
+
+  A right click on a program, a Windows Installer package or a patch shows the
+  entry. It starts the file by ExSpoofGui /newer, which finds out which Windows
+  the program needs (modules/exspoofgui/exspoofgui_newer.c): the user need not
+  know whether that is Windows XP, Vista or a still newer one, and need not open
+  ExSpoof first.
+
+  Windows Explorer takes the entries of the menu from the registry: subkeys of
+  "shell" in the key of the file's type. Which type that is the key of the
+  extension says ("exefile", "Msi.Package", "Msi.Patch" -- asked, for another
+  program may have changed it).
+      HKEY_LOCAL_MACHINE\SOFTWARE\Classes\<type>\shell\ExWrapperNewerNT
+          (default)         = the entry's text, in the language of Windows
+          command (default) = "<ExWrapper>\ExSpoofGui.exe" /newer "%1" %*
+  "%1" is the file's path and "%*" the arguments a shortcut has: a shortcut to a
+  program has the program's menu, in the Start Menu, too. What a double click
+  does is not changed: that is the type's "open".
+
+  (The text is written here and not named as a resource, "@file,-number":
+  Windows 2000's shell32 has no MUIVerb. An installation over an earlier one
+  writes it again.)
+
+  The record says for which types the entries were made (NewerNtTypeCount,
+  NewerNtType<i>); the uninstall takes them away, and with them what the users
+  that are logged on have agreed to for their programs
+      HKEY_CURRENT_USER\Software\ExWrapper\NewerNT.
+===========================================================================*/
+static const char *const kNewerNtExtensions[] = { ".exe", ".msi", ".msp" };
+#define NEWER_NT_TYPE_COUNT  ((int)(sizeof(kNewerNtExtensions) / sizeof(kNewerNtExtensions[0])))
+static const WCHAR kClassesKey[]       = L"SOFTWARE\\Classes\\";
+static const WCHAR kNewerNtMenuEntry[] = L"\\shell\\ExWrapperNewerNT";
+static const WCHAR kUserSettingsKey[]  = L"\\Software\\ExWrapper";
+
+/* The type of the files with an extension; FALSE when Windows has none. */
+static BOOL FileTypeOf(const char *extension, WCHAR type[128])
+{
+    WCHAR keyPath[64];
+    ULONG p = 0;
+    HKEY  key;
+    DWORD valueType = 0, bytes = 127 * sizeof(WCHAR);
+    LONG  status;
+
+    type[0] = 0;
+    WAppend(keyPath, &p, kClassesKey);
+    WAppendAscii(keyPath, &p, extension);
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, keyPath, 0, KEY_READ, &key) != ERROR_SUCCESS) return FALSE;
+    status = RegQueryValueExW(key, 0, 0, &valueType, (BYTE *)type, &bytes);
+    RegCloseKey(key);
+    type[status == ERROR_SUCCESS && valueType == REG_SZ ? bytes / sizeof(WCHAR) : 0] = 0;
+    return type[0] != 0;
+}
+
+/* The path of the entry's key for a type, below HKEY_LOCAL_MACHINE. */
+static ULONG NewerNtEntryPath(const WCHAR *type, WCHAR keyPath[260])
+{
+    ULONG p = 0;
+    WAppend(keyPath, &p, kClassesKey);
+    WAppend(keyPath, &p, type);
+    WAppend(keyPath, &p, kNewerNtMenuEntry);
+    return p;
+}
+
+static BOOL AddNewerNtEntry(const WCHAR *type)
+{
+    static WCHAR command[600], program[520];
+    WCHAR keyPath[260];
+    ULONG p = 0, length = NewerNtEntryPath(type, keyPath);
+    HKEY  key;
+
+    if (!OpenHklmWrite(keyPath, &key)) return FALSE;
+    RegSetSz(key, 0, ExLangGet(EX_STR_MENU_NEWER_NT));
+    RegCloseKey(key);
+
+    PathJoin(program, g_installDir, L"ExSpoofGui.exe");
+    command[p++] = L'"'; WAppend(command, &p, program); command[p++] = L'"';
+    WAppendAscii(command, &p, " /newer \"%1\" %*");
+    WAppendAscii(keyPath, &length, "\\command");
+    if (!OpenHklmWrite(keyPath, &key)) return FALSE;
+    RegSetSz(key, 0, command);
+    RegCloseKey(key);
+    return TRUE;
+}
+
+/* Take the entries away again that the record names. */
+static void RemoveNewerNtEntries(void)
+{
+    int count = (int)RegGetExWrapperDword(L"NewerNtTypeCount"), i;
+
+    for (i = 0; i < count; i++) {
+        WCHAR name[32], type[128], keyPath[260];
+        ULONG p = 0;
+        WAppendAscii(name, &p, "NewerNtType"); WAppendUInt(name, &p, (unsigned)i);
+        if (!RegGetExWrapperSz(name, type, 128) || type[0] == 0) continue;
+        NewerNtEntryPath(type, keyPath);
+        RegDeleteKeyTree(HKEY_LOCAL_MACHINE, keyPath);
+    }
+}
+
+static void InstallNewerNtEntries(HKEY record)
+{
+    WCHAR type[128];
+    int   count = 0, i;
+    BOOL  ok = TRUE;
+
+    RemoveNewerNtEntries();                                /* of an earlier installation, wherever they were */
+    for (i = 0; i < NEWER_NT_TYPE_COUNT; i++) {
+        if (!FileTypeOf(kNewerNtExtensions[i], type) || !AddNewerNtEntry(type)) { ok = FALSE; continue; }
+        if (record) RegRecordItem(record, "NewerNtType", count, type);
+        count++;
+    }
+    if (record) RegSetDword(record, L"NewerNtTypeCount", (DWORD)count);
+    LogResult(EX_STR_MENU_NEWER_NT, ok);
+}
+
+/* Uninstall: the entries, and what the users that are logged on have agreed to. */
+static void RemoveNewerNt(void)
+{
+    WCHAR user[200];
+    DWORD index, length;
+    ULONG p;
+
+    RemoveNewerNtEntries();
+    for (index = 0; ; index++) {
+        length = 150;
+        if (RegEnumKeyExW(HKEY_USERS, index, user, &length, 0, 0, 0, 0) != ERROR_SUCCESS) break;
+        p = length;
+        WAppend(user, &p, kUserSettingsKey);
+        RegDeleteKeyTree(HKEY_USERS, user);
+    }
+}
+
+/*===========================================================================
   Section 11 -- the install sequence.
 ===========================================================================*/
 /* The progress bar's steps: one ProgressStep() each in DoInstall. */
@@ -9622,6 +9759,7 @@ static void DoInstall(void)
         }
         LogResult(EX_STR_V_SHORTCUT, ok1 && ok2);
     }
+    InstallNewerNtEntries(rec);                            /* Section 10s */
     ProgressStep();
 
     /* ---- Step 8: Add/Remove Programs registration + verify summary ---- */
@@ -10066,6 +10204,7 @@ static void DoUninstall(void)
         PathJoin(lnk, group, L"ExSpoof.lnk");             DeleteFileW(lnk);
         PathJoin(lnk, group, L"Uninstall ExWrapper.lnk"); DeleteFileW(lnk);
     }
+    RemoveNewerNt();                                       /* Section 10s */
     RunTool(L"ExCompatCfg.exe", L"/disable", 30000);
     RunTool(L"ExSvcHost.exe", L"/uninstall", 30000);
     RemoveXpWmiClasses();                                  /* Section 10p */

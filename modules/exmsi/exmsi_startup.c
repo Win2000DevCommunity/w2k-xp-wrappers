@@ -19,6 +19,7 @@
 #include "exlayers.h"
 
 __declspec(dllimport) HMODULE WINAPI GetModuleHandleW(LPCWSTR name);
+__declspec(dllimport) HMODULE WINAPI LoadLibraryW(LPCWSTR path);
 __declspec(dllimport) FARPROC WINAPI GetProcAddress(HMODULE module, LPCSTR name);
 __declspec(dllimport) LPWSTR  WINAPI GetCommandLineW(void);
 __declspec(dllimport) UINT    WINAPI GetSystemDirectoryW(LPWSTR path, UINT capacity);
@@ -68,6 +69,36 @@ static FARPROC WINAPI ExmGetProcAddress(HMODULE module, LPCSTR name)
     return replacement != NULL ? replacement : GetProcAddress(module, name);
 }
 
+/*
+ * Stands in for LoadLibraryW in msi.dll. The database of application
+ * compatibility is SDBAPIU.DLL's on Windows 2000 and APPHELP.DLL's on Windows
+ * XP, where the functions have the same names. msi.dll goes by the version it
+ * sees: in a program that was given Windows XP it asks for a library that is
+ * not there, <system directory>\APPHELP. It gets the one that is.
+ */
+static HMODULE WINAPI ExmLoadLibraryW(LPCWSTR path)
+{
+    static const char kWindowsXp[] = "apphelp", kWindows2000[] = "sdbapiu";        /* (of one length) */
+    HMODULE library = LoadLibraryW(path);
+    WCHAR   other[MAX_PATH];
+    ULONG   length, name = 0, i;
+
+    if (library != NULL || path == NULL) return library;
+    for (length = 0; path[length] != 0; length++) {
+        if (length + 1 >= MAX_PATH) return NULL;
+        other[length] = path[length];
+        if (path[length] == '\\') name = length + 1;
+    }
+    other[length] = 0;
+    for (i = 0; kWindowsXp[i] != 0; i++) {
+        WCHAR letter = other[name + i];
+        if (letter >= 'A' && letter <= 'Z') letter = (WCHAR)(letter - 'A' + 'a');
+        if (letter != (WCHAR)kWindowsXp[i]) return NULL;
+        other[name + i] = (WCHAR)kWindows2000[i];
+    }
+    return other[name + i] == 0 || other[name + i] == '.' ? LoadLibraryW(other) : NULL;
+}
+
 /* Whether one of the program's arguments is "/option" or "-option", in either
    case. */
 static BOOL ExmHasOption(const WCHAR *commandLine, const char *option)
@@ -108,6 +139,7 @@ void WINAPI ExMsiEngineStartup(HMODULE installerEngine)
         { "KERNEL32.dll", "CreateThread",         (PVOID)ExmCreateThread },
         { "KERNEL32.dll", "CreateProcessW",       (PVOID)ExmCreateProcessW },
         { "ADVAPI32.dll", "CreateProcessAsUserW", (PVOID)ExmCreateProcessAsUserW },
+        { "KERNEL32.dll", "LoadLibraryW",         (PVOID)ExmLoadLibraryW },
         { "KERNEL32.dll", "GetProcAddress",       (PVOID)ExmGetProcAddress }
     };
     PVOID *slot = ExCoreFindImportSlot(installerEngine, imports[0].Library, imports[0].Function), original;

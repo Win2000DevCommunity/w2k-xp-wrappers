@@ -104,8 +104,10 @@ GetLocaleInfoW@16
 DeleteFileW@4
 CreateDirectoryW@8
 GetFileAttributesW@4
+GetFileAttributesExW@12
 CreateFileW@28
 SetFileAttributesW@8
+SetFileTime@16
 ReadFile@20
 QueryPerformanceCounter@4
 QueryPerformanceFrequency@4

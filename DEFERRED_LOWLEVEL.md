@@ -5482,8 +5482,8 @@ version that is removed by an upgrade is told its own Windows. The note of a pro
 Windows in the middle (ForceReboot) is recognised by the command with which Windows Installer goes on.
 
 **Nobody has chosen, and the package refuses.** A package for Windows XP that is opened in Windows Explorer is asked beforehand: its launch conditions
-are evaluated for the Windows that runs and, when one of them is false, for those ExSpoofGui offers, from Windows 2000 to Windows 7; the first that none of
-them refuses is told (`exmsi_analysis.c`). Properties that nobody can know yet, like the result of a search, are "unknown", and unknown spreads as in
+are evaluated for the Windows that runs and, when one of them is false, for those ExSpoofGui offers, from Windows 2000 to Windows Vista (a newer one is for the
+user to ask for, B54); the first that none of them refuses is told (`exmsi_analysis.c`). Properties that nobody can know yet, like the result of a search, are "unknown", and unknown spreads as in
 logic (`exmsi_condition.c`): only what is false whatever they will be counts. The evaluator is a transcript of Windows Installer's rules (CMsiParser::Lex
 and ::Evaluate) -- 64-bit numbers, a text in quotation marks never a number, texts compared by lstrcmpW -- and says the same as
 `MsiEvaluateCondition` about 20094 conditions.
@@ -5492,7 +5492,7 @@ and ::Evaluate) -- 64-bit numbers, a text in quotation marks never a number, tex
 installs it for the Windows that was chosen.
 
 **Where.** ExKernel starts ExMsi's part in every program that loads msi.dll (`exkernel_moduleparts.c`): the service, msiexec.exe, setup programs, Add/Remove
-Programs -- which runs the dialogs of "Change" in its own process. Four imports of msi.dll are redirected in memory, its file is not
+Programs -- which runs the dialogs of "Change" in its own process. Five imports of msi.dll are redirected in memory, its file is not
 touched. Setup takes back the entry `msiexec.exe` = 5.1.2600.3 it used to make; an entry with another version is somebody's choice and stays.
 
 **What .NET programs in such an installation need.** The .NET Framework 3.0 stopped with 1603 at first: ServiceModelReg.exe, an EXE custom action, saw Windows XP now
@@ -5511,14 +5511,75 @@ package is told is right). A setup program that is a COM server (InstallShield's
 descend from the setup, on Windows XP as well; its packages are recognised by their conditions. A package that asks for Windows XP
 in a DLL of its own, not in a condition, is told Windows 2000 unless Windows XP is chosen for it.
 
-**Tested.** `test/packageversiontest.c` (PKGVER, 296 checks) with seven packages made for this: installed, repaired, changed with dialogs in msiexec.exe and in the
+**Tested.** `test/packageversiontest.c` (PKGVER, 476 checks since B54) with eight packages made for this: installed, repaired, changed with dialogs in msiexec.exe and in the
 program itself, upgraded, removed; by programs with a layer, a remembered one, ExSpoof.exe, two at the same time, and by nobody in particular; a
-package that restarts Windows in the middle (9 checks). The same on two processors. On the build host `exmsi_transform_hosttest.py` (978), `exmsi_condition_hosttest.py`
-(192). Real setups on machines that had got nothing but ExWrapper, with Windows XP for the setup program alone
+package that restarts Windows in the middle (9 checks). The same on two processors. On the build host `exmsi_transform_hosttest.py` (1100), `exmsi_condition_hosttest.py`
+(201). Real setups on machines that had got nothing but ExWrapper, with Windows XP for the setup program alone
 (ExSpoof.exe): the .NET Framework 2.0 SP1 (that one without) and 3.0, both 0; Office 2010 Professional Plus, 0 after twelve minutes,
 each of its 18 packages noted as 5.1.2600.3. The same Office repaired: 3010 (done, a restart is due), all 18 packages without
 an error; and with the notes deleted, as on a machine whose Office an ExWrapper from before 2026-12-31 has installed: components
 taken away (3010) and added again (0) with "Change" of Add/Remove Programs, every package told Windows XP SP3 again.
+
+### B54. Some programs need Windows XP, some Windows Vista, and the user had to know which -- DONE: "Run as newer NT", a right click (ExSpoof, ExSpoofGui, ExCompat, ExMsi, the installer, `test/newernttest.c`), 2026-12-31
+
+**What was missing.** ExSpoofGui showed the version in a program's header and proposed Windows XP SP3. Which Windows a setup wants that was linked for Windows NT 4.0 and
+asks for the version itself, or a program of MinGW's that says "4.0" and calls Vista's functions, the user had to find out by trying. Now he
+right-clicks the program, the package or a shortcut to it and chooses **Run as newer NT**; the choice is ExSpoof's.
+
+**The oldest Windows that is enough is the best one.** A program that hears of a newer Windows than it needs uses what only that one has, and little of that is
+here. So nothing gets Windows 10 "to be safe". The least is Windows XP SP3, which ExWrapper stands in for: whoever asks for a newer NT does not mean
+Windows 2000, whatever the file says.
+
+**What the file says** (`exspoof_choice.c`):
+- a program (`exspoof_needs.c`): the subsystem version of its header, which Windows itself goes by; what it imports; and the same of the
+  libraries in its own folder that it loads, as Windows' loader looks for them. Delay-loaded imports do not count -- a program can do without them --,
+  and a library that lies beside the program does not count as Windows' (a program may bring a `dxgi.dll` of its own).
+  The names are held against `exspoof_newerfunctions.c`: 2941 functions of 42 libraries, 84 libraries, and the Windows that brought
+  each. `tools/newer_windows_functions.py` makes it from Microsoft's metadata of the Win32 API and puts two kinds of mistakes in it right: functions
+  Windows XP SP3's DLLs export although they are documented for Vista, and ones documented for later than they came (`inet_pton`: "Windows 8.1"; Vista's
+  ws2_32 exports it). Only names and numbers are in the table. The files are read block by block and not mapped, every offset checked: a damaged file, or a bad
+  sector of a CD, is an answer and not a crash.
+- a package (`exspoof_package.c`): the oldest Windows that none of its launch conditions refuses, read through Windows Installer's own functions.
+
+**What no file says, the program does.** A setup that asks GetVersionEx shows a message and ends. ExSpoofGui, which has started it, goes on looking at it without a window
+(`exspoofgui_watch.c`): the processes it has started, also through others and after it has ended (`exspoofgui_tree.c`: by number *and* time, for Windows gives a
+number to another process soon); the message boxes these show, read with GetWindowText, which takes what Windows keeps of each window and asks the program nothing. The text is
+searched for the names and numbers of Windows, the same in every language (`exspoofgui_refusal.c`). When the process with the message and all it descends from end within
+8 seconds after it, the program has refused, and the user is asked whether to start it again with the next Windows. Why ask: only he knows whether the program
+has done what he wanted, and whether it may run twice. The answer is noted for the file by path, size and time (`HKEY_CURRENT_USER\Software\ExWrapper\NewerNT`); a new version of the
+setup under the same name begins from the start.
+
+**What the program starts.** The word NEWERNT beside the layer in `__COMPAT_LAYER` ("WINXPSP3 NEWERNT") says that this was asked for (`include/exlayers.h`). ExCompat goes by it
+in every program of the run: one made for a newer Windows than the layer's sees that one and hands that on; the launch gate is open for them, in `cmd.exe` for a batch file, too.
+Without the word an inherited layer counts whatever a program was made for, as on every Windows. ExMsi reads the word in the program that asks for an installation: a package that refuses what the
+program sees is told what it takes, up to Windows 10; without the word none newer than Vista is told unasked.
+
+**What is remembered for a name does not count for such a run.** An entry of ExCompat's for `setup.exe` is about one of many programs of that name. ExSpoof leaves a sign for the very process it has given a
+version, a named event (`include/exgiven.h`); ExCompat, a moment later in that process, then leaves it alone. (Before, an entry won over
+ExSpoof's `/osver`.) Of the programs further down an entry counts when it names a newer Windows than the run's.
+
+**Windows 7 to 10** are new among the presets (`include/exverpresets.h`), with the layers of the same names. Windows Installer on Windows 10 does not tell a package 1000 but 603, and
+9600 instead of the build (its own compatibility rule): ExMsi does the same.
+
+**The entry in the menu** is a static verb of Windows 2000's shell, `HKLM\SOFTWARE\Classes\<type>\shell\...`, in the class each of `.exe`, `.msi` and `.msp` names on the machine, its text in the language of the running Windows
+(15 languages); a shortcut's menu has the verbs of what it points to (not a shortcut of Windows Installer's, which has "Open" alone in Windows 2000). Setup records what it made (installer Section 10s) and the uninstall takes away just that, with the users' notes.
+
+**Found on the way.**
+- msi.dll 4.5 asks APPHELP.DLL for a package's transform in a program that sees Windows XP or later, and SDBAPIU.DLL otherwise. Windows 2000 has no APPHELP.DLL: packages with dialogs in a program that was given
+  Windows XP got no transform -- none was needed until a package could be told another Windows than the program. ExMsi answers for both (a fifth import of msi.dll).
+- A package's dialogs run in the program, but the server of their custom actions is started by the service, with the environment the program sends. The service
+  put the layer of what the program sees over the one of what its package was told. Now what such a program has sent stays (`exmsi_process.c`).
+- ExSpoofGui's labels were cut off in most languages and drawn in "MS Sans Serif", which has the letters of the system's code page alone; its first text was English everywhere. The window is laid out anew, in "MS Shell Dlg",
+  from right to left in Arabic, and fits on a screen of 640x480.
+
+**Known limits.** Only what a program is told of the version changes. One that imports a function of Vista's that ExWrapper does not have ends with Windows' own "Entry Point Not Found" (kernel32: 59 of Vista's 293
+newer functions are here, the locks, condition variables, one-time initialization, named locales, restart and recovery among them; GetTickCount64 is not) -- OPEN. A refusal in a window of another kind than a message box -- Delphi's labels, which are no windows, a web page --, or by a
+COM server that Windows starts (InstallShield's IDriver.exe) is not seen; ExSpoofGui lets the user choose then.
+
+**Tested.** `test/newernttest.c` (NEWERNT, 100 checks; the same when it is itself run as newer NT): programs for each Windows from NT 4.0 to 10; children, windowless ones, a batch file; refusals once, twice, in French, by an unpacked program whose parent waits or
+does not; messages that are none; a 64-bit and a damaged file; the menu's entries, one used through the shell; remembered programs. PKGVER as above. On the build host `exspoof_needs_hosttest.py` (84, one of them real programs -- Chrome 49, Mypal, Supermium, Steam, Office 2010
+and their libraries -- read a second time with pefile), `exspoofgui_refusal_hosttest.py` (262, Inno Setup's message in 32 languages among them), `exspoofgui_tree_hosttest.py` (24), `exlayers_hosttest.py` (321), `imageversion_hosttest.py` (108). Office 2010 Professional Plus on a machine with nothing but ExWrapper, by
+"Run as newer NT" alone: 0, each of its 18 packages noted as 5.1.2600.3.
 
 ## C. Implementable, but data- or UI-heavy (scheduled after the pure functions)
 

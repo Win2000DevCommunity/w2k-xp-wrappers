@@ -87,6 +87,17 @@ def main():
         (None,                    "flags=-- layer=-"),
         ("   ",                   "flags=-- layer=-"),
         ("!#",                    "flags=!# layer=-"),
+        # ExWrapper's own name, "every program the Windows it needs".
+        ("WINXPSP3 NEWERNT",      "flags=-- layer=WINXPSP3 newer"),
+        ("newernt  VISTASP2 ",    "flags=-- layer=VISTASP2 newer"),
+        ("#WINXPSP3 256COLOR NEWERNT WIN2000", "flags=-# layer=WINXPSP3 newer"),
+        ("NEWERNT",               "flags=-- layer=- newer"),
+        ("WINXPSP3 NEWERNTX XNEWERNT NEWER", "flags=-- layer=WINXPSP3"),
+        ("WIN10",                 "flags=-- layer=WIN10"),
+        ("WIN81RTM",              "flags=-- layer=WIN81RTM"),
+        ("WIN8RTM",               "flags=-- layer=WIN8RTM"),
+        ("WIN7RTM DISABLEDWM",    "flags=-- layer=WIN7RTM"),       # as Windows 8 writes it
+        ("WINSRV03SP2",           "flags=-- layer=WINSRV03SP2"),
     ]
     for text, expected in cases:
         answer = read(text)
@@ -102,9 +113,12 @@ def main():
     versions = [
         ((5, 1, 2600, 3), "WINXPSP3"), ((5, 1, 2600, 2), "WINXPSP2"), ((5, 1, 2600, 1), "WINXPSP1"),
         ((5, 1, 2600, 0), "WINXP"), ((5, 2, 3790, 0), "WINSRV03"), ((5, 2, 3790, 1), "WINSRV03SP1"),
+        ((5, 2, 3790, 2), "WINSRV03SP2"),
         ((6, 0, 6000, 0), "VISTARTM"), ((6, 0, 6001, 1), "VISTASP1"), ((6, 0, 6002, 2), "VISTASP2"),
+        ((6, 1, 7600, 0), "WIN7RTM"), ((6, 1, 7601, 1), "WIN7SP1"), ((6, 2, 9200, 0), "WIN8RTM"),
+        ((6, 3, 9600, 0), "WIN81RTM"), ((10, 0, 19045, 0), "WIN10"),
         ((5, 0, 2195, 4), "WIN2000"), ((4, 0, 1381, 5), "NT4SP5"),
-        ((6, 1, 7600, 0), "-"), ((5, 1, 2600, 4), "-"), ((5, 1, 2601, 3), "-"), ((0, 0, 0, 0), "-"),
+        ((6, 4, 9841, 0), "-"), ((5, 1, 2600, 4), "-"), ((5, 1, 2601, 3), "-"), ((0, 0, 0, 0), "-"),
     ]
     for (major, minor, build, sp), expected in versions:
         answer = driver.call("version", str(major), str(minor), str(build), str(sp))
@@ -122,6 +136,21 @@ def main():
         if name != "-":
             check(read(name) == "flags=-- layer=" + name, "preset %s's layer %s reads back" % (token, name))
 
+    # ---- "every program the Windows it needs": an inherited layer, and the
+    #      Windows a program's file header names ----------------------------------
+    for inherited, header, expected in [
+            ("WINXPSP3", (4, 0), "WINXPSP3"), ("WINXPSP3", (5, 0), "WINXPSP3"), ("WINXPSP3", (5, 1), "WINXPSP3"),
+            ("WINXPSP2", (5, 1), "WINXPSP2"),                      # the same Windows: nothing newer about it
+            ("WINXPSP3", (5, 2), "WINSRV03SP2"), ("WINXPSP3", (6, 0), "VISTASP2"), ("WINXPSP3", (6, 1), "WIN7SP1"),
+            ("WINXPSP3", (6, 2), "WIN8RTM"), ("WINXPSP3", (6, 3), "WIN81RTM"), ("WINXPSP3", (10, 0), "WIN10"),
+            ("WINXPSP3", (6, 4), "WIN10"), ("WINXPSP3", (11, 0), "WIN10"), ("WINXPSP3", (99, 99), "WIN10"),
+            ("VISTASP2", (5, 1), "VISTASP2"), ("VISTASP2", (6, 0), "VISTASP2"), ("VISTASP2", (6, 1), "WIN7SP1"),
+            ("WIN10", (6, 0), "WIN10"), ("WIN10", (12, 0), "WIN10"), ("WIN2000", (5, 1), "WINXPSP3"),
+            ("NT4SP5", (5, 0), "WIN2000"), ("-", (6, 0), "-")]:
+        answer = driver.call("program", inherited, str(header[0]), str(header[1]))
+        check(answer == expected, "program made for %d.%d inherits %s" % (header + (inherited,)),
+              "got %r expected %r" % (answer, expected))
+
     # ---- which inherited values a process keeps as they are -----------------
     for text, expected in [(None, "0"), ("WINXPSP3", "0"), ("!WINXPSP3", "1"), ("#!WINXPSP3", "1"),
                            ("##!WINXPSP3", "0"), ("!", "1"), ("#", "0"), (" !WINXPSP3", "1")]:
@@ -129,12 +158,16 @@ def main():
         check(answer == expected, "kept %r" % text, "got %r expected %r" % (answer, expected))
 
     # ---- the value a layered process writes for its children ----------------
-    for bang, hash_flag, layer, expected in [(0, 0, "WINXPSP3", "WINXPSP3 "), (1, 0, "WIN2000", "!WIN2000 "),
-                                             (0, 1, "WINXPSP3", "#WINXPSP3 "), (1, 1, "VISTASP2", "!#VISTASP2 "),
-                                             (0, 0, "-", "")]:
-        answer = unwide(driver.call("propagate", str(bang), str(hash_flag), layer))
-        check(answer == expected, "propagate %d %d %s" % (bang, hash_flag, layer),
+    for bang, hash_flag, layer, newer, expected in [
+            (0, 0, "WINXPSP3", 0, "WINXPSP3 "), (1, 0, "WIN2000", 0, "!WIN2000 "), (0, 1, "WINXPSP3", 0, "#WINXPSP3 "),
+            (1, 1, "VISTASP2", 0, "!#VISTASP2 "), (0, 0, "-", 0, ""),
+            (0, 0, "WINXPSP3", 1, "WINXPSP3 NEWERNT "), (0, 1, "WIN7SP1", 1, "#WIN7SP1 NEWERNT "), (0, 0, "-", 1, "")]:
+        answer = unwide(driver.call("propagate", str(bang), str(hash_flag), layer, str(newer)))
+        check(answer == expected, "propagate %d %d %s %d" % (bang, hash_flag, layer, newer),
               "got %r expected %r" % (answer, expected))
+        if newer and layer != "-":                                 # and a child reads the same out of it
+            check(read(answer) == "flags=-%s layer=%s newer" % ("#" if hash_flag else "-", layer),
+                  "propagate: %r reads back" % answer)
 
     # ---- a path in a directory (any depth, or directly) ------------------------
     def in_directory(path, directory, directly):
@@ -192,6 +225,11 @@ def main():
         (windows_program, "WIN2000", None,             "apply=0 write=0 remove=1 layer=-"),
         (windows_program, "#WIN2000", None,            "apply=1 write=1 remove=0 layer=WIN2000"),   # '#': applies
         ("C:\\WINNT\\LAYERDIR\\LAYERSUB.EXE", "WIN2000", None, "apply=1 write=1 remove=0 layer=WIN2000"),
+        (program, "WINXPSP3 NEWERNT ", None,           "apply=1 write=1 remove=0 layer=WINXPSP3 newer"),
+        (program, "WINXPSP3 NEWERNT ", "WIN2000",      "apply=1 write=1 remove=0 layer=WIN2000"),   # its own choice
+        (program, "NEWERNT", None,                     "apply=0 write=0 remove=0 layer=-"),         # nothing to begin with
+        (system_program, "WINXPSP3 NEWERNT ", None,    "apply=0 write=0 remove=1 layer=-"),
+        ("C:\\WINNT\\system32\\cmd.exe", "WINXPSP3 NEWERNT ", None, "apply=0 write=0 remove=0 layer=-"),
     ]
     # Windows Installer's program is part of the setup that started it: like
     # `program`, with an inherited layer and with a saved one.

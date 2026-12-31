@@ -6,14 +6,19 @@
   One command per line on stdin, one answer line on stdout. Wide strings
   travel as hex of their UTF-16LE bytes ("-" = empty / NULL as noted):
 
-    read HEX                 -> "flags=<!><#> layer=<name|->"  (flags "--" = none)
+    read HEX                 -> "flags=<!><#> layer=<name|->"  (flags "--" = none),
+                                and " newer" after it when NEWERNT is a name of it
     version MAJ MIN BUILD SP -> canonical layer name, or "-"
     kept HEX                 -> "1" / "0"   (HEX "-" = no inherited variable)
-    propagate BANG HASH NAME -> hex of the value a layered process writes
+    propagate BANG HASH NAME NEWER
+                             -> hex of the value a layered process writes
                                 (NAME "-" = no layer applied)
+    program NAME MAJ MIN     -> the layer ExLayerForProgram makes of an inherited
+                                one for a program made for MAJ.MIN
     indir PATH DIR DIRECTLY  -> "1" / "0"   (ExLayerPathIsInDirectory)
     decide PATH SYSDIR WINDIR INHERITED SAVED
-                             -> "apply=<0|1> write=<0|1> remove=<0|1> layer=<name|->"
+                             -> "apply=<0|1> write=<0|1> remove=<0|1> layer=<name|->",
+                                and " newer" when the program may see a newer one
                                 (INHERITED / SAVED "-" = none)
     cmd PATH SYSDIR          -> "1" / "0"   (ExLayerPathIsCommandProcessor)
     installer PATH SYSDIR    -> "1" / "0"   (ExLayerPathIsWindowsInstaller)
@@ -86,9 +91,9 @@ int main(void)
         if (strcmp(command, "read") == 0) {
             EX_LAYER_REQUEST request;
             ExLayerReadString(DecodeWide(a, g_wideA), &request);
-            printf("flags=%c%c layer=%s\n", request.databaseFixesOff ? '!' : '-',
+            printf("flags=%c%c layer=%s%s\n", request.databaseFixesOff ? '!' : '-',
                    request.systemPrograms ? '#' : '-',
-                   request.versionLayer ? request.versionLayer->name : "-");
+                   request.versionLayer ? request.versionLayer->name : "-", request.newerNt ? " newer" : "");
         } else if (strcmp(command, "version") == 0) {
             const EX_VERSION_LAYER *layer = ExLayerForVersion((unsigned)atoi(a), (unsigned)atoi(b),
                                                               (unsigned)atoi(c), (unsigned)atoi(d));
@@ -102,12 +107,20 @@ int main(void)
             int index;
             flags.databaseFixesOff = atoi(a);
             flags.systemPrograms   = atoi(b);
+            flags.newerNt          = atoi(d);
             flags.versionLayer     = NULL;
             for (index = 0; index < EX_VERSION_LAYER_COUNT; index++)
                 if (strcmp(kExVersionLayers[index].name, c) == 0) applied = &kExVersionLayers[index];
             ExLayerBuildPropagatedValue(&flags, applied, value, EX_LAYER_STRING_CAPACITY);
             PrintWideHex(value);
             printf("\n");
+        } else if (strcmp(command, "program") == 0) {
+            const EX_VERSION_LAYER *inherited = NULL, *layer;
+            int index;
+            for (index = 0; index < EX_VERSION_LAYER_COUNT; index++)
+                if (strcmp(kExVersionLayers[index].name, a) == 0) inherited = &kExVersionLayers[index];
+            layer = ExLayerForProgram(inherited, (unsigned)atoi(b), (unsigned)atoi(c));
+            printf("%s\n", layer ? layer->name : "-");
         } else if (strcmp(command, "indir") == 0) {
             printf("%d\n", ExLayerPathIsInDirectory(DecodeWide(a, g_wideA), DecodeWide(b, g_wideB),
                                                      atoi(c)) ? 1 : 0);
@@ -122,8 +135,9 @@ int main(void)
             } else {
                 ExLayerDecide(DecodeWide(t1, g_wideA), DecodeWide(t2, g_wideB), DecodeWide(t3, g_wideC),
                               DecodeWide(t4, inherited), DecodeWide(t5, saved), &outcome);
-                printf("apply=%d write=%d remove=%d layer=%s\n", outcome.applyVersion, outcome.writeVariable,
-                       outcome.removeVariable, outcome.layer ? outcome.layer->name : "-");
+                printf("apply=%d write=%d remove=%d layer=%s%s\n", outcome.applyVersion, outcome.writeVariable,
+                       outcome.removeVariable, outcome.layer ? outcome.layer->name : "-",
+                       outcome.mayBeNewer ? " newer" : "");
             }
         } else if (strcmp(command, "cmd") == 0) {
             printf("%d\n", ExLayerPathIsCommandProcessor(DecodeWide(a, g_wideA),

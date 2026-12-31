@@ -11,12 +11,18 @@
                        and registers/unregisters that resident.
 
   The GUI never re-implements their logic: every action simply runs the matching
-  tool. Its own, added value is the *intelligence* -- it reads the program the
-  user picked, works out which Windows it was built for, and pre-selects the
-  right spoof so that, for a typical XP-era program, the user only has to press
-  "Go". A Windows Installer package can be picked, too: it is asked for its
-  launch conditions (exspoofgui_package.c). The friendly-name <-> version-number table lives in the shared header
-  exverpresets.h, so the GUI and ExCompatCfg can never disagree.
+  tool. Its own, added value is the *intelligence*: it looks at the program the
+  user picked and says which Windows that needs (modules/exspoof/exspoof_needs.c;
+  a Windows Installer package is asked for its launch conditions,
+  exspoof_package.c). The first entry of its list is "the Windows it needs", so
+  the user only has to press "Go". The friendly-name <-> version-number table
+  lives in the shared header exverpresets.h, so the GUI and ExCompatCfg can never
+  disagree.
+
+  Started as
+      ExSpoofGui.exe /newer "program" [arguments]
+  it shows no window of its own and does what that first entry does. This is
+  "Run as newer NT" in Windows Explorer's menu (exspoofgui_newer.c).
 
   Design notes honouring the project rules:
     * No hardcoded paths. The helper tools are found next to this executable
@@ -35,7 +41,11 @@
 #include "excore.h"          /* basic Win32 scalar/handle types, WINAPI, ...   */
 #include "exlang.h"          /* OS-language-aware UI strings (all W2K locales)  */
 #include "exverpresets.h"    /* the shared version-preset table                */
-#include "exspoofgui_package.h" /* which Windows a package asks for            */
+#include "exspoof_needs.h"   /* which Windows a program needs ...              */
+#include "exspoof_package.h" /* ... and a package                              */
+#include "exspoofgui_common.h"
+#include "exspoofgui_launch.h"
+#include "exspoofgui_newer.h"
 #include "resource.h"        /* dialog + control identifiers                   */
 
 /*---------------------------------------------------------------------------
@@ -121,14 +131,17 @@ typedef struct {
 #define MB_ICONERROR         0x0010u
 #define MB_YESNO             0x0004u
 #define MB_ICONQUESTION      0x0020u
+#define MB_RIGHT             0x00080000u
+#define MB_RTLREADING        0x00100000u
 #define IDYES                6
+#define GWL_EXSTYLE          (-20)
+#define WS_EX_RIGHT          0x00001000u
+#define WS_EX_RTLREADING     0x00002000u
+#define WS_EX_LAYOUTRTL      0x00400000u
+#define RT_DIALOG            5u
 
-#define GENERIC_READ         0x80000000u
-#define FILE_SHARE_READ      0x00000001u
-#define OPEN_EXISTING        3u
 #define CREATE_NO_WINDOW     0x08000000u
 #define INFINITE             0xFFFFFFFFu
-#define INVALID_FILE_ATTRIBUTES 0xFFFFFFFFu
 #define OFN_HIDEREADONLY     0x00000004u
 #define OFN_PATHMUSTEXIST    0x00000800u
 #define OFN_FILEMUSTEXIST    0x00001000u
@@ -140,7 +153,8 @@ typedef struct {
 /*---------------------------------------------------------------------------
   Imported Win32 functions (only those actually used).
 ---------------------------------------------------------------------------*/
-__declspec(dllimport) INT_PTR WINAPI DialogBoxParamW(HANDLE hInst, LPCWSTR templ, HWND parent, DLGPROC proc, LPARAM init);
+__declspec(dllimport) INT_PTR WINAPI DialogBoxIndirectParamW(HANDLE hInst, const void *templ, HWND parent, DLGPROC proc,
+                                                             LPARAM init);
 __declspec(dllimport) BOOL    WINAPI EndDialog(HWND dlg, INT_PTR result);
 __declspec(dllimport) HWND    WINAPI GetDlgItem(HWND dlg, int id);
 __declspec(dllimport) UINT    WINAPI GetDlgItemTextW(HWND dlg, int id, LPWSTR buf, int cch);
@@ -154,17 +168,23 @@ __declspec(dllimport) UINT    WINAPI IsDlgButtonChecked(HWND dlg, int id);
 __declspec(dllimport) BOOL    WINAPI CheckRadioButton(HWND dlg, int first, int last, int check);
 __declspec(dllimport) BOOL    WINAPI EnableWindow(HWND wnd, BOOL enable);
 __declspec(dllimport) HWND    WINAPI SetFocus(HWND wnd);
+__declspec(dllimport) LONG    WINAPI GetWindowLongW(HWND wnd, int index);
+__declspec(dllimport) LONG    WINAPI SetWindowLongW(HWND wnd, int index, LONG value);
 __declspec(dllimport) int     WINAPI MessageBoxW(HWND parent, LPCWSTR text, LPCWSTR caption, UINT type);
 
 __declspec(dllimport) BOOL    WINAPI GetOpenFileNameW(OPENFILENAMEW *ofn);
 
 __declspec(dllimport) HANDLE  WINAPI GetModuleHandleW(LPCWSTR name);
+__declspec(dllimport) HANDLE  WINAPI FindResourceW(HANDLE module, LPCWSTR name, LPCWSTR type);
+__declspec(dllimport) HANDLE  WINAPI LoadResource(HANDLE module, HANDLE resource);
+__declspec(dllimport) PVOID   WINAPI LockResource(HANDLE resource);
+__declspec(dllimport) DWORD   WINAPI SizeofResource(HANDLE module, HANDLE resource);
+__declspec(dllimport) HANDLE  WINAPI GetProcessHeap(void);
+__declspec(dllimport) PVOID   WINAPI HeapAlloc(HANDLE heap, DWORD flags, SIZE_T bytes);
+__declspec(dllimport) BOOL    WINAPI HeapFree(HANDLE heap, DWORD flags, PVOID memory);
 __declspec(dllimport) LPWSTR  WINAPI GetCommandLineW(void);
 __declspec(dllimport) DWORD   WINAPI GetModuleFileNameW(HANDLE mod, LPWSTR buf, DWORD cch);
-__declspec(dllimport) HANDLE  WINAPI CreateFileW(LPCWSTR name, DWORD access, DWORD share, void *sa, DWORD disp, DWORD flags, HANDLE templ);
-__declspec(dllimport) BOOL    WINAPI ReadFile(HANDLE h, void *buf, DWORD n, DWORD *read, void *ov);
 __declspec(dllimport) BOOL    WINAPI CloseHandle(HANDLE h);
-__declspec(dllimport) DWORD   WINAPI GetFileAttributesW(LPCWSTR name);
 __declspec(dllimport) BOOL    WINAPI CreateProcessW(LPCWSTR app, LPWSTR cmd, void *pa, void *ta, BOOL inherit,
                                                     DWORD flags, void *env, LPCWSTR dir,
                                                     STARTUPINFOW *si, PROCESS_INFORMATION *pi);
@@ -177,94 +197,22 @@ __declspec(dllimport) LONG WINAPI RegQueryValueExW(HKEY key, LPCWSTR name, DWORD
 __declspec(dllimport) LONG WINAPI RegEnumValueW(HKEY key, DWORD i, LPWSTR name, DWORD *cchName, DWORD *res, DWORD *type, BYTE *data, DWORD *cb);
 __declspec(dllimport) LONG WINAPI RegCloseKey(HKEY key);
 
-/*===========================================================================
-  Small wide-string helpers (no CRT).
-===========================================================================*/
-static ULONG WLen(const WCHAR *s) { ULONG n = 0; while (s[n]) n++; return n; }
-
-/* Append src to dst at *pos (advancing *pos); dst must have room. */
-static void WAppend(WCHAR *dst, ULONG *pos, const WCHAR *src)
+/* Arabic is read from right to left: the window and its message boxes are laid
+   out that way. */
+static BOOL IsRightToLeft(void)
 {
-    ULONG i = 0;
-    while (src[i]) dst[(*pos)++] = src[i++];
-    dst[*pos] = 0;
+    return g_exLang == EX_LANG_AR;
 }
 
-/* Append an ASCII literal to a wide buffer at *pos. */
-static void WAppendAscii(WCHAR *dst, ULONG *pos, const char *src)
+static UINT ReadingOrder(void)
 {
-    ULONG i = 0;
-    while (src[i]) dst[(*pos)++] = (WCHAR)(unsigned char)src[i++];
-    dst[*pos] = 0;
+    return IsRightToLeft() ? MB_RIGHT | MB_RTLREADING : 0;
 }
 
-/* Append the decimal form of v to a wide buffer at *pos. */
-static void WAppendUInt(WCHAR *dst, ULONG *pos, unsigned v)
+static int ShowBox(HWND dlg, const WCHAR *text, UINT type)
 {
-    char tmp[12];
-    int  n = 0;
-    do { tmp[n++] = (char)('0' + (v % 10)); v /= 10; } while (v != 0);
-    while (n > 0) dst[(*pos)++] = (WCHAR)tmp[--n];
-    dst[*pos] = 0;
+    return MessageBoxW(dlg, text, L"ExSpoof", type | ReadingOrder());
 }
-
-/* Widen a NUL-terminated ASCII string into dst. */
-static void Widen(WCHAR *dst, const char *src)
-{
-    ULONG i = 0;
-    while (src[i]) { dst[i] = (WCHAR)(unsigned char)src[i]; i++; }
-    dst[i] = 0;
-}
-
-/* Return a pointer to the file name within a full path (after the last \ or /). */
-static const WCHAR *BaseName(const WCHAR *path)
-{
-    const WCHAR *base = path;
-    ULONG i;
-    for (i = 0; path[i]; i++)
-        if (path[i] == '\\' || path[i] == '/') base = &path[i + 1];
-    return base;
-}
-
-/*===========================================================================
-  Locate a helper tool (ExSpoof / ExCompatCfg) next to this executable.
-
-  The GUI ships alongside the tools, so we take this module's own directory and
-  try each candidate file name there. We never hardcode a drive or folder. If
-  none is found next to us, we fall back to the first candidate name alone and
-  let CreateProcessW's own search (application directory, PATH) find it.
-===========================================================================*/
-static void FindTool(const WCHAR *const *candidates, int count, WCHAR *out, int outCch)
-{
-    WCHAR self[600];
-    DWORD selfLen = GetModuleFileNameW(NULL, self, 600);
-    ULONG dirLen = 0, i;
-    int   c;
-
-    (void)outCch;
-    /* Directory of this executable, including the trailing backslash. */
-    for (i = 0; i < selfLen; i++)
-        if (self[i] == '\\' || self[i] == '/') dirLen = i + 1;
-
-    for (c = 0; c < count; c++) {
-        ULONG pos = 0;
-        for (i = 0; i < dirLen; i++) out[pos++] = self[i];
-        WAppend(out, &pos, candidates[c]);
-        if (GetFileAttributesW(out) != INVALID_FILE_ATTRIBUTES)
-            return;                                  /* found next to us        */
-    }
-    /* Fallback: the bare first candidate (CreateProcessW will search for it). */
-    { ULONG pos = 0; WAppend(out, &pos, candidates[0]); }
-}
-
-/* Candidate names: build-time name first, short on-image (8.3) name second. */
-static const WCHAR kExSpoofBuild[]  = { 'E','x','S','p','o','o','f','.','e','x','e', 0 };
-static const WCHAR kExSpoofImage[]  = { 'E','X','S','P','O','O','F','.','E','X','E', 0 };
-static const WCHAR kExCfgBuild[]    = { 'E','x','C','o','m','p','a','t','C','f','g','.','e','x','e', 0 };
-static const WCHAR kExCfgImage[]    = { 'E','X','C','C','F','G','.','E','X','E', 0 };
-
-static const WCHAR *const kExSpoofNames[] = { kExSpoofBuild, kExSpoofImage };
-static const WCHAR *const kExCfgNames[]   = { kExCfgBuild,   kExCfgImage   };
 
 /*===========================================================================
   Run a helper tool and (optionally) wait for it. Returns its exit code, or
@@ -297,68 +245,24 @@ static DWORD RunTool(const WCHAR *appPath, WCHAR *cmdLine, BOOL wait)
 
 /* Run ExCompatCfg <args...> and wait (config operations are quick). argN may be
    NULL to omit. Returns ExCompatCfg's exit code. */
-static DWORD RunCfg(const WCHAR *verb, const WCHAR *arg1, const WCHAR *arg2)
+static DWORD RunCfg(const WCHAR *verb, const WCHAR *arg1, const char *arg2)
 {
-    WCHAR tool[600], cmd[800];
+    WCHAR tool[EXG_PATH_CAPACITY], cmd[EXG_PATH_CAPACITY + 600];
     ULONG pos = 0;
-    FindTool(kExCfgNames, 2, tool, 600);
+    ExgFindTool(ExgToolConfigure, tool);
 
-    cmd[pos++] = '"'; WAppend(cmd, &pos, tool); cmd[pos++] = '"';
-    cmd[pos++] = ' '; WAppend(cmd, &pos, verb);
-    if (arg1) { cmd[pos++] = ' '; cmd[pos++] = '"'; WAppend(cmd, &pos, arg1); cmd[pos++] = '"'; }
-    if (arg2) { cmd[pos++] = ' '; WAppend(cmd, &pos, arg2); }
+    cmd[pos++] = '"'; ExgAppend(cmd, &pos, tool); cmd[pos++] = '"';
+    cmd[pos++] = ' '; ExgAppend(cmd, &pos, verb);
+    if (arg1) { cmd[pos++] = ' '; cmd[pos++] = '"'; ExgAppend(cmd, &pos, arg1); cmd[pos++] = '"'; }
+    if (arg2) { cmd[pos++] = ' '; ExgAppendAscii(cmd, &pos, arg2); }
     cmd[pos] = 0;
     return RunTool(tool, cmd, TRUE);
 }
 
 /*===========================================================================
-  Intelligent analysis: read the chosen program's PE headers and report what it
-  needs. Fills the recommendation into the dialog controls.
+  Intelligent analysis: what the chosen program needs, as text and as the
+  Windows to give it.
 ===========================================================================*/
-typedef struct {
-    BOOL     readable;    /* the file opened and parsed as a PE                */
-    BOOL     isI386;      /* a 32-bit x86 image Windows 2000 could run         */
-    BOOL     isGui;       /* IMAGE_SUBSYSTEM_WINDOWS_GUI                       */
-    BOOL     isConsole;   /* IMAGE_SUBSYSTEM_WINDOWS_CUI                       */
-    unsigned subMajor;    /* required subsystem (OS) major version             */
-    unsigned subMinor;    /* required subsystem (OS) minor version             */
-} PROGRAM_INFO;
-
-static unsigned ReadU16(const BYTE *p) { return (unsigned)p[0] | ((unsigned)p[1] << 8); }
-static DWORD    ReadU32(const BYTE *p) { return (DWORD)p[0] | ((DWORD)p[1] << 8) | ((DWORD)p[2] << 16) | ((DWORD)p[3] << 24); }
-
-static void AnalyzeProgram(const WCHAR *path, PROGRAM_INFO *out)
-{
-    BYTE   buf[1024];
-    DWORD  got = 0, e, oh;
-    HANDLE h;
-    ULONG  i;
-    BYTE  *p;
-
-    for (p = (BYTE *)out, i = 0; i < sizeof(*out); i++) p[i] = 0;
-
-    h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
-    if (h == INVALID_HANDLE_VALUE) return;
-    ReadFile(h, buf, sizeof(buf), &got, NULL);
-    CloseHandle(h);
-
-    if (got < 0x40 || buf[0] != 'M' || buf[1] != 'Z') return;     /* no MZ      */
-    e = ReadU32(buf + 0x3C);                                       /* e_lfanew   */
-    if (e + 0x50 > got) return;                                   /* header cut */
-    if (buf[e] != 'P' || buf[e + 1] != 'E' || buf[e + 2] != 0 || buf[e + 3] != 0) return;
-
-    out->isI386 = (ReadU16(buf + e + 4) == 0x014C);               /* Machine    */
-    oh = e + 24;                                                 /* OptionalHeader */
-    if (ReadU16(buf + oh) != 0x010B) { out->readable = TRUE; return; } /* not PE32 (e.g. 64-bit) */
-    out->subMajor  = ReadU16(buf + oh + 48);                      /* MajorSubsystemVersion */
-    out->subMinor  = ReadU16(buf + oh + 50);                      /* MinorSubsystemVersion */
-    {
-        unsigned subsystem = ReadU16(buf + oh + 68);              /* Subsystem  */
-        out->isGui     = (subsystem == 2);
-        out->isConsole = (subsystem == 3);
-    }
-    out->readable = TRUE;
-}
 
 /*
  * Friendly Windows name for a subsystem (OS) version major.minor -- the
@@ -385,23 +289,12 @@ static const char *WindowsNameFor(unsigned major, unsigned minor)
     return "Windows";
 }
 
-/* Set the combo's current selection to the preset at index 'idx'. */
-static void SelectPreset(HWND dlg, int idx)
-{
-    SendDlgItemMessageW(dlg, IDC_CMB_VERSION, CB_SETCURSEL, (WPARAM)idx, 0);
-}
-
-/* The preset index whose token is 'tok' (used to select "2000" = no spoof). */
-static int PresetIndexByToken(const char *tok)
-{
-    int i, j;
-    for (i = 0; i < EX_VER_PRESET_COUNT; i++) {
-        const char *a = kExVerPresets[i].token, *b = tok;
-        for (j = 0; a[j] && a[j] == b[j]; j++) { }
-        if (a[j] == b[j]) return i;
-    }
-    return EX_VER_PRESET_DEFAULT;
-}
+/* The first entry of the list of Windows versions, "the Windows it needs": it
+   stands for no preset, but for ExSpoof's own choice. What that is as far as the
+   program's file says it, is kept here -- a remembered program needs a version
+   that is written down. */
+#define AUTOMATIC_CHOICE   EX_VER_PRESET_COUNT
+static int g_neededPreset = EX_VER_PRESET_DEFAULT;
 
 /* A package runs in Windows Installer's program, not in one of its own that
    could be remembered -- and its product keeps the Windows it was installed
@@ -413,36 +306,47 @@ static void OfferRemembering(HWND dlg, BOOL offer)
 }
 
 /*
- * Say what a program or package needs, and choose it: `major`.`minor` is the
- * Windows it was made for, `presetIndex` what to present to it, or -1 when it
- * takes the Windows that runs.
+ * Say what a program or package needs, and choose "the Windows it needs":
+ * `major`.`minor` is the Windows it was made for -- `library` and `function`
+ * say so when its own header does not --, `presetIndex` what will be presented
+ * to it, or -1 when it takes the Windows that runs.
  */
-static void ShowNeeds(HWND dlg, unsigned major, unsigned minor, int presetIndex)
+static void ShowNeeds(HWND dlg, unsigned major, unsigned minor, const char *library, const char *function,
+                      int presetIndex)
 {
-    WCHAR message[600];
+    WCHAR message[600 + 2 * EXS_NAME_CAPACITY];
     ULONG position = 0;
 
-    /* Neutral first line: the Windows name it was built for and the numeric
-       version. Windows product names are the same in every locale, so this line
-       needs no translation. */
-    WAppendAscii(message, &position, WindowsNameFor(major, minor));
-    WAppendAscii(message, &position, " (");
-    WAppendUInt(message, &position, major); message[position++] = '.';
-    WAppendUInt(message, &position, minor);
-    WAppendAscii(message, &position, ")\r\n");
+    /* Neutral first line: the Windows name it was built for, the numeric version,
+       and the function that needs it. Windows product names are the same in every
+       locale, so this line needs no translation. */
+    ExgAppendAscii(message, &position, WindowsNameFor(major, minor));
+    ExgAppendAscii(message, &position, " (");
+    ExgAppendNumber(message, &position, major); message[position++] = '.';
+    ExgAppendNumber(message, &position, minor);
+    ExgAppendAscii(message, &position, ")");
+    if (library[0] != 0) {
+        ExgAppendAscii(message, &position, "  -  ");
+        ExgAppendAscii(message, &position, library);
+        if (function[0] != 0) {
+            ExgAppendAscii(message, &position, ": ");
+            ExgAppendAscii(message, &position, function);
+        }
+    }
+    ExgAppendAscii(message, &position, "\r\n");
 
+    g_neededPreset = presetIndex >= 0 ? presetIndex : EX_VER_PRESET_DEFAULT;
+    SendDlgItemMessageW(dlg, IDC_CMB_VERSION, CB_SETCURSEL, 0, 0);
     if (presetIndex >= 0) {
         /* The localized verdict ends with "...pretend to be ", then the
            preset's (brand) name, which is the same in every language. */
-        SelectPreset(dlg, presetIndex);
         CheckDlgButton(dlg, IDC_CHK_RELAX, BST_CHECKED);
-        WAppend(message, &position, ExLangGet(EX_STR_GUI_A_NEEDS_SPOOF));
-        WAppendAscii(message, &position, kExVerPresets[presetIndex].displayName);
+        ExgAppend(message, &position, ExLangGet(EX_STR_GUI_A_NEEDS_SPOOF));
+        ExgAppendAscii(message, &position, kExVerPresets[presetIndex].displayName);
         message[position++] = '.'; message[position] = 0;
     } else {
-        SelectPreset(dlg, PresetIndexByToken("2000"));
         CheckDlgButton(dlg, IDC_CHK_RELAX, BST_UNCHECKED);
-        WAppend(message, &position, ExLangGet(EX_STR_GUI_A_NATIVE));
+        ExgAppend(message, &position, ExLangGet(EX_STR_GUI_A_NATIVE));
     }
     SetDlgItemTextW(dlg, IDC_TXT_ANALYSIS, message);
 }
@@ -450,20 +354,20 @@ static void ShowNeeds(HWND dlg, unsigned major, unsigned minor, int presetIndex)
 /* The same for a package, by its launch conditions. */
 static void RefreshPackageAnalysis(HWND dlg, const WCHAR *path)
 {
-    int presetIndex = -1;
+    int presetIndex = EX_VER_PRESET_DEFAULT;
 
-    switch (ExgAnalyzePackage(path, &presetIndex)) {
-    case ExgPackageUnreadable:
+    switch (ExsAnalyzePackage(path, EX_VER_PRESET_DEFAULT, &presetIndex)) {
+    case ExsPackageUnreadable:
         SetDlgItemTextW(dlg, IDC_TXT_ANALYSIS, ExLangGet(EX_STR_GUI_A_UNREADABLE));
         break;
-    case ExgPackageForOtherProcessor:
+    case ExsPackageForOtherProcessor:
         SetDlgItemTextW(dlg, IDC_TXT_ANALYSIS, ExLangGet(EX_STR_GUI_A_NOT_X86));
         break;
-    case ExgPackageTakesWindows2000:
-        ShowNeeds(dlg, 5, 0, -1);
+    case ExsPackageTakesWindows2000:
+        ShowNeeds(dlg, 5, 0, "", "", -1);
         break;
-    case ExgPackageAsksForNewer:
-        ShowNeeds(dlg, kExVerPresets[presetIndex].major, kExVerPresets[presetIndex].minor, presetIndex);
+    case ExsPackageAsksForNewer:
+        ShowNeeds(dlg, kExVerPresets[presetIndex].major, kExVerPresets[presetIndex].minor, "", "", presetIndex);
         break;
     }
 }
@@ -484,9 +388,9 @@ static BOOL  g_isAnalyzed;
  */
 static void RefreshAnalysis(HWND dlg)
 {
-    WCHAR        path[600];
-    PROGRAM_INFO info;
-    ULONG        i;
+    static EXS_PROGRAM_NEEDS needs;
+    WCHAR path[600];
+    ULONG i;
 
     GetDlgItemTextW(dlg, IDC_EDIT_PATH, path, 600);
     for (i = 0; path[i] != 0 && path[i] == g_analyzedPath[i]; i++) { }
@@ -495,25 +399,30 @@ static void RefreshAnalysis(HWND dlg)
     g_analyzedPath[i] = 0;
     g_isAnalyzed = TRUE;
 
-    OfferRemembering(dlg, !ExgPathIsPackage(path));
+    OfferRemembering(dlg, !ExsPathIsPackage(path));
     if (path[0] == 0) {
         SetDlgItemTextW(dlg, IDC_TXT_ANALYSIS, ExLangGet(EX_STR_GUI_ANALYZE_PROMPT));
         return;
     }
-    if (ExgPathIsPackage(path)) {
+    if (ExsPathIsPackage(path)) {
         RefreshPackageAnalysis(dlg, path);
         return;
     }
 
-    AnalyzeProgram(path, &info);
-    if (!info.readable) {
+    ExsAnalyzeProgram(path, &needs);
+    switch (needs.Kind) {
+    case ExsProgramUnreadable:
+    case ExsProgramForDos:
         SetDlgItemTextW(dlg, IDC_TXT_ANALYSIS, ExLangGet(EX_STR_GUI_A_UNREADABLE));
-    } else if (!info.isI386) {
+        break;
+    case ExsProgramForOtherProcessor:
         SetDlgItemTextW(dlg, IDC_TXT_ANALYSIS, ExLangGet(EX_STR_GUI_A_NOT_X86));
-    } else {
+        break;
+    case ExsProgramForWindows:
         /* Windows 2000 is 5.0; a program that wants a newer one needs a spoof. */
-        ShowNeeds(dlg, info.subMajor, info.subMinor,
-                  info.subMajor * 100 + info.subMinor > 500 ? ExVerRecommendIndex(info.subMajor, info.subMinor) : -1);
+        ShowNeeds(dlg, needs.Major, needs.Minor, needs.Library, needs.Function,
+                  needs.Major * 100 + needs.Minor > 500 ? ExVerRecommendIndex(needs.Major, needs.Minor) : -1);
+        break;
     }
 }
 
@@ -537,11 +446,11 @@ static BOOL AppInitHasResident(const WCHAR *list)
         WCHAR c = list[i];
         WCHAR lc = (c >= 'A' && c <= 'Z') ? (WCHAR)(c + 32) : c;
         if (c == ' ' || c == ',' || c == '\t' || c == 0) {
-            if (m == WLen(kResidentDll)) return TRUE;           /* full token matched */
+            if (m == ExgLength(kResidentDll)) return TRUE;           /* full token matched */
             m = 0;
             if (c == 0) return FALSE;
         } else {
-            if (m != (ULONG)-1 && m < WLen(kResidentDll) && lc == kResidentDll[m]) m++;
+            if (m != (ULONG)-1 && m < ExgLength(kResidentDll) && lc == kResidentDll[m]) m++;
             else m = (ULONG)-1;                                 /* token diverged */
         }
         i++;
@@ -588,9 +497,9 @@ static void RefreshState(HWND dlg)
         LONG  rc = RegEnumValueW(key, index, name, &cchName, NULL, &type, (BYTE *)data, &cbData);
         if (rc != 0) break;
         data[(cbData / sizeof(WCHAR)) < 64 ? (cbData / sizeof(WCHAR)) : 63] = 0;
-        WAppend(line, &pos, name);
+        ExgAppend(line, &pos, name);
         line[pos++] = '\t';                                     /* tab-aligned column */
-        WAppend(line, &pos, data);
+        ExgAppend(line, &pos, data);
         SendDlgItemMessageW(dlg, IDC_LIST_SAVED, LB_ADDSTRING, 0, (LPARAM)line);
         index++;
     }
@@ -602,10 +511,11 @@ static void RefreshState(HWND dlg)
 /*===========================================================================
   Read the current dialog choices.
 ===========================================================================*/
+/* The Windows that is chosen: a preset, or AUTOMATIC_CHOICE. */
 static int CurrentPresetIndex(HWND dlg)
 {
     LRESULT sel = SendDlgItemMessageW(dlg, IDC_CMB_VERSION, CB_GETCURSEL, 0, 0);
-    if (sel < 0 || sel >= EX_VER_PRESET_COUNT) return EX_VER_PRESET_DEFAULT;
+    if (sel < 0 || sel > EX_VER_PRESET_COUNT) return AUTOMATIC_CHOICE;
     return (int)SendDlgItemMessageW(dlg, IDC_CMB_VERSION, CB_GETITEMDATA, (WPARAM)sel, 0);
 }
 
@@ -613,59 +523,91 @@ static int CurrentPresetIndex(HWND dlg)
   Actions behind the "Go" button.
 ===========================================================================*/
 
+/* The program's command line: its path in quotation marks, then whatever the
+   user typed as arguments, verbatim -- a program that needs options (Office
+   setup wanting "/config D:\OCONFIG.XML", say) receives them unchanged. */
+static void TargetCommandLine(HWND dlg, const WCHAR *path, WCHAR target[1300])
+{
+    WCHAR args[600];
+    ULONG pos = 0;
+
+    target[pos++] = '"'; ExgAppend(target, &pos, path); target[pos++] = '"';
+    GetDlgItemTextW(dlg, IDC_EDIT_ARGS, args, 600);
+    if (args[0] != 0) {
+        target[pos++] = ' ';
+        ExgAppend(target, &pos, args);
+    }
+    target[pos] = 0;
+}
+
+/* "The Windows it needs": a second ExSpoofGui does that, without a window, so
+   that this one can be closed while the program runs. */
+static void ActionRunAsNewer(HWND dlg, const WCHAR *target)
+{
+    WCHAR self[EXG_PATH_CAPACITY], cmd[EXG_PATH_CAPACITY + 1400];
+    ULONG pos = 0;
+
+    self[GetModuleFileNameW(NULL, self, EXG_PATH_CAPACITY - 1)] = 0;
+    cmd[pos++] = '"'; ExgAppend(cmd, &pos, self); cmd[pos++] = '"';
+    ExgAppendAscii(cmd, &pos, " /newer ");
+    ExgAppend(cmd, &pos, target);
+    if (RunTool(self, cmd, FALSE) == (DWORD)-1)
+        ShowBox(dlg, ExLangGet(EX_STR_GUI_MSG_NOSPOOF), MB_OK | MB_ICONERROR);
+}
+
 /* Run the program once, spoofed, via ExSpoof /osver: /sp:. */
 static void ActionRunNow(HWND dlg, const WCHAR *path, int presetIdx)
 {
+    static const char *const kParts[] = { "/osver:", ".", ".", " /sp:" };
     const EX_VER_PRESET *p = &kExVerPresets[presetIdx];
-    WCHAR tool[600], cmd[2048], args[600];
-    ULONG pos = 0;
-    FindTool(kExSpoofNames, 2, tool, 600);
+    EXG_LAUNCHER launcher;
+    EXS_REPORT   report;
+    WCHAR    target[1300];
+    char     options[64];
+    unsigned numbers[4];
+    ULONG    length = 0, part, i;
 
-    cmd[pos++] = '"'; WAppend(cmd, &pos, tool); cmd[pos++] = '"';
-    WAppendAscii(cmd, &pos, " /osver:");
-    WAppendUInt(cmd, &pos, p->major); cmd[pos++] = '.';
-    WAppendUInt(cmd, &pos, p->minor); cmd[pos++] = '.';
-    WAppendUInt(cmd, &pos, p->build);
-    WAppendAscii(cmd, &pos, " /sp:");
-    WAppendUInt(cmd, &pos, p->servicePack);
-    WAppendAscii(cmd, &pos, " \"");
-    WAppend(cmd, &pos, path);
-    cmd[pos++] = '"';
-
-    /* Append any command-line arguments the user typed, verbatim, after the
-       target's quoted path. ExSpoof.exe forwards everything past the program
-       name straight to the target, so a program that needs options -- Office
-       setup wanting "/config D:\OCONFIG.XML", say -- receives them unchanged.
-       The field is optional: an empty box appends nothing and the program is
-       launched with no arguments, exactly as before. */
-    GetDlgItemTextW(dlg, IDC_EDIT_ARGS, args, 600);
-    if (args[0] != 0) {
-        cmd[pos++] = ' ';
-        WAppend(cmd, &pos, args);
+    TargetCommandLine(dlg, path, target);
+    if (presetIdx == AUTOMATIC_CHOICE) {
+        ActionRunAsNewer(dlg, target);
+        return;
     }
-    cmd[pos] = 0;
+    numbers[0] = p->major; numbers[1] = p->minor; numbers[2] = p->build; numbers[3] = p->servicePack;
+    for (part = 0; part < 4; part++) {
+        char  digits[10];
+        ULONG count = 0;
+        for (i = 0; kParts[part][i] != 0; i++) options[length++] = kParts[part][i];
+        do { digits[count++] = (char)('0' + numbers[part] % 10); numbers[part] /= 10; } while (numbers[part] != 0);
+        while (count != 0) options[length++] = digits[--count];
+    }
+    options[length] = 0;
 
-    if (RunTool(tool, cmd, FALSE) == (DWORD)-1)
-        MessageBoxW(dlg, ExLangGet(EX_STR_GUI_MSG_NOSPOOF), L"ExSpoof", MB_OK | MB_ICONERROR);
+    if (!ExgStartTarget(options, target, &report, &launcher)) {
+        ShowBox(dlg, ExLangGet(EX_STR_GUI_MSG_NOSPOOF), MB_OK | MB_ICONERROR);
+        return;
+    }
+    CloseHandle(launcher.Process);
+    if (report.State == ExsReportFailed)
+        ExgShowStartError(dlg, path, report.Error, ReadingOrder());
     else
-        MessageBoxW(dlg, ExLangGet(EX_STR_GUI_MSG_LAUNCHED), L"ExSpoof", MB_OK | MB_ICONINFORMATION);
+        ShowBox(dlg, ExLangGet(EX_STR_GUI_MSG_LAUNCHED), MB_OK | MB_ICONINFORMATION);
 }
 
 /* Remember the program's compatibility via ExCompatCfg (set + optional relax),
    then apply the resident-enable choice. */
 static void ActionRemember(HWND dlg, const WCHAR *path, int presetIdx)
 {
-    const WCHAR *image = BaseName(path);
-    WCHAR        token[16];
+    const WCHAR *image = ExgBaseName(path);
     static const WCHAR kSet[]     = { '/','s','e','t', 0 };
     static const WCHAR kRelax[]   = { '/','r','e','l','a','x', 0 };
     static const WCHAR kEnable[]  = { '/','e','n','a','b','l','e', 0 };
     static const WCHAR kDisable[] = { '/','d','i','s','a','b','l','e', 0 };
 
-    Widen(token, kExVerPresets[presetIdx].token);
-
-    if (RunCfg(kSet, image, token) == (DWORD)-1) {
-        MessageBoxW(dlg, ExLangGet(EX_STR_GUI_MSG_NOCFG), L"ExSpoof", MB_OK | MB_ICONERROR);
+    /* (What is remembered is a version: of "the Windows it needs", the one its
+       file asks for.) */
+    if (RunCfg(kSet, image, kExVerPresets[presetIdx == AUTOMATIC_CHOICE ? g_neededPreset : presetIdx].token) ==
+        (DWORD)-1) {
+        ShowBox(dlg, ExLangGet(EX_STR_GUI_MSG_NOCFG), MB_OK | MB_ICONERROR);
         return;
     }
     if (IsDlgButtonChecked(dlg, IDC_CHK_RELAX) == BST_CHECKED)
@@ -680,10 +622,10 @@ static void ActionRemember(HWND dlg, const WCHAR *path, int presetIdx)
     {
         WCHAR question[600];
         ULONG pos = 0;
-        WAppend(question, &pos, ExLangGet(EX_STR_GUI_MSG_REMEMBERED));
-        WAppendAscii(question, &pos, "\r\n\r\n");
-        WAppend(question, &pos, ExLangGet(EX_STR_GUI_MSG_START_NOW));
-        if (MessageBoxW(dlg, question, L"ExSpoof", MB_YESNO | MB_ICONQUESTION) == IDYES)
+        ExgAppend(question, &pos, ExLangGet(EX_STR_GUI_MSG_REMEMBERED));
+        ExgAppendAscii(question, &pos, "\r\n\r\n");
+        ExgAppend(question, &pos, ExLangGet(EX_STR_GUI_MSG_START_NOW));
+        if (ShowBox(dlg, question, MB_YESNO | MB_ICONQUESTION) == IDYES)
             ActionRunNow(dlg, path, presetIdx);
     }
 }
@@ -697,7 +639,7 @@ static void ActionGo(HWND dlg)
     presetIdx = CurrentPresetIndex(dlg);
     GetDlgItemTextW(dlg, IDC_EDIT_PATH, path, 600);
     if (path[0] == 0) {
-        MessageBoxW(dlg, ExLangGet(EX_STR_GUI_MSG_PICKFIRST), L"ExSpoof", MB_OK | MB_ICONWARNING);
+        ShowBox(dlg, ExLangGet(EX_STR_GUI_MSG_PICKFIRST), MB_OK | MB_ICONWARNING);
         SetFocus(GetDlgItem(dlg, IDC_EDIT_PATH));
         return;
     }
@@ -716,7 +658,7 @@ static void ActionRemove(HWND dlg)
     static const WCHAR kDel[]     = { '/','d','e','l', 0 };
     static const WCHAR kUnrelax[] = { '/','u','n','r','e','l','a','x', 0 };
 
-    if (sel < 0) { MessageBoxW(dlg, ExLangGet(EX_STR_GUI_MSG_PICKREMOVE), L"ExSpoof", MB_OK | MB_ICONWARNING); return; }
+    if (sel < 0) { ShowBox(dlg, ExLangGet(EX_STR_GUI_MSG_PICKREMOVE), MB_OK | MB_ICONWARNING); return; }
     SendDlgItemMessageW(dlg, IDC_LIST_SAVED, LB_GETTEXT, (WPARAM)sel, (LPARAM)line);
 
     /* The image name is the text up to the tab separator. A real entry always
@@ -745,10 +687,10 @@ static void ActionBrowse(HWND dlg)
     ULONG          i, fp = 0;
     BYTE          *p;
 
-    WAppend(filter, &fp, ExLangGet(EX_STR_GUI_FILTER_PROGRAMS)); fp++;  /* label + NUL */
-    WAppend(filter, &fp, kPatExe);                               fp++;  /* pattern + NUL */
-    WAppend(filter, &fp, ExLangGet(EX_STR_GUI_FILTER_ALL));      fp++;
-    WAppend(filter, &fp, kPatAll);                               fp++;
+    ExgAppend(filter, &fp, ExLangGet(EX_STR_GUI_FILTER_PROGRAMS)); fp++;  /* label + NUL */
+    ExgAppend(filter, &fp, kPatExe);                               fp++;  /* pattern + NUL */
+    ExgAppend(filter, &fp, ExLangGet(EX_STR_GUI_FILTER_ALL));      fp++;
+    ExgAppend(filter, &fp, kPatAll);                               fp++;
     filter[fp] = 0;                                                    /* final terminator */
 
     file[0] = 0;
@@ -775,6 +717,14 @@ static void ActionBrowse(HWND dlg)
 ===========================================================================*/
 static void LocalizeDialog(HWND dlg)
 {
+    /* What stays as it is in every language: paths, options, names of files. */
+    static const int leftToRight[] = { IDC_EDIT_PATH, IDC_EDIT_ARGS };
+    int i;
+
+    for (i = 0; IsRightToLeft() && i < (int)(sizeof(leftToRight) / sizeof(leftToRight[0])); i++) {
+        HWND control = GetDlgItem(dlg, leftToRight[i]);
+        SetWindowLongW(control, GWL_EXSTYLE, GetWindowLongW(control, GWL_EXSTYLE) & ~(LONG)(WS_EX_RIGHT | WS_EX_RTLREADING));
+    }
     SetWindowTextW(dlg,                    ExLangGet(EX_STR_GUI_TITLE));
     SetDlgItemTextW(dlg, IDC_GRP_APP,      ExLangGet(EX_STR_GUI_GRP_APP));
     SetDlgItemTextW(dlg, IDC_LBL_PROGRAM,  ExLangGet(EX_STR_GUI_PROGRAM));
@@ -806,29 +756,31 @@ static INT_PTR CALLBACK DlgProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         int i;
         /* Put every caption into the running Windows' language first. */
         LocalizeDialog(dlg);
-        /* Fill the version combo from the shared preset table; keep each item's
-           preset index in its item-data so the selection maps back exactly. */
-        for (i = 0; i < EX_VER_PRESET_COUNT; i++) {
-            WCHAR label[80];
+        /* Fill the version combo: "the Windows it needs" first, then the shared
+           preset table. Each item's preset index is in its item-data, so the
+           selection maps back exactly. */
+        for (i = -1; i < EX_VER_PRESET_COUNT; i++) {
+            WCHAR label[160];
+            ULONG pos = 0;
             LRESULT at;
-            Widen(label, kExVerPresets[i].displayName);
-            if (i == EX_VER_PRESET_DEFAULT) {
-                ULONG pos = WLen(label);
-                WAppend(label, &pos, ExLangGet(EX_STR_GUI_RECOMMENDED));
+            if (i < 0) {
+                ExgAppend(label, &pos, ExLangGet(EX_STR_GUI_AUTOMATIC));
+                ExgAppend(label, &pos, ExLangGet(EX_STR_GUI_RECOMMENDED));
+            } else {
+                ExgAppendAscii(label, &pos, kExVerPresets[i].displayName);
             }
             at = SendDlgItemMessageW(dlg, IDC_CMB_VERSION, CB_ADDSTRING, 0, (LPARAM)label);
-            SendDlgItemMessageW(dlg, IDC_CMB_VERSION, CB_SETITEMDATA, (WPARAM)at, (LPARAM)i);
+            SendDlgItemMessageW(dlg, IDC_CMB_VERSION, CB_SETITEMDATA, (WPARAM)at,
+                                (LPARAM)(i < 0 ? AUTOMATIC_CHOICE : i));
         }
-        SelectPreset(dlg, EX_VER_PRESET_DEFAULT);
+        SendDlgItemMessageW(dlg, IDC_CMB_VERSION, CB_SETCURSEL, 0, 0);
         CheckDlgButton(dlg, IDC_CHK_RELAX, BST_CHECKED);
         CheckRadioButton(dlg, IDC_RAD_RUN, IDC_RAD_SAVE, IDC_RAD_RUN);
         RefreshState(dlg);                 /* resident state + saved list        */
         /* A program path may be passed on the command line ("Open with", a
            dropped file, or our own test harness): pre-fill and analyze it. */
-        if (lp != 0) {
-            SetDlgItemTextW(dlg, IDC_EDIT_PATH, (LPCWSTR)lp);
-            RefreshAnalysis(dlg);
-        }
+        if (lp != 0) SetDlgItemTextW(dlg, IDC_EDIT_PATH, (LPCWSTR)lp);
+        RefreshAnalysis(dlg);              /* without one: what to do first      */
         return TRUE;                       /* let the dialog set the focus       */
     }
 
@@ -866,30 +818,46 @@ static INT_PTR CALLBACK DlgProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
 }
 
 /*===========================================================================
-  Entry point. The dialog is the whole application: DialogBoxParamW runs its own
+  Entry point. The dialog is the whole application: DialogBoxIndirectParamW runs its own
   modal message loop and returns when the user closes it.
 ===========================================================================*/
-/*
- * Copy the first command-line argument (the token after the program name) into
- * out, honouring double-quotes around either token. Returns TRUE when an
- * argument was present. This lets the GUI be launched with a program to analyze
- * already selected (e.g. from "Open with", a dropped file, or a test harness).
- */
-static BOOL FirstArg(WCHAR *out, int outCch)
+/* What follows the program's name on the command line. */
+static const WCHAR *Arguments(void)
 {
-    const WCHAR *s = GetCommandLineW();
-    int  i = 0;
+    const WCHAR *text = GetCommandLineW();
     BOOL inQuote = FALSE;
 
-    while (*s == ' ' || *s == '\t') s++;            /* leading spaces           */
-    while (*s) {                                     /* skip the program name    */
-        if (*s == '"') inQuote = !inQuote;
-        else if (!inQuote && (*s == ' ' || *s == '\t')) break;
-        s++;
-    }
-    while (*s == ' ' || *s == '\t') s++;            /* spaces before arg 1      */
-    if (*s == 0) { out[0] = 0; return FALSE; }
+    while (*text == ' ' || *text == '\t') text++;
+    for (; *text != 0 && (inQuote || (*text != ' ' && *text != '\t')); text++)
+        if (*text == '"') inQuote = !inQuote;
+    while (*text == ' ' || *text == '\t') text++;
+    return text;
+}
 
+/* If a command line begins with the option /newer: the program (or package) and
+   its arguments that follow it. NULL: another option, or nothing follows. */
+static const WCHAR *AfterNewerOption(const WCHAR *text)
+{
+    static const char kOption[] = "/newer";
+    ULONG i;
+    for (i = 0; kOption[i] != 0; i++) {
+        WCHAR c = text[i];
+        if (c >= 'A' && c <= 'Z') c = (WCHAR)(c - 'A' + 'a');
+        if (c != (WCHAR)kOption[i]) return NULL;
+    }
+    if (text[i] != ' ' && text[i] != '\t') return NULL;
+    while (text[i] == ' ' || text[i] == '\t') i++;
+    return text[i] != 0 ? &text[i] : NULL;
+}
+
+/*
+ * Copy the first argument into out, without the double-quotes around it. This
+ * lets the GUI be launched with a program to analyze already selected (e.g. from
+ * "Open with", a dropped file, or a test harness).
+ */
+static BOOL FirstArgument(const WCHAR *s, WCHAR *out, int outCch)
+{
+    int i = 0;
     if (*s == '"') {
         s++;
         while (*s && *s != '"' && i < outCch - 1) out[i++] = *s++;
@@ -900,13 +868,43 @@ static BOOL FirstArg(WCHAR *out, int outCch)
     return i > 0;
 }
 
+/* The window, until the user closes it. That it is laid out from right to left
+   says a flag of its template -- of a copy: a program's resources cannot be
+   written to. */
+static void ShowDialog(LPARAM programPath)
+{
+    HANDLE module = GetModuleHandleW(NULL);
+    HANDLE resource = FindResourceW(module, (LPCWSTR)(ULONG_PTR)IDD_MAIN, (LPCWSTR)(ULONG_PTR)RT_DIALOG);
+    const DWORD *original = (const DWORD *)LockResource(LoadResource(module, resource));
+    DWORD bytes = SizeofResource(module, resource), i;
+    DWORD *copy;
+
+    if (original == NULL) return;                          /* (it is linked into this very file) */
+    copy = (DWORD *)HeapAlloc(GetProcessHeap(), 0, bytes + sizeof(DWORD));
+    if (copy == NULL) return;
+    for (i = 0; i < (bytes + sizeof(DWORD) - 1) / sizeof(DWORD); i++) copy[i] = original[i];
+    if (IsRightToLeft()) copy[2] |= WS_EX_LAYOUTRTL;       /* DLGTEMPLATEEX.exStyle */
+    DialogBoxIndirectParamW(module, copy, NULL, DlgProc, programPath);
+    HeapFree(GetProcessHeap(), 0, copy);
+}
+
 void start(void)
 {
     static WCHAR arg[600];
-    HANDLE self = GetModuleHandleW(NULL);
+    const WCHAR *arguments = Arguments(), *target = AfterNewerOption(arguments);
     LPARAM init;
+
     ExLangInit();                      /* pick the running Windows' UI language  */
-    init = FirstArg(arg, 600) ? (LPARAM)(ULONG_PTR)arg : 0;
-    DialogBoxParamW(self, (LPCWSTR)(ULONG_PTR)IDD_MAIN, NULL, DlgProc, init);
+    if (target != NULL) {
+        EXG_NEWER_TEXTS texts;
+        texts.Refused    = ExLangGet(EX_STR_GUI_REFUSED);
+        texts.NoLauncher = ExLangGet(EX_STR_GUI_MSG_NOSPOOF);
+        texts.ReadingOrder = ReadingOrder();
+        ExgRunAsNewer(target, &texts);
+        ExitProcess(0);
+    }
+    /* (An option without a program: the window, empty.) */
+    init = arguments[0] != '/' && FirstArgument(arguments, arg, 600) ? (LPARAM)(ULONG_PTR)arg : 0;
+    ShowDialog(init);
     ExitProcess(0);
 }

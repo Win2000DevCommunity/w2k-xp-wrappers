@@ -1553,15 +1553,15 @@ fi
 # its program sees (modules/exmsi) -- at the installation, a repair, a change
 # with dialogs, an upgrade and the removal, by itself, by msiexec.exe, by a
 # remembered program and by ExSpoof.exe --, or one that it takes; which Windows
-# a package asks for (modules/exspoofgui/exspoofgui_package.c); and ExMsi's
+# a package asks for (modules/exspoof/exspoof_package.c); and ExMsi's
 # evaluator of launch conditions (modules/exmsi/exmsi_condition.c) beside
 # Windows Installer's own. Its packages (PKGXP.MSI,
-# PKGANY.MSI, PKGNEW.MSI, PKGRST.MSI; PKGASK.MSI, PKGOLD.MSI and PKGX64.MSI are
-# only looked at) are made from test/packageversion/ with msitools' msibuild
+# PKGANY.MSI, PKGNEW.MSI, PKGRST.MSI, PKGNT7.MSI; PKGASK.MSI, PKGOLD.MSI and
+# PKGX64.MSI are only looked at) are made from test/packageversion/ with msitools' msibuild
 # when it is installed; the built packages are kept beside the program
 # otherwise. Links user32 so AppInit_DLLs loads ExCompat into it.
 clang $CFLAGS ../test/packageversiontest.c -o packageversiontest.obj
-clang $CFLAGS ../modules/exspoofgui/exspoofgui_package.c -o packageversiontest_package.obj
+clang $CFLAGS -I../modules/exspoof ../modules/exspoof/exspoof_package.c -o packageversiontest_package.obj
 clang $CFLAGS ../modules/exmsi/exmsi_condition.c -o packageversiontest_condition.obj
 lld-link $LDEXE packageversiontest.obj packageversiontest_package.obj packageversiontest_condition.obj kernel32.lib user32.lib advapi32.lib /out:packageversiontest.exe
 PES="$PES packageversiontest.exe"
@@ -1573,6 +1573,22 @@ PES="$PES packageversionaction.dll"
 if command -v msibuild >/dev/null 2>&1; then
     python3 ../test/packageversion/build_packages.py packageversionaction.dll .
 fi
+
+# NEWERNT.EXE (test/newernttest.c): "Run as newer NT" -- ExSpoof /newer gives
+# programs the oldest Windows that is enough for them, ExSpoofGui /newer offers
+# a newer one to a program that refuses (this program plays the user), the
+# entries of Windows Explorer's menu that Setup makes, and ExCompatCfg's names
+# of the same Windows (modules/exspoof, modules/exspoofgui). The programs it
+# starts are copies it makes of itself and of NEWERNTC.EXE, the same source
+# without user32: links user32 so AppInit_DLLs loads ExCompat into the one and
+# not into the other.
+clang $CFLAGS ../test/newernttest.c -o newernttest.obj
+printf 'LIBRARY shell32.dll\nEXPORTS\n    ShellExecuteExW@4\n' > newernttest_shell32.def
+llvm-dlltool -m i386 -k -d newernttest_shell32.def -l newernttest_shell32.lib
+lld-link $LDEXE newernttest.obj kernel32.lib user32.lib advapi32.lib newernttest_shell32.lib /out:newernttest.exe
+clang $CFLAGS -DNEWERNT_CONSOLE_ONLY ../test/newernttest.c -o newernttest_console.obj
+lld-link $LDEXE newernttest_console.obj kernel32.lib /out:newernttest_console.exe
+PES="$PES newernttest.exe newernttest_console.exe"
 
 # PRNDRV.EXE (test/printdrivertest.c): Windows XP SP2's AddPrinterDriverEx flag
 # APD_COPY_FROM_DIRECTORY (ExSpool) -- an installed driver's files installed

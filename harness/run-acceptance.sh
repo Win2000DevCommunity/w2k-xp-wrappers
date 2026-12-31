@@ -409,6 +409,10 @@ if wait_for_serial 'GAES3-PKGVER-RC' 1800; then
     log "Windows Installer follows the program: what packages are told (msi.dll -> ExMsi) test:"
     grep -a 'PKGVER: FAIL\|PKGVER: RESULT\|GAES3-PKGVER' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 fi
+if wait_for_serial 'GAES3-NEWERNT-RC' 900; then
+    log "\"Run as newer NT\" (ExSpoof /newer, ExSpoofGui /newer, ExCompat, Setup's menu entries) test:"
+    grep -a 'NEWERNT: FAIL\|NEWERNT: RESULT\|GAES3-NEWERNT' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
 if wait_for_serial 'GAES3-PRNDRV-RC' 300; then
     log "AddPrinterDriverEx's APD_COPY_FROM_DIRECTORY (winspool -> ExSpool) test:"
     grep -a 'PRNDRV: FAIL\|PRNDRV: RESULT\|GAES3-PRNDRV' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"

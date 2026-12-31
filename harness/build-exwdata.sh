@@ -343,6 +343,11 @@
 #   PKG*.MSI           a package is told the Windows its program sees (ExMsi),
 #                      installed, repaired, changed, upgraded and removed; its
 #                      packages beside it (test/packageversion/build_packages.py)
+#   NEWERNT.EXE        on-target test of "Run as newer NT" (ExSpoof /newer,
+#   NEWERNTC.EXE       ExSpoofGui /newer): programs get the oldest Windows that is
+#                      enough for them, one that refuses is offered a newer one;
+#                      the entries of Windows Explorer's menu; NEWERNTC is a
+#                      program without user32, whose version comes from its parent
 #   PRNDRV.EXE         on-target test of Windows XP SP2's AddPrinterDriverEx flag
 #                      APD_COPY_FROM_DIRECTORY (winspool -> ExSpool): an
 #                      installed driver's files installed from their own folder
@@ -709,10 +714,14 @@ MSI_UI_TEST_PACKAGE3="$REPO_DIR/build/msiui3.msi"
 [ -f "$MSI_UI_TEST_PACKAGE3" ] || fail "missing $MSI_UI_TEST_PACKAGE3 (run build/build.sh)"
 PACKAGE_VERSION_TEST_BINARY="$REPO_DIR/build/packageversiontest.exe"
 [ -f "$PACKAGE_VERSION_TEST_BINARY" ] || fail "missing $PACKAGE_VERSION_TEST_BINARY (run build/build.sh)"
-PACKAGE_VERSION_TEST_PACKAGES="pkgany pkgxp pkgnew pkgask pkgold pkgx64 pkgrst"
+PACKAGE_VERSION_TEST_PACKAGES="pkgany pkgxp pkgnew pkgask pkgold pkgx64 pkgrst pkgnt7"
 for package in $PACKAGE_VERSION_TEST_PACKAGES; do
     [ -f "$REPO_DIR/build/$package.msi" ] || fail "missing $REPO_DIR/build/$package.msi (run build/build.sh)"
 done
+NEWER_NT_TEST_BINARY="$REPO_DIR/build/newernttest.exe"
+[ -f "$NEWER_NT_TEST_BINARY" ] || fail "missing $NEWER_NT_TEST_BINARY (run build/build.sh)"
+NEWER_NT_CONSOLE_BINARY="$REPO_DIR/build/newernttest_console.exe"
+[ -f "$NEWER_NT_CONSOLE_BINARY" ] || fail "missing $NEWER_NT_CONSOLE_BINARY (run build/build.sh)"
 PRINT_DRIVER_TEST_BINARY="$REPO_DIR/build/printdrivertest.exe"
 [ -f "$PRINT_DRIVER_TEST_BINARY" ] || fail "missing $PRINT_DRIVER_TEST_BINARY (run build/build.sh)"
 SSE2_MATH_TEST_BINARY="$REPO_DIR/build/sse2mathtest.exe"
@@ -961,6 +970,8 @@ mcopy -o -i "$FAT_TARGET" "$PACKAGE_VERSION_TEST_BINARY"     "::/PKGVER.EXE"
 for package in $PACKAGE_VERSION_TEST_PACKAGES; do
     mcopy -o -i "$FAT_TARGET" "$REPO_DIR/build/$package.msi" "::/$(echo "$package" | tr a-z A-Z).MSI"
 done
+mcopy -o -i "$FAT_TARGET" "$NEWER_NT_TEST_BINARY"            "::/NEWERNT.EXE"
+mcopy -o -i "$FAT_TARGET" "$NEWER_NT_CONSOLE_BINARY"         "::/NEWERNTC.EXE"
 mcopy -o -i "$FAT_TARGET" "$PRINT_DRIVER_TEST_BINARY"        "::/PRNDRV.EXE"
 mcopy -o -i "$FAT_TARGET" "$SSE2_MATH_TEST_BINARY"           "::/SSE2MATH.EXE"
 mcopy -o -i "$FAT_TARGET" "$ACCOUNT_NAME_TEST_BINARY"        "::/ACCTNAME.EXE"

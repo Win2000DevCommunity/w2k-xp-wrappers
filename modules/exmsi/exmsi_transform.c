@@ -182,8 +182,8 @@ BOOL ExmBuildTransform(EXM_SEQUENCE sequence, EXM_VERSION version,
     char  numberText[3][12];
     ULONG numbers[3], i, k;
 
-    numbers[0] = ExmMajor(version) * 100 + ExmMinor(version);
-    numbers[1] = ExmBuild(version);
+    numbers[0] = ExmVersionNT(version);
+    numbers[1] = ExmWindowsBuild(version);
     numbers[2] = ExmServicePack(version);
     pool.Count  = 0;
     pool.IsFull = FALSE;

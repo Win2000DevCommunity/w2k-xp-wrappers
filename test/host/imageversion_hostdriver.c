@@ -14,6 +14,9 @@
     imageversion_hostdriver fixed <pe-file>
         The same mapping, then ExcImageFixedVersion: "file=<MS>.<LS>
         product=<MS>.<LS> flags=<flags>" (hex) or "none" / "skip".
+    imageversion_hostdriver subsystem <pe-file>
+        The same mapping, then ExcImageSubsystemVersion:
+        "subsystem=<major>.<minor>" or "none" / "skip".
     imageversion_hostdriver exportname <pe-file>
         The same mapping, then ExcImageExportName with the 32 bytes ExVersion
         gives it: "name=<text>" or "none" / "skip".
@@ -148,6 +151,21 @@ static int command_fixed(const char *path)
     return 0;
 }
 
+static int command_subsystem(const char *path)
+{
+    unsigned char *image = NULL;
+    ULONG major = 0, minor = 0;
+    int mapped = map_image(path, &image);
+    if (mapped < 0) return 2;
+    if (mapped == 0) { puts("skip"); return 0; }
+    if (ExcImageSubsystemVersion(ExcReadMappedImage, NULL, image, &major, &minor))
+        printf("subsystem=%lu.%lu\n", (unsigned long)major, (unsigned long)minor);
+    else
+        puts("none");
+    free(image);
+    return 0;
+}
+
 static int command_export_name(const char *path)
 {
     unsigned char *image = NULL;
@@ -253,12 +271,13 @@ int main(int argc, char **argv)
 {
     if (argc == 3 && strcmp(argv[1], "image") == 0)      return command_image(argv[2]);
     if (argc == 3 && strcmp(argv[1], "fixed") == 0)      return command_fixed(argv[2]);
+    if (argc == 3 && strcmp(argv[1], "subsystem") == 0)  return command_subsystem(argv[2]);
     if (argc == 3 && strcmp(argv[1], "exportname") == 0) return command_export_name(argv[2]);
     if (argc == 3 && strcmp(argv[1], "entry") == 0)      return command_entry(argv[2]);
     if (argc == 3 && strcmp(argv[1], "version") == 0)    return command_version(argv[2]);
     if (argc == 3 && strcmp(argv[1], "product") == 0)    return command_product(argv[2]);
     if (argc == 5 && strcmp(argv[1], "admits") == 0)     return command_admits(argv[2], argv[3], argv[4]);
-    fprintf(stderr, "usage: %s image|fixed|exportname <pe-file> | entry <text> | version <text> |"
+    fprintf(stderr, "usage: %s image|fixed|subsystem|exportname <pe-file> | entry <text> | version <text> |"
                     " product <text> | admits <entry> <productMS> <productLS>\n", argv[0]);
     return 2;
 }

@@ -40,6 +40,15 @@
     installation -- but not the older version that the new one removes on the
     way: that is told what it was told before.
 
+    A program that was started with "Run as newer NT" sees the oldest Windows
+    that is enough for itself. A package it brings may need a newer one -- or
+    take that one alone which it was made for: a package that refuses what the
+    program sees is told what it takes, and a product that was installed for a
+    newer Windows keeps that. That this was asked for is a word in the
+    environment variable by which compatibility layers are inherited
+    (include/exlayers.h); the service reads it in the program's memory, like the
+    version.
+
     The note of a product that is no longer installed counts for nothing and
     is thrown away. One case looks like that and is not: a package can restart
     Windows in the middle (its ForceReboot action), before the product is
@@ -53,6 +62,7 @@
     package is the file the engine's thread has opened last when it asks.
 ===========================================================================*/
 #include "exmsi_private.h"
+#include "exlayers.h"
 
 __declspec(dllimport) DWORD  WINAPI TlsAlloc(void);
 __declspec(dllimport) PVOID  WINAPI TlsGetValue(DWORD index);
@@ -72,6 +82,7 @@ __declspec(dllimport) void   WINAPI SetLastError(DWORD error);
 __declspec(dllimport) HMODULE WINAPI GetModuleHandleW(LPCWSTR name);
 __declspec(dllimport) FARPROC WINAPI GetProcAddress(HMODULE module, LPCSTR name);
 __declspec(dllimport) LPWSTR WINAPI GetCommandLineW(void);
+__declspec(dllimport) DWORD  WINAPI GetEnvironmentVariableW(LPCWSTR name, LPWSTR value, DWORD capacity);
 __declspec(dllimport) BOOL   WINAPI OpenThreadToken(HANDLE thread, DWORD access, BOOL openAsSelf, HANDLE *token);
 __declspec(dllimport) BOOL   WINAPI SetThreadToken(HANDLE *thread, HANDLE token);
 __declspec(dllimport) LONG   WINAPI RegOpenKeyExW(HANDLE key, LPCWSTR subKey, DWORD options, DWORD access, HANDLE *result);
@@ -103,6 +114,9 @@ __declspec(dllimport) ULONG  WINAPI ExRpcrt4CallingProcess(void);
 #define EXM_PEB_PARAMETERS_OFFSET    0x010u
 #define EXM_PEB_VERSION_OFFSET       0x0A4u
 #define EXM_COMMAND_LINE_OFFSET      0x040u      /* in RTL_USER_PROCESS_PARAMETERS: a UNICODE_STRING */
+#define EXM_ENVIRONMENT_OFFSET       0x048u      /* there, too: the address of the environment block */
+#define EXM_ENVIRONMENT_BYTES        0x20000u    /* more of one is not looked at */
+#define EXM_PAGE_BYTES               0x1000u
 typedef struct _EXM_PEB_VERSION {
     ULONG  Major;
     ULONG  Minor;
@@ -136,6 +150,8 @@ typedef struct _EXM_WORK {
     EXM_VERSION Version;                 /* the Windows the work's package is told; the asker's until that is known */
     BOOL        IsWithinInstallation;    /* a thread at work on an installation has started this one */
     BOOL        GoesOnAfterRestart;      /* Windows was restarted in the middle of it and has started it again */
+    BOOL        TakesNewer;              /* the user has asked for "a newer NT" as the program and each of its
+                                            packages needs it: any Windows a package takes may be told */
 
     /* Of the thread the engine runs in alone: */
     WCHAR       OpenedFile[MAX_PATH];    /* the compound file it has opened last */
@@ -256,6 +272,43 @@ static BOOL ExmProcessGoesOnAfterRestart(HANDLE process, const BYTE *peb)
     return goesOn;
 }
 
+/* Whether __COMPAT_LAYER in an environment block says "a newer NT". */
+static BOOL ExmBlockTakesNewer(const WCHAR *block, ULONG characters)
+{
+    WCHAR value[EX_LAYER_STRING_CAPACITY];
+    EX_LAYER_REQUEST request;
+
+    if (!ExLayerFindInEnvironmentBlock(block, TRUE, characters, value, EX_LAYER_STRING_CAPACITY)) return FALSE;
+    ExLayerReadString(value, &request);
+    return request.newerNt;
+}
+
+/* The same about another process. Windows 2000 notes nowhere how long a
+   process's environment is: it is read page by page as far as it goes. */
+static BOOL ExmProcessTakesNewer(HANDLE process, const BYTE *peb)
+{
+    const BYTE *parameters, *environment;
+    WCHAR *block;
+    ULONG  bytes = 0, part;
+    BOOL   takesNewer = FALSE;
+
+    if (!ExmReadProcess(process, peb + EXM_PEB_PARAMETERS_OFFSET, &parameters, sizeof(parameters)) ||
+        !ExmReadProcess(process, parameters + EXM_ENVIRONMENT_OFFSET, &environment, sizeof(environment)) ||
+        environment == NULL)
+        return FALSE;
+    block = (WCHAR *)HeapAlloc(GetProcessHeap(), 0, EXM_ENVIRONMENT_BYTES);
+    if (block == NULL) return FALSE;
+    while (bytes < EXM_ENVIRONMENT_BYTES) {
+        part = EXM_PAGE_BYTES - (ULONG)((ULONG_PTR)(environment + bytes) & (EXM_PAGE_BYTES - 1));
+        if (part > EXM_ENVIRONMENT_BYTES - bytes) part = EXM_ENVIRONMENT_BYTES - bytes;
+        if (!ExmReadProcess(process, environment + bytes, (BYTE *)block + bytes, part)) break;
+        bytes += part;
+    }
+    if (bytes != 0) takesNewer = ExmBlockTakesNewer(block, bytes / sizeof(WCHAR));
+    HeapFree(GetProcessHeap(), 0, block);
+    return takesNewer;
+}
+
 /* What the service does for a program: the version the program sees, when it
    is another than the one that runs. Nothing is known of a process that
    cannot be read. */
@@ -273,6 +326,7 @@ static void ExmDescribeWorkForProcess(DWORD processId, EXM_WORK *work)
             !ExmIsRunningVersion(seen.Major, seen.Minor))
             work->AskerVersion = work->Version = ExmPackPebVersion(&seen);
         work->GoesOnAfterRestart = ExmProcessGoesOnAfterRestart(process, information.PebBaseAddress);
+        work->TakesNewer         = ExmProcessTakesNewer(process, information.PebBaseAddress);
     }
     CloseHandle(process);
 }
@@ -295,15 +349,19 @@ static EXM_WORK *ExmWorkOfThisThread(void)
    it answers. */
 static void ExmDescribeThisWork(EXM_WORK *work)
 {
+    static const WCHAR kLayerVariable[] = EX_LAYER_VARIABLE_INITIALIZER;
     const EXM_WORK *own = ExmWorkOfThisThread();
+    EX_LAYER_REQUEST request;
+    WCHAR  layers[EX_LAYER_STRING_CAPACITY];
     const WCHAR *commandLine;
     ULONG  characters = 0;
     HANDLE clientToken;
-    DWORD  clientProcessId, error = GetLastError();
+    DWORD  clientProcessId, length, error = GetLastError();
 
     work->AskerVersion = work->Version = EXM_NO_VERSION;
     work->IsWithinInstallation = FALSE;
     work->GoesOnAfterRestart = FALSE;
+    work->TakesNewer = FALSE;
     work->OpenedFile[0] = 0;
     work->AskedAbout[0] = 0;
     work->PackageAsksFor = EXM_NO_VERSION;
@@ -311,6 +369,7 @@ static void ExmDescribeThisWork(EXM_WORK *work)
         work->AskerVersion = work->Version = own->Version;
         work->IsWithinInstallation = TRUE;
         work->GoesOnAfterRestart = own->GoesOnAfterRestart;
+        work->TakesNewer = own->TakesNewer;
         return;
     }
     if (g_isService) {
@@ -325,15 +384,26 @@ static void ExmDescribeThisWork(EXM_WORK *work)
         commandLine = GetCommandLineW();
         while (commandLine[characters] != 0) characters++;
         work->GoesOnAfterRestart = ExmCommandGoesOnAfterRestart(commandLine, characters);
+        length = GetEnvironmentVariableW(kLayerVariable, layers, EX_LAYER_STRING_CAPACITY);
+        if (length != 0 && length < EX_LAYER_STRING_CAPACITY) {
+            ExLayerReadString(layers, &request);
+            work->TakesNewer = request.newerNt;
+        }
     }
     SetLastError(error);
 }
 
-EXM_VERSION ExmVersionOfThisWork(void)
+EXM_VERSION ExmVersionOfThisWork(BOOL *takesNewer)
 {
     EXM_WORK work;
     ExmDescribeThisWork(&work);
+    *takesNewer = work.TakesNewer;
     return work.Version;
+}
+
+BOOL ExmIsAnsweringProgram(void)
+{
+    return g_isService && ExmWorkOfThisThread() == NULL;
 }
 
 /* What a thread of Windows Installer is started with. */
@@ -476,31 +546,66 @@ static BOOL ExmIsAskedAgain(EXM_WORK *work, const WCHAR *productCode)
     return isSame;
 }
 
+/* What a transform has to tell a package that is to see `version`
+   (EXM_NO_VERSION: what the process sees). Nothing, when msi.dll says the same
+   by itself: it makes the package's numbers from the version the process sees
+   -- also those of Windows 10, which its own Windows Installer does not use. */
+static EXM_VERSION ExmVersionToTell(EXM_VERSION version, EXM_VERSION toldHere)
+{
+    if (version == EXM_NO_VERSION) version = toldHere;
+    if (version == toldHere && ExmVersionNT(version) == ExmMajor(version) * 100 + ExmMinor(version))
+        return EXM_NO_VERSION;
+    return version;
+}
+
+/* The version for a package of a program that was run as newer NT and sees
+   `seen`: the one the product was installed for, when that is newer, and
+   whichever the package takes that would refuse it. EXM_NO_VERSION: what the
+   program sees. (Packed versions compare like the versions.) */
+static EXM_VERSION ExmVersionInNewerRun(const EXM_WORK *work, const WCHAR *productCode, EXM_VERSION seen, BOOL isKnown)
+{
+    EXM_VERSION version = seen, taken, recalled = isKnown ? ExmRecallProduct(productCode) : EXM_NO_VERSION;
+
+    if (recalled > version) version = recalled;
+    if (work->OpenedFile[0] != 0) {
+        taken = ExmVersionPackageAsksFor(work->OpenedFile, productCode, version, isKnown, TRUE);
+        if (taken != EXM_NO_VERSION) version = taken;
+    }
+    return version == seen ? EXM_NO_VERSION : version;
+}
+
 EXM_VERSION ExmVersionForPackage(const WCHAR *productCode)
 {
     EXM_VERSION version = EXM_NO_VERSION, toldHere = ExmVersionToldHere();
     EXM_WORK   *work = ExmWorkOfThisThread(), noThreadOfTheEngine;
     BOOL        isKnown;
 
-    /* A program that was given another Windows and shows the dialogs of its
-       package: msi.dll tells the package what the program sees. */
-    if (!g_isService && !ExmIsRunningVersion(ExmMajor(toldHere), ExmMinor(toldHere))) return EXM_NO_VERSION;
-
     if (work == NULL) {                      /* a program that opens a package itself */
         ExmDescribeThisWork(&noThreadOfTheEngine);
         work = &noThreadOfTheEngine;
     }
-    if (ExmIsAskedAgain(work, productCode)) return work->Version != toldHere ? work->Version : EXM_NO_VERSION;
+    if (ExmIsAskedAgain(work, productCode)) return ExmVersionToTell(work->Version, toldHere);
 
     /* (Asked as the user: the product may be installed for this user alone.) */
     isKnown = g_queryProductState(productCode) != EXM_INSTALLSTATE_UNKNOWN;
+
+    /* A program that was given another Windows and shows the dialogs of its
+       package: msi.dll tells the package what the program sees. The service
+       goes by the same rules, and notes it. */
+    if (!g_isService && !ExmIsRunningVersion(ExmMajor(toldHere), ExmMinor(toldHere))) {
+        if (work->TakesNewer) work->Version = ExmVersionInNewerRun(work, productCode, toldHere, isKnown);
+        return ExmVersionToTell(work->Version, toldHere);
+    }
+
     if (work->AskerVersion != EXM_NO_VERSION && !(work->IsWithinInstallation && isKnown)) {
-        version = work->AskerVersion;
+        if (work->TakesNewer) version = ExmVersionInNewerRun(work, productCode, work->AskerVersion, isKnown);
+        if (version == EXM_NO_VERSION) version = work->AskerVersion;
     } else {
         if (isKnown || work->GoesOnAfterRestart) version = ExmRecallProduct(productCode);
         if (version == EXM_NO_VERSION) {
             if (work->PackageAsksFor == EXM_NO_VERSION && work->OpenedFile[0] != 0)
-                work->PackageAsksFor = ExmVersionPackageAsksFor(work->OpenedFile, productCode, toldHere, isKnown);
+                work->PackageAsksFor = ExmVersionPackageAsksFor(work->OpenedFile, productCode, toldHere, isKnown,
+                                                                work->TakesNewer);
             version = work->PackageAsksFor;
         }
     }
@@ -508,5 +613,5 @@ EXM_VERSION ExmVersionForPackage(const WCHAR *productCode)
     else if (!isKnown) ExmForgetProduct(productCode);
 
     work->Version = version;                 /* what this thread starts for the package follows */
-    return version != toldHere ? version : EXM_NO_VERSION;
+    return ExmVersionToTell(version, toldHere);
 }

@@ -28,7 +28,8 @@ EXECUTE, USER_INTERFACE = 0, 1
 # version given to a program -> what a package reads
 VERSIONS = {(5, 1, 2600, 3): (501, 2600, 3), (5, 1, 2600, 0): (501, 2600, 0), (5, 2, 3790, 1): (502, 3790, 1),
             (6, 0, 6002, 2): (600, 6002, 2), (6, 1, 7601, 1): (601, 7601, 1), (4, 0, 1381, 5): (400, 1381, 5),
-            (10, 0, 19045, 0): (1000, 19045, 0), (5, 0, 2195, 4): (500, 2195, 4)}
+            (6, 3, 9600, 0): (603, 9600, 0), (10, 0, 19045, 0): (603, 9600, 0),      # (Windows Installer's own numbers there)
+            (5, 0, 2195, 4): (500, 2195, 4)}
 
 STREAM_ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz._"
 STRING, SHORT = "string", "short"

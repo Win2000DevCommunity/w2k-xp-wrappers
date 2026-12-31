@@ -127,10 +127,12 @@ and DLL-initialisation cost low.
   plus standalone executables / residents (not host-DLL shims):
      ExSvcHost.exe   LocalSystem bridge service (runs programs as S-1-5-19/20)
      ExSvcAcctd.exe  service-account preparer + ObjectName watcher
-     ExSpoof.exe     per-process OS-version spoofer (PEB, XP SP3 by default)
+     ExSpoof.exe     per-process OS-version spoofer (PEB; XP SP3 by default, with /newer the
+                     Windows the program needs)
      ExCompat.dll    registry-driven, per-application OS-version shim (resident)
      ExCompatCfg.exe command-line tool to manage ExCompat's saved entries
-     ExSpoofGui.exe  friendly classic-Windows front-end over ExSpoof/ExCompatCfg
+     ExSpoofGui.exe  friendly classic-Windows front-end over ExSpoof/ExCompatCfg, and "Run as
+                     newer NT" in the menu of programs and packages
      ExWerFault.exe  the AeDebug crash handler: Vista's application recovery and restart
      wbem\ExWmiPrv.exe  WMI's provider host: Windows XP's WMI providers run in it
 ```
@@ -273,7 +275,20 @@ or by a resident that corrects process state at runtime.
 | **ExBcrypt** (Bcrypt.dll) | 0x5C4C0000, CNG | the SPP crypto surface | A real **Bcrypt.dll for Windows 2000** — which has no CNG at all. Genuine, test-vector-verified SHA-256/384/512, SHA-1, MD5, HMAC-over-any, `BCryptGenRandom`, and RSA PKCS#1 v1.5 `BCryptVerifySignature` + `CryptImportPublicKeyInfoEx2`-equivalent. (Implemented from first principles — W2K has no SHA-2 anywhere to delegate to.) |
 | **ExUxTheme** (uxtheme.dll) | 0x5C3C0000, 53 exports (48 named + 5 by ordinal) | Office 2010 `setup.exe`, MPC-HC (ordinal 61), pywin32's `_winxptheme`, any XP program that draws themed controls | **Windows XP SP3's uxtheme as it runs with the Windows Classic style** — Windows 2000's look stays the default: no visual style is ever loaded, so every window keeps Windows 2000's classic appearance. XP's export table (the 48 named exports at XP's ordinals, OpenThemeDataEx at ordinal-only #61, the Classic* system functions #43–#46; XP's aliases GetThemeColor = GetThemeEnumValue = GetThemeInt and GetThemeFilename = GetThemeString kept), and XP's own code on that path, ported from its uxtheme.dll: each function's argument checks before the handle check (E_INVALIDARG / E_POINTER / E_HANDLE in XP's order), the window properties SetWindowTheme and EnableThemeDialogTexture keep at XP's fixed atoms (0xA910–0xA917) and their WM_THEMECHANGED, DrawThemeParentBackground's WM_ERASEBKGND / WM_PRINTCLIENT handshake with the parent and its clip region, the system values through a NULL theme (classic colors, brushes, sizes, fonts), EnableTheming's ThemeManager settings and visual-style policy in the user's own hive, GetThemeDocumentationProperty reading a visual-style file's documentation section with XP's parser. Three answers differ from XP's for Windows 2000's own reasons (DrawThemeIcon needs Common Controls 6.0; Windows 2000's user32 has no flat-menu setting; no themeui to reapply a style), documented in DEFERRED_LOWLEVEL.md. Held to XP's uxtheme.dll in one emulator by `test/host/exuxtheme_hosttest.py` (26,370 checks) and on the target by `test/uxthemetest.c` (69 checks, the same on Windows XP SP3 with its Themes service stopped). |
 | **ExCompat** (ExCompat.dll, resident) | registry-driven | setup.exe + installed Office apps | Raises the OS version *only the named programs* see (to e.g. Windows XP SP3) via `GetVersion`/`GetVersionEx`/`VerifyVersionInfo`, per-application by name from a saved registry entry — the *fcwin2k* model — while the real W2K keeps reporting 5.0 to winlogon, the SCM and everything else. It also applies **Windows XP's compatibility layers and their inheritance through `__COMPAT_LAYER`** by Windows XP's own rules (the Layers store by long path, the inherited variable written back by a layered process, system programs left out and the variable dropped there except by `cmd.exe`; `include/exlayers.h`, DEFERRED_LOWLEVEL.md B45). |
-| **ExSpoof** (ExSpoof.exe) | per-process | one-shot launches | Launches an XP-era target on Windows 2000 by doing two things its own process needs, both in memory only: (1) it **relaxes its own subsystem-version loader gate** (`kernel32!BasepIsImageVersionOk`) so `CreateProcess` will accept a PE whose subsystem version is > 5.0 — e.g. Office 2010 `setup.exe` (subsystem 5.1), which a plain launcher cannot start (`CreateProcess` fails `ERROR_BAD_EXE_FORMAT` / 193); and (2) it writes the chosen newer version into the **target's PEB** before the target executes a single instruction, so the target sees (say) XP SP3 from its very first version check. Touches nothing system-wide — no registry value, no patched on-disk DLL; when it exits there is nothing to undo. The spoof reaches the target's **children** as Windows XP hands a compatibility choice down: ExSpoof sets `__COMPAT_LAYER` in the environment the target inherits to the layer naming exactly the chosen version (`WINXPSP3`), and `ExCompat` applies it in each child by Windows XP's rules (DEFERRED_LOWLEVEL.md B45). |
+| **ExSpoof** (ExSpoof.exe) | per-process | one-shot launches | Launches an XP-era target on Windows 2000 by doing two things its own process needs, both in memory only: (1) it **relaxes its own subsystem-version loader gate** (`kernel32!BasepIsImageVersionOk`) so `CreateProcess` will accept a PE whose subsystem version is > 5.0 — e.g. Office 2010 `setup.exe` (subsystem 5.1), which a plain launcher cannot start (`CreateProcess` fails `ERROR_BAD_EXE_FORMAT` / 193); and (2) it writes the chosen newer version into the **target's PEB** before the target executes a single instruction, so the target sees (say) XP SP3 from its very first version check. Touches nothing system-wide — no registry value, no patched on-disk DLL; when it exits there is nothing to undo. The spoof reaches the target's **children** as Windows XP hands a compatibility choice down: ExSpoof sets `__COMPAT_LAYER` in the environment the target inherits to the layer naming exactly the chosen version (`WINXPSP3`), and `ExCompat` applies it in each child by Windows XP's rules (DEFERRED_LOWLEVEL.md B45). With `/newer` it takes the oldest Windows that is enough for the program or package itself (`exspoof_choice.c`), see *Run as newer NT* below. |
+
+### Run as newer NT -- the Windows a program needs, found by itself
+
+The entry "Run as newer NT" in the menu of `.exe`, `.msi` and `.msp` files (made by Setup, in the language of the running Windows) is
+`ExSpoofGui.exe /newer "%1" %*`. Five parts work together (DEFERRED_LOWLEVEL.md B54):
+
+| Part | What it does |
+|---|---|
+| ExSpoof `/newer` (`modules/exspoof`) | takes the oldest Windows that is enough: the header, the imports held against a table of what Windows Vista and later brought, the libraries beside the program; a package's launch conditions. Tells who started it what became of the program (`/report`, `exspoof_report.h`) |
+| ExSpoofGui `/newer` (`modules/exspoofgui`) | starts ExSpoof, watches the program's processes and message boxes, understands a refusal in any language, asks whether to start again with the next Windows, remembers the answer for that file |
+| ExCompat | gives what the program starts at least the run's Windows, and a newer one to a program made for that (the word `NEWERNT` in `__COMPAT_LAYER`); a program ExSpoof has given its version keeps it whatever is remembered for its name (`include/exgiven.h`) |
+| ExMsi | tells each package of the run the Windows it takes, when it refuses the run's |
+| Setup | makes and removes the entries |
 
 ### Using the ExCompat per-application version spoof (`ExCompatCfg.exe`, on-image name `EXCCFG.EXE`)
 
@@ -383,12 +398,10 @@ next to the two tools; it re-implements none of their logic — every action jus
 matching tool — and both it and `ExCompatCfg` take the friendly-name ↔ version-number table
 from the one shared header `include/exverpresets.h`, so they can never disagree.
 
-What makes it *intelligent*: pick a program (Browse…, or pass it on the command line / drop it
-on the exe) and it reads that program's PE headers, reports which Windows it was built for
-(GUI vs console, subsystem version), and **pre-selects the right spoof** — an XP (5.1) program
-auto-selects "Windows XP SP3" with the loader gate relaxed, a native 5.0 program is reported
-as needing nothing. Then one **Go** button either:
-- **runs it now** — launches it once through `ExSpoof /osver: /sp:` (the chosen version), or
+What makes it *intelligent*: pick a program or package (Browse…, or pass it on the command line / drop it
+on the exe) and it shows which Windows that needs and why. The list "Pretend to be" stands on **The Windows it
+needs** -- *Run as newer NT*, above --; a certain one can be chosen instead. Then one **Go** button either:
+- **runs it now** — once, through `ExSpoof`, or
 - **remembers it** — `ExCompatCfg /set` (+ `/relax`), honouring the resident on/off checkbox,
 
 by a radio choice. A **Remembered programs** list shows every saved entry with its version and

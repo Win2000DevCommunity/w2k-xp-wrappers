@@ -8,10 +8,11 @@
     eval CONDITION [NAME=VALUE ...]
         -> "true", "false" or "unknown". A property that is not named is
            unknown; one with the value "-" is not set.
-    ask MAJOR MINOR BUILD SERVICEPACK INSTALLED SAMEPRODUCT [CONDITION ...]
+    ask MAJOR MINOR BUILD SERVICEPACK INSTALLED SAMEPRODUCT ANYWINDOWS [CONDITION ...]
         -> "none" or "MAJOR.MINOR.BUILD.SERVICEPACK" for a package with these
            launch conditions. SAMEPRODUCT 0: the file is another product's;
-           2: it is no package. No condition: it has no such table.
+           2: it is no package. ANYWINDOWS 1: the user has asked for a newer
+           Windows. No condition: it has no such table.
 
   Windows Installer's functions for databases stand below as functions over that
   package; every handle has to be closed at the end. Built with gcc -m32 (the
@@ -165,15 +166,16 @@ int main(void)
             free(condition);
         } else if (command != NULL && strcmp(command, "ask") == 0) {
             static const WCHAR other[] = { '{','5','D','0','C','3','A','7','E','}', 0 }, path[] = { 'p', 0 };
-            int numbers[6];
+            int numbers[7];
             EXM_VERSION version;
-            for (i = 0; i < 6; i++) numbers[i] = atoi(strtok(NULL, " \r\n"));
+            for (i = 0; i < 7; i++) numbers[i] = atoi(strtok(NULL, " \r\n"));
             g_product = numbers[5];
             g_conditionCount = 0;
             while ((token = strtok(NULL, " \r\n")) != NULL && g_conditionCount < MANY) g_conditions[g_conditionCount++] = Decode(token);
             g_open = 0;
             version = ExmVersionPackageAsksFor(path, g_product == 0 ? other : kProduct,
-                                               ExmPackVersion(numbers[0], numbers[1], numbers[2], numbers[3]), numbers[4]);
+                                               ExmPackVersion(numbers[0], numbers[1], numbers[2], numbers[3]), numbers[4],
+                                               numbers[6]);
             if (g_open != 0) printf("LEAK %d\n", g_open);
             else if (version == EXM_NO_VERSION) printf("none\n");
             else printf("%u.%u.%u.%u\n", (unsigned)ExmMajor(version), (unsigned)ExmMinor(version),

@@ -483,19 +483,38 @@ def sample_cases():
             export_name = export.name if export is not None else None
             expected_name = ("name=" + export_name.decode("latin-1")
                              if export_name and len(export_name) < 32 else "none")
+            header = pe.OPTIONAL_HEADER
+            expected_subsystem = "subsystem=%d.%d" % (header.MajorSubsystemVersion, header.MinorSubsystemVersion)
+            if run("subsystem", path) != expected_subsystem:
+                mismatches += 1
+                if mismatches <= 10:
+                    print("    %s: driver %s, pefile %s" % (path, run("subsystem", path), expected_subsystem))
             got_name = run("exportname", path)
             if got_name != expected_name:
                 mismatches += 1
                 if mismatches <= 10:
                     print("    %s: driver %s, pefile %s" % (path, got_name, expected_name))
     check(checked > 0 and mismatches == 0,
-          "%d real PE32 images agree with pefile's VS_FIXEDFILEINFO and export name (%d not mappable, skipped)"
+          "%d real PE32 images agree with pefile's VS_FIXEDFILEINFO, subsystem version and export name (%d not mappable, skipped)"
           % (checked, skipped))
+
+
+def subsystem_cases():
+    """The Windows a program was made for: MajorSubsystemVersion.MinorSubsystemVersion."""
+    image = bytearray(pe_image())
+    optional = struct.unpack_from("<I", image, 0x3C)[0] + 24
+    for major, minor in [(4, 0), (5, 1), (6, 0), (10, 0), (0, 0), (65535, 65535)]:
+        struct.pack_into("<HH", image, optional + 48, major, minor)
+        check(driver_answer("subsystem", bytes(image)) == "subsystem=%d.%d" % (major, minor),
+              "a program made for Windows %d.%d" % (major, minor))
+    struct.pack_into("<H", image, optional, 0x20B)                       # PE32+: not of this kind
+    check(driver_answer("subsystem", bytes(image)) in ("none", "skip"), "a 64-bit program's header is not read")
 
 
 def main():
     build()
     seed = synthetic_cases()
+    subsystem_cases()
     fixed_version_cases()
     export_name_cases()
     fuzz_cases(pe_image(seed))

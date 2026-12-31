@@ -29,3 +29,9 @@ EXPORTS
     RestartDialogs
     RestartRemoval
     RestartAfterRestart
+    SevenDllImmediate
+    SevenDllDeferred
+    SevenDllSystem
+    SevenDialogs
+    SevenRemoval
+    SevenAfterRestart

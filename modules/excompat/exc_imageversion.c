@@ -20,6 +20,7 @@
    precedes the optional header; these are offsets within the optional header. */
 #define EXC_PE_OPTIONAL_HEADER     24u
 #define EXC_PE32_MAGIC             0x10Bu
+#define EXC_OPT_SUBSYSTEM_VERSION  48u      /* MajorSubsystemVersion, MinorSubsystemVersion */
 #define EXC_OPT_SIZE_OF_IMAGE      56u
 #define EXC_OPT_DIRECTORY_COUNT    92u
 #define EXC_OPT_DIRECTORIES        96u
@@ -226,6 +227,18 @@ BOOL ExcImageProductMajor(EXC_IMAGE_READER read, void *readerContext,
     EXC_FIXED_VERSION fixed;
     if (productMajor == NULL || !ExcImageFixedVersion(read, readerContext, imageBase, &fixed)) return FALSE;
     *productMajor = fixed.productVersionMS >> 16;
+    return TRUE;
+}
+
+BOOL ExcImageSubsystemVersion(EXC_IMAGE_READER read, void *readerContext,
+                              const BYTE *imageBase, ULONG *major, ULONG *minor)
+{
+    BYTE  header[EXC_PE32_NT_HEADER_BYTES];
+    ULONG sizeOfImage;
+
+    if (!ExcReadNtHeader(read, readerContext, imageBase, header, &sizeOfImage)) return FALSE;
+    *major = ExcLoadU16(header + EXC_PE_OPTIONAL_HEADER + EXC_OPT_SUBSYSTEM_VERSION);
+    *minor = ExcLoadU16(header + EXC_PE_OPTIONAL_HEADER + EXC_OPT_SUBSYSTEM_VERSION + 2);
     return TRUE;
 }
 

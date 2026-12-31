@@ -13,6 +13,9 @@
   Now each package is asked, before its installation begins, whether it would
   refuse what it is going to be told, and whether another Windows would do
   (the versions of exverpresets.h, in that order; Windows XP SP3 comes first).
+  Up to Windows Vista that goes by itself. What a package for a still newer
+  Windows needs is mostly not there: it is told that one when the user has said
+  so -- for the package, or by "Run as newer NT" for the program that brings it.
   Its launch conditions say so (exmsi_condition.c), as far as they are about
   Windows: one that is false on every Windows is about something else, and one
   that depends on something not known yet refuses nothing. The answer is noted
@@ -89,11 +92,8 @@ static BOOL ExmLookUpProperty(void *context, const WCHAR *name, WCHAR *value, UL
 
     (void)capacity;
     value[0] = 0;
-    if (ExmIsProperty(name, "VersionNT")) {
-        ExmPutNumber(value, ExmMajor(known->Windows) * 100 + ExmMinor(known->Windows));
-        return TRUE;
-    }
-    if (ExmIsProperty(name, "WindowsBuild"))          { ExmPutNumber(value, ExmBuild(known->Windows)); return TRUE; }
+    if (ExmIsProperty(name, "VersionNT"))             { ExmPutNumber(value, ExmVersionNT(known->Windows)); return TRUE; }
+    if (ExmIsProperty(name, "WindowsBuild"))          { ExmPutNumber(value, ExmWindowsBuild(known->Windows)); return TRUE; }
     if (ExmIsProperty(name, "ServicePackLevel"))      { ExmPutNumber(value, ExmServicePack(known->Windows)); return TRUE; }
     if (ExmIsProperty(name, "ServicePackLevelMinor")) { ExmPutNumber(value, 0); return TRUE; }
     if (ExmIsProperty(name, "Installed")) {
@@ -167,7 +167,16 @@ static void ExmAskConditions(const EXM_DATABASE_FUNCTIONS *functions, EXM_HANDLE
     functions->CloseInstallerHandle(view);
 }
 
-EXM_VERSION ExmVersionPackageAsksFor(const WCHAR *path, const WCHAR *productCode, EXM_VERSION told, BOOL isInstalled)
+/* Whether a preset is told to a package that nobody has asked for it. */
+static BOOL ExmIsToldUnasked(ULONG preset)
+{
+    const EX_VER_PRESET *windows = &kExVerPresets[preset];
+    return windows->major < EX_VER_NEWEST_UNASKED_MAJOR ||
+           (windows->major == EX_VER_NEWEST_UNASKED_MAJOR && windows->minor <= EX_VER_NEWEST_UNASKED_MINOR);
+}
+
+EXM_VERSION ExmVersionPackageAsksFor(const WCHAR *path, const WCHAR *productCode, EXM_VERSION told, BOOL isInstalled,
+                                     BOOL mayBeAnyWindows)
 {
     EXM_DATABASE_FUNCTIONS functions;
     EXM_ANALYSIS analysis;
@@ -189,6 +198,7 @@ EXM_VERSION ExmVersionPackageAsksFor(const WCHAR *path, const WCHAR *productCode
 
     if (analysis.Refuses)
         for (i = 0; i < (ULONG)EX_VER_PRESET_COUNT; i++)
-            if ((analysis.Acceptable & (1u << i)) != 0) return ExmPresetVersion(i);
+            if ((analysis.Acceptable & (1u << i)) != 0 && (mayBeAnyWindows || ExmIsToldUnasked(i)))
+                return ExmPresetVersion(i);
     return EXM_NO_VERSION;
 }

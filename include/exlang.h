@@ -127,6 +127,13 @@ typedef enum {
     EX_STR_FOLLOWED_WINDOWS, /* message: Windows has replaced system DLLs, ExWrapper has
                                 augmented the new ones; a restart, please (Section 10r) */
     EX_STR_NOT_FOLLOWED,     /* message: ... and could not augment "%1", the files' names */
+    EX_STR_MENU_NEWER_NT,    /* the entry of Windows Explorer's menu for programs and packages
+                                (exwrapsetup.c Section 10s), and its verify label */
+    EX_STR_GUI_AUTOMATIC,    /* ExSpoofGui: the first entry of the list behind "Pretend to
+                                be:"; EX_STR_GUI_RECOMMENDED follows it */
+    EX_STR_GUI_REFUSED,      /* ExSpoofGui: the question after a program has refused the Windows
+                                it saw; "%1" the program's name, "%2" the Windows it saw,
+                                "%3" the one it is to see (exspoofgui_newer.c) */
 
     EX_STR__COUNT
 } EX_STR_ID;
@@ -194,7 +201,7 @@ static const WCHAR *const kStr_en[EX_STR__COUNT] = {
     L"I couldn't read that file as a Windows program. Please pick a .exe or .msi.",
     L"That is not a 32-bit x86 program, so Windows 2000 cannot run it even with a version spoof.",
     L"It will not start on Windows 2000 as-is. I've set it to pretend to be ",
-    L"Windows 2000 can start it as is. If it still asks for a newer Windows, choose Windows XP SP3, then press Go.",
+    L"Windows 2000 can start it as is. If it still asks for a newer Windows, press Go: ExSpoof finds the one it takes.",
     L"  (recommended)",
     /* ExSpoofGui runtime messages */
     L"I couldn't start ExSpoof. Make sure ExSpoof.exe is next to this program.",
@@ -240,6 +247,9 @@ static const WCHAR *const kStr_en[EX_STR__COUNT] = {
     [EX_STR_HUNG_PROGRAM_ENDED] = L"hung while it was closing; Setup has ended it",
     [EX_STR_FOLLOWED_WINDOWS] = L"Windows has replaced some of its system files -- for another type of computer, or with an update. ExWrapper has extended the new files as well. Please restart the computer, so that Windows uses them.",
     [EX_STR_NOT_FOLLOWED] = L"Windows has replaced some of its system files, and ExWrapper could not extend the new ones: %1. Programs made for Windows XP may no longer start. Please run ExWrapper's Setup again. The reason is in ExWrapperSetup.log in the Windows folder.",
+    [EX_STR_MENU_NEWER_NT] = L"Run as newer NT",
+    [EX_STR_GUI_AUTOMATIC] = L"The Windows it needs",
+    [EX_STR_GUI_REFUSED] = L"\"%1\" did not want to run on %2.\r\n\r\nStart it again as %3?",
 };
 
 /* French. */
@@ -295,7 +305,7 @@ static const WCHAR *const kStr_fr[EX_STR__COUNT] = {
     L"Je n'ai pas pu lire ce fichier comme un programme Windows. Choisissez un .exe ou un .msi.",
     L"Ce n'est pas un programme x86 32 bits ; Windows 2000 ne peut pas l'exécuter même avec une usurpation de version.",
     L"Il ne démarrera pas tel quel sur Windows 2000. Je l'ai réglé pour se faire passer pour ",
-    L"Windows 2000 peut le lancer tel quel. S'il réclame quand même un Windows plus récent, choisissez Windows XP SP3, puis cliquez sur Lancer.",
+    L"Windows 2000 peut le lancer tel quel. S'il réclame quand même un Windows plus récent, cliquez sur Lancer : ExSpoof trouve celui qu'il lui faut.",
     L"  (recommandé)",
     /* ExSpoofGui runtime messages */
     L"Je n'ai pas pu démarrer ExSpoof. Vérifiez qu'ExSpoof.exe est à côté de ce programme.",
@@ -340,6 +350,9 @@ static const WCHAR *const kStr_fr[EX_STR__COUNT] = {
     [EX_STR_HUNG_PROGRAM_ENDED] = L"s'est bloqu\u00e9 pendant sa fermeture\u00a0; le programme d'installation l'a arr\u00eat\u00e9",
     [EX_STR_FOLLOWED_WINDOWS] = L"Windows a remplacé certains de ses fichiers système, pour un autre type d'ordinateur ou par une mise à jour. ExWrapper a aussi étendu les nouveaux fichiers. Redémarrez l'ordinateur pour que Windows les utilise.",
     [EX_STR_NOT_FOLLOWED] = L"Windows a remplacé certains de ses fichiers système et ExWrapper n'a pas pu étendre les nouveaux : %1. Des programmes conçus pour Windows XP risquent de ne plus démarrer. Relancez l'installation d'ExWrapper. La raison se trouve dans ExWrapperSetup.log, dans le dossier Windows.",
+    [EX_STR_MENU_NEWER_NT] = L"Exécuter comme un NT plus récent",
+    [EX_STR_GUI_AUTOMATIC] = L"Le Windows dont il a besoin",
+    [EX_STR_GUI_REFUSED] = L"« %1 » n'a pas voulu fonctionner sous %2.\r\n\r\nLe relancer en tant que %3 ?",
 };
 
 /* German. */
@@ -395,7 +408,7 @@ static const WCHAR *const kStr_de[EX_STR__COUNT] = {
     L"Ich konnte diese Datei nicht als Windows-Programm lesen. Bitte eine .exe oder .msi wählen.",
     L"Das ist kein 32-Bit-x86-Programm; Windows 2000 kann es auch mit Versionsfälschung nicht ausführen.",
     L"Es startet so nicht unter Windows 2000. Ich habe es eingestellt, sich auszugeben als ",
-    L"Windows 2000 kann es so starten. Verlangt es trotzdem ein neueres Windows, wählen Sie Windows XP SP3 und klicken Sie dann auf „Los“.",
+    L"Windows 2000 kann es so starten. Verlangt es trotzdem ein neueres Windows, klicken Sie auf „Los“: ExSpoof findet das passende.",
     L"  (empfohlen)",
     /* ExSpoofGui runtime messages */
     L"ExSpoof konnte nicht gestartet werden. Stellen Sie sicher, dass ExSpoof.exe neben diesem Programm liegt.",
@@ -440,6 +453,9 @@ static const WCHAR *const kStr_de[EX_STR__COUNT] = {
     [EX_STR_HUNG_PROGRAM_ENDED] = L"hing beim Beenden fest; Setup hat es beendet",
     [EX_STR_FOLLOWED_WINDOWS] = L"Windows hat einige seiner Systemdateien ersetzt, für einen anderen Computertyp oder durch ein Update. ExWrapper hat auch die neuen Dateien erweitert. Bitte starten Sie den Computer neu, damit Windows sie verwendet.",
     [EX_STR_NOT_FOLLOWED] = L"Windows hat einige seiner Systemdateien ersetzt, und ExWrapper konnte die neuen nicht erweitern: %1. Programme für Windows XP starten möglicherweise nicht mehr. Bitte führen Sie das Setup von ExWrapper noch einmal aus. Der Grund steht in ExWrapperSetup.log im Windows-Ordner.",
+    [EX_STR_MENU_NEWER_NT] = L"Als neueres NT ausführen",
+    [EX_STR_GUI_AUTOMATIC] = L"Das Windows, das es braucht",
+    [EX_STR_GUI_REFUSED] = L"„%1“ wollte unter %2 nicht laufen.\r\n\r\nNoch einmal als %3 starten?",
 };
 
 /* Spanish. */
@@ -495,7 +511,7 @@ static const WCHAR *const kStr_es[EX_STR__COUNT] = {
     L"No pude leer ese archivo como un programa de Windows. Elija un .exe o un .msi.",
     L"No es un programa x86 de 32 bits, así que Windows 2000 no puede ejecutarlo ni con suplantación de versión.",
     L"No arrancará tal cual en Windows 2000. Lo he configurado para hacerse pasar por ",
-    L"Windows 2000 puede iniciarlo tal cual. Si aun así pide un Windows más reciente, elija Windows XP SP3 y pulse Ir.",
+    L"Windows 2000 puede iniciarlo tal cual. Si aun así pide un Windows más reciente, pulse Ir: ExSpoof encuentra el que necesita.",
     L"  (recomendado)",
     /* ExSpoofGui runtime messages */
     L"No pude iniciar ExSpoof. Asegúrese de que ExSpoof.exe esté junto a este programa.",
@@ -538,6 +554,9 @@ static const WCHAR *const kStr_es[EX_STR__COUNT] = {
     [EX_STR_HUNG_PROGRAM_ENDED] = L"se bloque\u00f3 al cerrarse; el programa de instalaci\u00f3n lo ha finalizado",
     [EX_STR_FOLLOWED_WINDOWS] = L"Windows ha reemplazado algunos de sus archivos de sistema, para otro tipo de equipo o con una actualización. ExWrapper también ha ampliado los archivos nuevos. Reinicie el equipo para que Windows los utilice.",
     [EX_STR_NOT_FOLLOWED] = L"Windows ha reemplazado algunos de sus archivos de sistema y ExWrapper no ha podido ampliar los nuevos: %1. Es posible que los programas creados para Windows XP ya no se inicien. Ejecute de nuevo el programa de instalación de ExWrapper. El motivo está en ExWrapperSetup.log, en la carpeta de Windows.",
+    [EX_STR_MENU_NEWER_NT] = L"Ejecutar como un NT más reciente",
+    [EX_STR_GUI_AUTOMATIC] = L"El Windows que necesita",
+    [EX_STR_GUI_REFUSED] = L"\"%1\" no quiso ejecutarse en %2.\r\n\r\n¿Iniciarlo de nuevo como %3?",
 };
 
 /* Italian. */
@@ -593,7 +612,7 @@ static const WCHAR *const kStr_it[EX_STR__COUNT] = {
     L"Non è stato possibile leggere il file come programma Windows. Scegli un .exe o un .msi.",
     L"Non è un programma x86 a 32 bit, quindi Windows 2000 non può eseguirlo nemmeno falsificando la versione.",
     L"Non si avvierà così com'è su Windows 2000. L'ho impostato per fingere di essere ",
-    L"Windows 2000 può avviarlo così com'è. Se chiede comunque un Windows più recente, scegli Windows XP SP3, poi premi Vai.",
+    L"Windows 2000 può avviarlo così com'è. Se chiede comunque un Windows più recente, premi Vai: ExSpoof trova quello che gli serve.",
     L"  (consigliato)",
     /* ExSpoofGui runtime messages */
     L"Non è stato possibile avviare ExSpoof. Assicurati che ExSpoof.exe sia accanto a questo programma.",
@@ -636,6 +655,9 @@ static const WCHAR *const kStr_it[EX_STR__COUNT] = {
     [EX_STR_HUNG_PROGRAM_ENDED] = L"si \u00e8 bloccato durante la chiusura; il programma di installazione lo ha terminato",
     [EX_STR_FOLLOWED_WINDOWS] = L"Windows ha sostituito alcuni dei suoi file di sistema, per un altro tipo di computer o con un aggiornamento. ExWrapper ha esteso anche i nuovi file. Riavvia il computer affinché Windows li utilizzi.",
     [EX_STR_NOT_FOLLOWED] = L"Windows ha sostituito alcuni dei suoi file di sistema ed ExWrapper non ha potuto estendere quelli nuovi: %1. I programmi creati per Windows XP potrebbero non avviarsi più. Esegui di nuovo l'installazione di ExWrapper. Il motivo si trova in ExWrapperSetup.log, nella cartella di Windows.",
+    [EX_STR_MENU_NEWER_NT] = L"Esegui come NT più recente",
+    [EX_STR_GUI_AUTOMATIC] = L"Il Windows di cui ha bisogno",
+    [EX_STR_GUI_REFUSED] = L"\"%1\" non ha voluto funzionare su %2.\r\n\r\nAvviarlo di nuovo come %3?",
 };
 
 /* Portuguese. */
@@ -691,7 +713,7 @@ static const WCHAR *const kStr_pt[EX_STR__COUNT] = {
     L"Não consegui ler esse arquivo como um programa do Windows. Escolha um .exe ou um .msi.",
     L"Não é um programa x86 de 32 bits, então o Windows 2000 não pode executá-lo nem falsificando a versão.",
     L"Não vai iniciar assim no Windows 2000. Configurei-o para fingir ser ",
-    L"O Windows 2000 consegue iniciá-lo assim. Se ainda pedir um Windows mais recente, escolha Windows XP SP3 e clique em Ir.",
+    L"O Windows 2000 consegue iniciá-lo assim. Se ainda pedir um Windows mais recente, clique em Ir: o ExSpoof encontra o que ele precisa.",
     L"  (recomendado)",
     /* ExSpoofGui runtime messages */
     L"Não foi possível iniciar o ExSpoof. Verifique se o ExSpoof.exe está ao lado deste programa.",
@@ -734,6 +756,9 @@ static const WCHAR *const kStr_pt[EX_STR__COUNT] = {
     [EX_STR_HUNG_PROGRAM_ENDED] = L"bloqueou ao fechar; o programa de instala\u00e7\u00e3o terminou-o",
     [EX_STR_FOLLOWED_WINDOWS] = L"O Windows substituiu alguns dos seus arquivos de sistema, para outro tipo de computador ou com uma atualização. O ExWrapper também ampliou os novos arquivos. Reinicie o computador para que o Windows os utilize.",
     [EX_STR_NOT_FOLLOWED] = L"O Windows substituiu alguns dos seus arquivos de sistema e o ExWrapper não conseguiu ampliar os novos: %1. Programas feitos para o Windows XP podem não iniciar mais. Execute novamente a instalação do ExWrapper. O motivo está em ExWrapperSetup.log, na pasta do Windows.",
+    [EX_STR_MENU_NEWER_NT] = L"Executar como um NT mais recente",
+    [EX_STR_GUI_AUTOMATIC] = L"O Windows de que precisa",
+    [EX_STR_GUI_REFUSED] = L"\"%1\" não quis funcionar no %2.\r\n\r\nIniciá-lo novamente como %3?",
 };
 
 /* Dutch. */
@@ -789,7 +814,7 @@ static const WCHAR *const kStr_nl[EX_STR__COUNT] = {
     L"Ik kon dat bestand niet als een Windows-programma lezen. Kies een .exe of .msi.",
     L"Dat is geen 32-bits x86-programma, dus Windows 2000 kan het zelfs met versievervalsing niet uitvoeren.",
     L"Het start zo niet op Windows 2000. Ik heb het ingesteld om zich voor te doen als ",
-    L"Windows 2000 kan het zo starten. Vraagt het toch om een nieuwere Windows, kies dan Windows XP SP3 en klik op Start.",
+    L"Windows 2000 kan het zo starten. Vraagt het toch om een nieuwere Windows, klik dan op Start: ExSpoof vindt de juiste.",
     L"  (aanbevolen)",
     /* ExSpoofGui runtime messages */
     L"ExSpoof kon niet worden gestart. Zorg dat ExSpoof.exe naast dit programma staat.",
@@ -832,6 +857,9 @@ static const WCHAR *const kStr_nl[EX_STR__COUNT] = {
     [EX_STR_HUNG_PROGRAM_ENDED] = L"liep vast tijdens het afsluiten; Setup heeft het be\u00ebindigd",
     [EX_STR_FOLLOWED_WINDOWS] = L"Windows heeft enkele van zijn systeembestanden vervangen, voor een ander type computer of door een update. ExWrapper heeft ook de nieuwe bestanden uitgebreid. Start de computer opnieuw op, zodat Windows ze gebruikt.",
     [EX_STR_NOT_FOLLOWED] = L"Windows heeft enkele van zijn systeembestanden vervangen en ExWrapper kon de nieuwe niet uitbreiden: %1. Programma's voor Windows XP starten mogelijk niet meer. Voer de installatie van ExWrapper opnieuw uit. De reden staat in ExWrapperSetup.log in de Windows-map.",
+    [EX_STR_MENU_NEWER_NT] = L"Uitvoeren als nieuwere NT",
+    [EX_STR_GUI_AUTOMATIC] = L"De Windows die het nodig heeft",
+    [EX_STR_GUI_REFUSED] = L"\"%1\" wilde niet werken onder %2.\r\n\r\nOpnieuw starten als %3?",
 };
 
 /* Russian. */
@@ -887,7 +915,7 @@ static const WCHAR *const kStr_ru[EX_STR__COUNT] = {
     L"Не удалось прочитать этот файл как программу Windows. Выберите .exe или .msi.",
     L"Это не 32-разрядная программа x86, поэтому Windows 2000 не может её запустить даже с подменой версии.",
     L"Она не запустится как есть на Windows 2000. Я настроил её выдавать себя за ",
-    L"Windows 2000 может запустить её как есть. Если она всё равно требует более новую Windows, выберите Windows XP SP3 и нажмите «Пуск».",
+    L"Windows 2000 может запустить её как есть. Если она всё равно требует более новую Windows, нажмите «Пуск»: ExSpoof найдёт подходящую.",
     L"  (рекомендуется)",
     /* ExSpoofGui runtime messages */
     L"Не удалось запустить ExSpoof. Убедитесь, что ExSpoof.exe находится рядом с этой программой.",
@@ -930,6 +958,9 @@ static const WCHAR *const kStr_ru[EX_STR__COUNT] = {
     [EX_STR_HUNG_PROGRAM_ENDED] = L"\u0437\u0430\u0432\u0438\u0441 \u043f\u0440\u0438 \u0437\u0430\u0432\u0435\u0440\u0448\u0435\u043d\u0438\u0438; \u043f\u0440\u043e\u0433\u0440\u0430\u043c\u043c\u0430 \u0443\u0441\u0442\u0430\u043d\u043e\u0432\u043a\u0438 \u0437\u0430\u0432\u0435\u0440\u0448\u0438\u043b\u0430 \u0435\u0433\u043e",
     [EX_STR_FOLLOWED_WINDOWS] = L"Windows заменила некоторые свои системные файлы — для другого типа компьютера или при обновлении. ExWrapper расширил и новые файлы. Перезагрузите компьютер, чтобы Windows начала их использовать.",
     [EX_STR_NOT_FOLLOWED] = L"Windows заменила некоторые свои системные файлы, и ExWrapper не смог расширить новые: %1. Программы, созданные для Windows XP, могут больше не запускаться. Запустите установку ExWrapper ещё раз. Причина указана в файле ExWrapperSetup.log в папке Windows.",
+    [EX_STR_MENU_NEWER_NT] = L"Запустить как более новую NT",
+    [EX_STR_GUI_AUTOMATIC] = L"Нужная ей Windows",
+    [EX_STR_GUI_REFUSED] = L"Программа «%1» не захотела работать в %2.\r\n\r\nЗапустить её ещё раз как %3?",
 };
 
 /* Polish. */
@@ -985,7 +1016,7 @@ static const WCHAR *const kStr_pl[EX_STR__COUNT] = {
     L"Nie udało się odczytać tego pliku jako programu Windows. Wybierz plik .exe lub .msi.",
     L"To nie jest 32-bitowy program x86, więc Windows 2000 nie może go uruchomić nawet z podmianą wersji.",
     L"Nie uruchomi się tak na Windows 2000. Ustawiłem go, aby podawał się za ",
-    L"Windows 2000 może go uruchomić tak jak jest. Jeśli mimo to wymaga nowszego Windows, wybierz Windows XP SP3, a potem kliknij Uruchom.",
+    L"Windows 2000 może go uruchomić tak jak jest. Jeśli mimo to wymaga nowszego Windows, kliknij Uruchom: ExSpoof znajdzie odpowiedni.",
     L"  (zalecane)",
     /* ExSpoofGui runtime messages */
     L"Nie udało się uruchomić ExSpoof. Upewnij się, że ExSpoof.exe znajduje się obok tego programu.",
@@ -1028,6 +1059,9 @@ static const WCHAR *const kStr_pl[EX_STR__COUNT] = {
     [EX_STR_HUNG_PROGRAM_ENDED] = L"zawiesi\u0142 si\u0119 podczas zamykania; instalator go zako\u0144czy\u0142",
     [EX_STR_FOLLOWED_WINDOWS] = L"System Windows zastąpił niektóre ze swoich plików systemowych — dla innego typu komputera lub podczas aktualizacji. ExWrapper rozszerzył również nowe pliki. Uruchom ponownie komputer, aby system Windows zaczął ich używać.",
     [EX_STR_NOT_FOLLOWED] = L"System Windows zastąpił niektóre ze swoich plików systemowych, a ExWrapper nie mógł rozszerzyć nowych: %1. Programy przeznaczone dla Windows XP mogą się już nie uruchamiać. Uruchom ponownie instalator ExWrapper. Przyczyna jest zapisana w pliku ExWrapperSetup.log w folderze Windows.",
+    [EX_STR_MENU_NEWER_NT] = L"Uruchom jako nowszy NT",
+    [EX_STR_GUI_AUTOMATIC] = L"Windows, którego potrzebuje",
+    [EX_STR_GUI_REFUSED] = L"Program „%1” nie chciał działać w %2.\r\n\r\nUruchomić go ponownie jako %3?",
 };
 
 /* Turkish. */
@@ -1083,7 +1117,7 @@ static const WCHAR *const kStr_tr[EX_STR__COUNT] = {
     L"Bu dosyayı bir Windows programı olarak okuyamadım. Lütfen bir .exe veya .msi seçin.",
     L"Bu 32 bit x86 programı değil, bu yüzden Windows 2000 sürüm taklidiyle bile çalıştıramaz.",
     L"Windows 2000'de olduğu gibi başlamayacak. Şu gibi görünmesi için ayarladım: ",
-    L"Windows 2000 bunu olduğu gibi başlatabilir. Yine de daha yeni bir Windows isterse Windows XP SP3'ü seçip Git'e basın.",
+    L"Windows 2000 bunu olduğu gibi başlatabilir. Yine de daha yeni bir Windows isterse Git'e basın: ExSpoof uygun olanı bulur.",
     L"  (önerilen)",
     /* ExSpoofGui runtime messages */
     L"ExSpoof başlatılamadı. ExSpoof.exe'nin bu programın yanında olduğundan emin olun.",
@@ -1126,6 +1160,9 @@ static const WCHAR *const kStr_tr[EX_STR__COUNT] = {
     [EX_STR_HUNG_PROGRAM_ENDED] = L"kapan\u0131rken tak\u0131ld\u0131; Kurulum onu sonland\u0131rd\u0131",
     [EX_STR_FOLLOWED_WINDOWS] = L"Windows, başka bir bilgisayar türü için veya bir güncelleştirmeyle bazı sistem dosyalarını değiştirdi. ExWrapper yeni dosyaları da genişletti. Windows'un bunları kullanması için bilgisayarı yeniden başlatın.",
     [EX_STR_NOT_FOLLOWED] = L"Windows bazı sistem dosyalarını değiştirdi ve ExWrapper yenilerini genişletemedi: %1. Windows XP için yapılmış programlar artık başlamayabilir. ExWrapper Kurulumu'nu yeniden çalıştırın. Nedeni, Windows klasöründeki ExWrapperSetup.log dosyasında yazılıdır.",
+    [EX_STR_MENU_NEWER_NT] = L"Daha yeni NT olarak çalıştır",
+    [EX_STR_GUI_AUTOMATIC] = L"Gerektirdiği Windows",
+    [EX_STR_GUI_REFUSED] = L"\"%1\", %2 üzerinde çalışmak istemedi.\r\n\r\n%3 olarak yeniden başlatılsın mı?",
 };
 
 /* Japanese. */
@@ -1181,7 +1218,7 @@ static const WCHAR *const kStr_ja[EX_STR__COUNT] = {
     L"そのファイルを Windows プログラムとして読み取れませんでした。.exe か .msi を選んでください。",
     L"これは 32 ビット x86 プログラムではないため、バージョン偽装を使っても Windows 2000 では実行できません。",
     L"このままでは Windows 2000 で起動しません。次の偽装を設定しました: ",
-    L"Windows 2000 でそのまま起動できます。それでも新しい Windows を要求される場合は、Windows XP SP3 を選んで [実行] を押してください。",
+    L"Windows 2000 でそのまま起動できます。それでも新しい Windows を要求される場合は、[実行] を押してください。ExSpoof が適したものを見つけます。",
     L"（推奨）",
     /* ExSpoofGui runtime messages */
     L"ExSpoof を起動できませんでした。ExSpoof.exe がこのプログラムの隣にあることを確認してください。",
@@ -1224,6 +1261,9 @@ static const WCHAR *const kStr_ja[EX_STR__COUNT] = {
     [EX_STR_HUNG_PROGRAM_ENDED] = L"\u7d42\u4e86\u4e2d\u306b\u5fdc\u7b54\u3057\u306a\u304f\u306a\u3063\u305f\u305f\u3081\u3001\u30bb\u30c3\u30c8\u30a2\u30c3\u30d7\u304c\u7d42\u4e86\u3055\u305b\u307e\u3057\u305f",
     [EX_STR_FOLLOWED_WINDOWS] = L"コンピュータの種類の変更または更新プログラムのために、Windows がシステム ファイルの一部を置き換えました。ExWrapper は新しいファイルも拡張しました。Windows がそれらを使用できるように、コンピュータを再起動してください。",
     [EX_STR_NOT_FOLLOWED] = L"Windows がシステム ファイルの一部を置き換えましたが、ExWrapper は新しいファイルを拡張できませんでした: %1。Windows XP 用のプログラムが起動しなくなる可能性があります。ExWrapper のセットアップをもう一度実行してください。理由は Windows フォルダの ExWrapperSetup.log に記録されています。",
+    [EX_STR_MENU_NEWER_NT] = L"より新しい NT として実行",
+    [EX_STR_GUI_AUTOMATIC] = L"必要な Windows",
+    [EX_STR_GUI_REFUSED] = L"「%1」は %2 では動作しませんでした。\r\n\r\n%3 としてもう一度起動しますか?",
 };
 
 /* Korean. */
@@ -1279,7 +1319,7 @@ static const WCHAR *const kStr_ko[EX_STR__COUNT] = {
     L"그 파일을 Windows 프로그램으로 읽을 수 없습니다. .exe 또는 .msi를 선택하세요.",
     L"32비트 x86 프로그램이 아니므로 버전을 위장해도 Windows 2000에서 실행할 수 없습니다.",
     L"그대로는 Windows 2000에서 시작되지 않습니다. 다음으로 가장하도록 설정했습니다: ",
-    L"Windows 2000에서 그대로 시작할 수 있습니다. 그래도 최신 Windows를 요구하면 Windows XP SP3을 선택하고 [실행]을 누르십시오.",
+    L"Windows 2000에서 그대로 시작할 수 있습니다. 그래도 최신 Windows를 요구하면 [실행]을 누르십시오. ExSpoof가 알맞은 버전을 찾습니다.",
     L" (권장)",
     /* ExSpoofGui runtime messages */
     L"ExSpoof를 시작할 수 없습니다. ExSpoof.exe가 이 프로그램 옆에 있는지 확인하세요.",
@@ -1322,6 +1362,9 @@ static const WCHAR *const kStr_ko[EX_STR__COUNT] = {
     [EX_STR_HUNG_PROGRAM_ENDED] = L"\uc885\ub8cc\ud558\ub294 \uc911\uc5d0 \uba48\ucd94\uc5b4 \uc124\uce58 \ud504\ub85c\uadf8\ub7a8\uc774 \uc885\ub8cc\ud588\uc2b5\ub2c8\ub2e4",
     [EX_STR_FOLLOWED_WINDOWS] = L"다른 컴퓨터 종류로 바뀌었거나 업데이트 때문에 Windows가 일부 시스템 파일을 교체했습니다. ExWrapper가 새 파일도 확장했습니다. Windows에서 새 파일을 사용하도록 컴퓨터를 다시 시작하십시오.",
     [EX_STR_NOT_FOLLOWED] = L"Windows가 일부 시스템 파일을 교체했지만 ExWrapper가 새 파일을 확장하지 못했습니다: %1. Windows XP용 프로그램이 더 이상 시작되지 않을 수 있습니다. ExWrapper 설치 프로그램을 다시 실행하십시오. 원인은 Windows 폴더의 ExWrapperSetup.log에 있습니다.",
+    [EX_STR_MENU_NEWER_NT] = L"더 새로운 NT로 실행",
+    [EX_STR_GUI_AUTOMATIC] = L"필요한 Windows",
+    [EX_STR_GUI_REFUSED] = L"\"%1\" 프로그램이 %2에서 실행되지 않았습니다.\r\n\r\n%3(으)로 다시 시작하시겠습니까?",
 };
 
 /* Chinese (Simplified). */
@@ -1377,7 +1420,7 @@ static const WCHAR *const kStr_zh_cn[EX_STR__COUNT] = {
     L"无法将该文件作为 Windows 程序读取。请选择 .exe 或 .msi。",
     L"这不是 32 位 x86 程序，因此即使伪装版本，Windows 2000 也无法运行它。",
     L"它按原样在 Windows 2000 上无法启动。我已将它设置为伪装成 ",
-    L"Windows 2000 可以直接启动它。如果它仍然要求更新版本的 Windows，请选择 Windows XP SP3，然后单击“运行”。",
+    L"Windows 2000 可以直接启动它。如果它仍然要求更新版本的 Windows，请单击“运行”：ExSpoof 会找到它需要的版本。",
     L"（推荐）",
     /* ExSpoofGui runtime messages */
     L"无法启动 ExSpoof。请确保 ExSpoof.exe 与此程序在一起。",
@@ -1420,6 +1463,9 @@ static const WCHAR *const kStr_zh_cn[EX_STR__COUNT] = {
     [EX_STR_HUNG_PROGRAM_ENDED] = L"\u5728\u5173\u95ed\u65f6\u505c\u6b62\u54cd\u5e94\uff0c\u5b89\u88c5\u7a0b\u5e8f\u5df2\u5c06\u5176\u7ed3\u675f",
     [EX_STR_FOLLOWED_WINDOWS] = L"因为计算机类型的更改或更新，Windows 替换了它的一些系统文件。ExWrapper 也已扩展了新文件。请重新启动计算机，以便 Windows 使用它们。",
     [EX_STR_NOT_FOLLOWED] = L"Windows 替换了它的一些系统文件，但 ExWrapper 无法扩展新文件：%1。为 Windows XP 编写的程序可能无法再启动。请再次运行 ExWrapper 安装程序。原因记录在 Windows 文件夹中的 ExWrapperSetup.log 里。",
+    [EX_STR_MENU_NEWER_NT] = L"以较新的 NT 运行",
+    [EX_STR_GUI_AUTOMATIC] = L"它需要的 Windows",
+    [EX_STR_GUI_REFUSED] = L"“%1”不能在 %2 上运行。\r\n\r\n是否以 %3 重新启动它？",
 };
 
 /* Chinese (Traditional). */
@@ -1475,7 +1521,7 @@ static const WCHAR *const kStr_zh_tw[EX_STR__COUNT] = {
     L"無法將該檔案作為 Windows 程式讀取。請選擇 .exe 或 .msi。",
     L"這不是 32 位元 x86 程式，因此即使偽裝版本，Windows 2000 也無法執行它。",
     L"它照原樣在 Windows 2000 上無法啟動。我已將它設定為偽裝成 ",
-    L"Windows 2000 可以直接啟動它。如果它仍然要求較新版本的 Windows，請選擇 Windows XP SP3，然後按一下「執行」。",
+    L"Windows 2000 可以直接啟動它。如果它仍然要求較新版本的 Windows，請按一下「執行」：ExSpoof 會找到它需要的版本。",
     L"（建議）",
     /* ExSpoofGui runtime messages */
     L"無法啟動 ExSpoof。請確認 ExSpoof.exe 與此程式放在一起。",
@@ -1518,6 +1564,9 @@ static const WCHAR *const kStr_zh_tw[EX_STR__COUNT] = {
     [EX_STR_HUNG_PROGRAM_ENDED] = L"\u5728\u95dc\u9589\u6642\u505c\u6b62\u56de\u61c9\uff0c\u5b89\u88dd\u7a0b\u5f0f\u5df2\u5c07\u5176\u7d50\u675f",
     [EX_STR_FOLLOWED_WINDOWS] = L"因為電腦類型的變更或更新，Windows 取代了它的一些系統檔案。ExWrapper 也已擴充了新檔案。請重新啟動電腦，讓 Windows 使用它們。",
     [EX_STR_NOT_FOLLOWED] = L"Windows 取代了它的一些系統檔案，但 ExWrapper 無法擴充新檔案：%1。為 Windows XP 撰寫的程式可能無法再啟動。請再次執行 ExWrapper 安裝程式。原因記錄在 Windows 資料夾的 ExWrapperSetup.log 中。",
+    [EX_STR_MENU_NEWER_NT] = L"以較新的 NT 執行",
+    [EX_STR_GUI_AUTOMATIC] = L"它需要的 Windows",
+    [EX_STR_GUI_REFUSED] = L"「%1」無法在 %2 上執行。\r\n\r\n是否以 %3 重新啟動它？",
 };
 
 /* Arabic. */
@@ -1573,7 +1622,7 @@ static const WCHAR *const kStr_ar[EX_STR__COUNT] = {
     L"تعذّرت قراءة ذلك الملف كبرنامج Windows. يُرجى اختيار ملف ‎.exe أو ‎.msi.",
     L"هذا ليس برنامج x86 بـ 32 بت، لذا لا يستطيع Windows 2000 تشغيله حتى مع انتحال الإصدار.",
     L"لن يبدأ كما هو على Windows 2000. لقد ضبطته ليتظاهر بأنه ",
-    L"يستطيع Windows 2000 تشغيله كما هو. إذا ظل يطلب إصدارًا أحدث من Windows، فاختر Windows XP SP3 ثم اضغط تشغيل.",
+    L"يستطيع Windows 2000 تشغيله كما هو. إذا ظل يطلب إصدارًا أحدث من Windows، فاضغط تشغيل: سيجد ExSpoof الإصدار المناسب.",
     L" (مُوصى به)",
     /* ExSpoofGui runtime messages */
     L"تعذّر بدء ExSpoof. تأكّد من وجود ExSpoof.exe بجانب هذا البرنامج.",
@@ -1616,6 +1665,9 @@ static const WCHAR *const kStr_ar[EX_STR__COUNT] = {
     [EX_STR_HUNG_PROGRAM_ENDED] = L"\u062a\u0648\u0642\u0641 \u0639\u0646 \u0627\u0644\u0627\u0633\u062a\u062c\u0627\u0628\u0629 \u0623\u062b\u0646\u0627\u0621 \u0625\u063a\u0644\u0627\u0642\u0647\u060c \u0648\u0623\u0646\u0647\u0627\u0647 \u0628\u0631\u0646\u0627\u0645\u062c \u0627\u0644\u0625\u0639\u062f\u0627\u062f",
     [EX_STR_FOLLOWED_WINDOWS] = L"استبدل Windows بعض ملفات النظام الخاصة به، بسبب نوع آخر من أجهزة الكمبيوتر أو بسبب تحديث. وسّع ExWrapper الملفات الجديدة أيضًا. يُرجى إعادة تشغيل الكمبيوتر حتى يستخدمها Windows.",
     [EX_STR_NOT_FOLLOWED] = L"استبدل Windows بعض ملفات النظام الخاصة به، ولم يتمكن ExWrapper من توسيع الملفات الجديدة: %1. قد لا تبدأ البرامج المخصصة لنظام Windows XP بعد الآن. يُرجى تشغيل برنامج إعداد ExWrapper مرة أخرى. السبب مسجَّل في الملف ExWrapperSetup.log في مجلد Windows.",
+    [EX_STR_MENU_NEWER_NT] = L"تشغيل كإصدار NT أحدث",
+    [EX_STR_GUI_AUTOMATIC] = L"إصدار Windows الذي يحتاجه",
+    [EX_STR_GUI_REFUSED] = L"لم يقبل \"%1\" العمل على %2.\r\n\r\nهل تريد تشغيله مرة أخرى على أنه %3؟",
 };
 
 /* Table of tables, indexed by EX_LANG. */

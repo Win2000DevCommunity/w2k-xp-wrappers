@@ -84,6 +84,12 @@ BOOL ExcImageFixedVersion(EXC_IMAGE_READER read, void *readerContext,
 BOOL ExcImageProductMajor(EXC_IMAGE_READER read, void *readerContext,
                           const BYTE *imageBase, ULONG *productMajor);
 
+/* The Windows version the PE image mapped at imageBase was made for
+   (MajorSubsystemVersion, MinorSubsystemVersion of its header). FALSE when it
+   has no well-formed header. */
+BOOL ExcImageSubsystemVersion(EXC_IMAGE_READER read, void *readerContext,
+                              const BYTE *imageBase, ULONG *major, ULONG *minor);
+
 /* The name a DLL's export directory gives itself (IMAGE_EXPORT_DIRECTORY.Name,
    e.g. "d3d9.dll"), NUL-terminated in `name`. FALSE -- and an empty name --
    when the image has no export directory, or the name is empty, unreadable or

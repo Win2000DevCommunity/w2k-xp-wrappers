@@ -29,6 +29,7 @@ SendMessageTimeoutW@28
 GetDlgCtrlID@4
 DisableProcessWindowsGhosting@0
 DialogBoxParamW@20
+DialogBoxIndirectParamW@20
 EndDialog@8
 GetDlgItem@8
 GetDlgItemTextW@16

@@ -38,13 +38,19 @@
                              service, and the ones that show a package's
                              dialogs (msiexec.exe, setup programs, Add/Remove
                              Programs)
-    Nothing is written to msi.dll's file; in a program's memory four of its
+    With "Run as newer NT" (ExSpoof /newer) a program gets the Windows it needs,
+    and so does each package it brings: one that refuses what the program sees
+    is told what it takes. Whether that was asked for is in the program's
+    environment, the word NEWERNT in __COMPAT_LAYER (include/exlayers.h).
+
+    Nothing is written to msi.dll's file; in a program's memory five of its
     imports lead here (ExCoreRedirectImport).
 ===========================================================================*/
 #ifndef EXWRAPPER_EXMSI_PRIVATE_H
 #define EXWRAPPER_EXMSI_PRIVATE_H
 
 #include "excore.h"
+#include "exverpresets.h"
 #include "../excompat/exc_imageversion.h"   /* EXC_VERSION, and how an entry writes one */
 
 /*
@@ -63,6 +69,16 @@ static __inline ULONG ExmMajor(EXM_VERSION version)       { return version >> 28
 static __inline ULONG ExmMinor(EXM_VERSION version)       { return (version >> 24) & 0xFu; }
 static __inline ULONG ExmBuild(EXM_VERSION version)       { return (version >> 8) & 0xFFFFu; }
 static __inline ULONG ExmServicePack(EXM_VERSION version) { return version & 0xFFu; }
+
+/* A package's properties VersionNT and WindowsBuild on that Windows. */
+static __inline ULONG ExmVersionNT(EXM_VERSION version)
+{
+    return ExVerInstallerVersionNT(ExmMajor(version), ExmMinor(version));
+}
+static __inline ULONG ExmWindowsBuild(EXM_VERSION version)
+{
+    return ExVerInstallerBuild(ExmMajor(version), ExmBuild(version));
+}
 
 /* The names of functions, compared as GetProcAddress does. */
 static __inline BOOL ExmIsNamed(LPCSTR name, LPCSTR known)
@@ -84,8 +100,13 @@ BOOL ExmFollowingStart(HMODULE installerEngine, BOOL isService);
 
 /* The version the calling thread works for: its installation's, or, in the
    service, what the program sees whose call it is answering. EXM_NO_VERSION:
-   none but the running one. */
-EXM_VERSION ExmVersionOfThisWork(void);
+   none but the running one. *takesNewer: each program and package of the work
+   gets a newer one when it needs that ("Run as newer NT"). */
+EXM_VERSION ExmVersionOfThisWork(BOOL *takesNewer);
+
+/* Whether the calling thread is one of the service that answers a program's
+   call -- and does not work on an installation itself. */
+BOOL ExmIsAnsweringProgram(void);
 
 /* The version a package has to be told, when that is another than msi.dll
    tells it by itself; else EXM_NO_VERSION. Asked by the engine's own thread,
@@ -119,8 +140,10 @@ EXM_TRUTH ExmEvaluateCondition(const WCHAR *condition, EXM_PROPERTY_LOOKUP lookU
 
 /* The Windows to tell a package that would refuse the one it is going to be
    `told`; EXM_NO_VERSION when it does not refuse, or no other would do. `path`
-   is taken only if it is the package with that product code. */
-EXM_VERSION ExmVersionPackageAsksFor(const WCHAR *path, const WCHAR *productCode, EXM_VERSION told, BOOL isInstalled);
+   is taken only if it is the package with that product code. mayBeAnyWindows:
+   also one that is told only when the user has asked for a newer one. */
+EXM_VERSION ExmVersionPackageAsksFor(const WCHAR *path, const WCHAR *productCode, EXM_VERSION told, BOOL isInstalled,
+                                     BOOL mayBeAnyWindows);
 
 /*---------------------------------------------------------------------------
   exmsi_compatibility.c

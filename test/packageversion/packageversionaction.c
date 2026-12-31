@@ -45,6 +45,7 @@ ACTIONS_OF(Xp)
 ACTIONS_OF(Any)
 ACTIONS_OF(New)
 ACTIONS_OF(Restart)
+ACTIONS_OF(Seven)
 
 BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
 {

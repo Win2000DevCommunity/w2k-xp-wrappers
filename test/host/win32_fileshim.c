@@ -158,6 +158,15 @@ BOOL ReadFile(HANDLE file, PVOID buffer, DWORD bytes, PDWORD bytesRead, PVOID ov
     return TRUE;
 }
 
+/* (From the beginning alone, as the modules under test use it.) */
+DWORD SetFilePointer(HANDLE file, LONG distance, LONG *distanceHigh, DWORD method)
+{
+    HOST_HANDLE *handle = (HOST_HANDLE *)file;
+    if (handle == NULL || handle->type != HOST_FILE || method != 0) return 0xFFFFFFFFu;
+    (void)distanceHigh;
+    return (DWORD)lseek(handle->descriptor, (off_t)(DWORD)distance, SEEK_SET);
+}
+
 BOOL CloseHandle(HANDLE object)
 {
     HOST_HANDLE *handle = (HOST_HANDLE *)object;

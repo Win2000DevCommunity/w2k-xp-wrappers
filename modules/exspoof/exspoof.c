@@ -53,6 +53,19 @@
  *   running Windows' own, ExSpoof removes the variable instead, so the target
  *   sees exactly the version it was given and nothing it inherited.
  *
+ * WHAT IS REMEMBERED ABOUT A PROGRAM
+ *   A saved entry for the target's name, or a layer saved for its path, does not
+ *   count for a run with ExSpoof: the version chosen here does (include/exgiven.h).
+ *
+ * LEAVING THE CHOICE TO EXSPOOF
+ *   With /newer ("Run as newer NT") nobody has to know which Windows a program
+ *   wants. ExSpoof looks at its file -- the header, what it imports, the
+ *   libraries beside it; a package's launch conditions -- and takes the oldest
+ *   Windows that is enough, Windows XP SP3 at least (exspoof_choice.c). The
+ *   word NEWERNT beside the layer in __COMPAT_LAYER hands that down as well: a
+ *   program made for a newer Windows than the first one gets that Windows when
+ *   it is started by it (include/exlayers.h).
+ *
  *   The packages a program installs follow it as well: Windows Installer's
  *   service, which installs them, tells each package the version that the
  *   program sees that asked for it (modules/exmsi/exmsi_private.h).
@@ -91,6 +104,12 @@
  *     /osver:MAJOR.MINOR.BUILD   version to impersonate      (default 5.1.2600)
  *     /sp:N                      service-pack major number   (default 3)
  *     /platform:ID               platform id (2 == Win32/NT) (default 2)
+ *     /newer[:NAME]              choose the version for the program: as new as it
+ *                                needs, and no older than the preset NAME of
+ *                                exverpresets.h ("vista"; default "xpsp3")
+ *     /newconsole                give a console program a window of its own
+ *     /report:HANDLE             tell the program that started ExSpoof what became
+ *                                of it (exspoof_report.h)
  *     /quiet                     suppress ExSpoof's own diagnostics
  *   Everything from the first non-option token onward is the command line of
  *   the program to launch, passed through untouched (or, for a package, given
@@ -109,6 +128,9 @@
  *============================================================================*/
 #include "excore.h"   /* base Win32 types + PROCESS_BASIC_INFORMATION only */
 #include "exlayers.h" /* Windows XP's version layers (the programs the target starts) */
+#include "exgiven.h"        /* the target's ExCompat learns that the version is this run's */
+#include "exspoof_choice.h" /* /newer */
+#include "exspoof_report.h" /* /report */
 
 /*--------------------------------------------------------------------------
   Win32 and NT entry points this launcher uses, declared directly so the tool
@@ -134,6 +156,11 @@ typedef struct _EXS_PROCESS_INFORMATION {
 } EXS_PROCESS_INFORMATION;
 
 #define EXS_CREATE_SUSPENDED   0x00000004u
+#define EXS_CREATE_NEW_CONSOLE 0x00000010u
+#define EXS_STARTF_USESHOWWINDOW 0x00000001u
+#define EXS_FILE_MAP_WRITE     0x00000002u
+#define EXS_ERROR_WRONG_PROCESSOR 216u           /* ERROR_EXE_MACHINE_TYPE_MISMATCH */
+#define EXS_COMMAND_LINE_CAPACITY 32768u         /* CreateProcess takes no longer one */
 #define EXS_INFINITE           0xFFFFFFFFu
 #define EXS_MEM_COMMIT         0x00001000u
 #define EXS_MEM_RESERVE        0x00002000u
@@ -168,6 +195,14 @@ __declspec(dllimport) DWORD   WINAPI GetLastError(void);
 __declspec(dllimport) DWORD   WINAPI GetTempPathA(DWORD bufferLength, char *buffer);
 __declspec(dllimport) VOID    WINAPI ExitProcess(UINT exitCode);
 __declspec(dllimport) BOOL    WINAPI SetEnvironmentVariableW(const WCHAR *name, const WCHAR *value);
+__declspec(dllimport) HANDLE  WINAPI CreateEventW(PVOID security, BOOL manualReset, BOOL isSet, const WCHAR *name);
+__declspec(dllimport) VOID    WINAPI GetStartupInfoW(EXS_STARTUPINFOW *startupInfo);
+__declspec(dllimport) BOOL    WINAPI GetProcessTimes(HANDLE process, ULONGLONG *created, ULONGLONG *ended,
+                                 ULONGLONG *kernelTime, ULONGLONG *userTime);
+__declspec(dllimport) DWORD   WINAPI SearchPathW(const WCHAR *path, const WCHAR *fileName, const WCHAR *extension,
+                                 DWORD capacity, WCHAR *found, WCHAR **filePart);
+__declspec(dllimport) PVOID   WINAPI MapViewOfFile(HANDLE mapping, DWORD access, DWORD offsetHigh, DWORD offsetLow,
+                                 SIZE_T bytes);
 /* For relaxing this launcher's own subsystem-version loader gate (see
    ExsRelaxImageVersionGate below) so it can CreateProcess an XP-era (5.1) image. */
 __declspec(dllimport) BOOL    WINAPI VirtualProtect(PVOID addr, SIZE_T size, DWORD newProtect, DWORD *oldProtect);
@@ -209,6 +244,14 @@ typedef struct _EXS_SPOOF_VERSION {
     USHORT  servicePackMajor;    /* e.g. 3                                  */
     ULONG   platformId;          /* 2 == VER_PLATFORM_WIN32_NT              */
 } EXS_SPOOF_VERSION;
+
+/* What the command line asks for. */
+typedef struct _EXS_OPTIONS {
+    EXS_SPOOF_VERSION version;
+    BOOL              choosesNewer;      /* /newer: `version` is found by looking at the target */
+    int               atLeast;           /* ... and is this preset or a newer one               */
+    BOOL              newConsole;        /* /newconsole                                         */
+} EXS_OPTIONS;
 
 /*==========================================================================
   Tiny, CRT-free helpers (this launcher links no C runtime).
@@ -282,6 +325,15 @@ static void ExsOpenLogFile(void)
                             NULL, EXS_CREATE_ALWAYS, 0, NULL);
     if (logHandle != EXS_INVALID_HANDLE)
         g_logHandle = logHandle;
+}
+
+/* Where /report says, or NULL. */
+static EXS_REPORT *g_report = NULL;
+static void ExsReport(EXS_REPORT_STATE state, DWORD error)
+{
+    if (g_report == NULL) return;
+    g_report->Error = error;
+    g_report->State = state;
 }
 
 /* Append an unsigned decimal number to the diagnostic stream. */
@@ -397,15 +449,27 @@ static ULONG ExsInstallerCommand(const char *option, WCHAR *text, ULONG capacity
     return length;
 }
 
+/* The preset an option names, "vista": up to the next space. -1: none. */
+static int ExsPresetNamed(const WCHAR *name)
+{
+    int preset;
+    for (preset = 0; preset < EX_VER_PRESET_COUNT; preset++) {
+        ULONG length = ExsMatchPrefix(name, kExVerPresets[preset].token);
+        if (length != 0 && (name[length] == 0 || name[length] == ' ' || name[length] == '\t')) return preset;
+    }
+    return -1;
+}
+
 /*
- * Parse one "/option" token at *cursor into the version structure. Returns TRUE
+ * Parse one "/option" token at *cursor into `options`. Returns TRUE
  * and advances *cursor past the token when it recognised an option; returns
  * FALSE (leaving *cursor unmoved) when the token is not an ExSpoof option, which
  * is the signal that the target command line begins here.
  */
-static BOOL ExsParseOption(WCHAR **cursor, EXS_SPOOF_VERSION *version)
+static BOOL ExsParseOption(WCHAR **cursor, EXS_OPTIONS *options)
 {
     WCHAR *token = ExsSkipSpaces(*cursor);
+    EXS_SPOOF_VERSION *version = &options->version;
     const WCHAR *scan;
     ULONG matched;
 
@@ -422,6 +486,25 @@ static BOOL ExsParseOption(WCHAR **cursor, EXS_SPOOF_VERSION *version)
     } else if ((matched = ExsMatchPrefix(token + 1, "platform:")) != 0) {
         scan = token + 1 + matched;
         version->platformId = ExsParseUnsigned(&scan);
+    } else if ((matched = ExsMatchPrefix(token + 1, "newer")) != 0) {
+        scan = token + 1 + matched;
+        if (*scan == ':') {
+            int preset = ExsPresetNamed(scan + 1);
+            if (preset >= 0) options->atLeast = preset;
+        } else if (*scan != 0 && *scan != ' ' && *scan != '\t') {
+            return FALSE;
+        }
+        options->choosesNewer = TRUE;
+    } else if (ExsMatchPrefix(token + 1, "newconsole") != 0) {
+        options->newConsole = TRUE;
+    } else if ((matched = ExsMatchPrefix(token + 1, "report:")) != 0) {
+        /* (The handle itself is not closed, but the target must not inherit it:
+           a view stays without it.) */
+        HANDLE mapping;
+        scan = token + 1 + matched;
+        mapping = (HANDLE)(ULONG_PTR)ExsParseUnsigned(&scan);
+        g_report = (EXS_REPORT *)MapViewOfFile(mapping, EXS_FILE_MAP_WRITE, 0, 0, sizeof(EXS_REPORT));
+        CloseHandle(mapping);
     } else if (ExsMatchPrefix(token + 1, "quiet") != 0) {
         g_quiet = TRUE;
         scan = token + 1 + 5;
@@ -607,17 +690,18 @@ static BOOL ExsRelaxImageVersionGate(void)
 /*
  * Set __COMPAT_LAYER, in the environment the target inherits, to the Windows
  * XP layer that names exactly the chosen version, or remove it when no layer
- * does or when the version is the running Windows' own. Reports which.
+ * does or when the version is the running Windows' own. `newerNt`: every
+ * program the target starts may see a newer one that it needs. Reports which.
  */
-static void ExsHandDownVersionLayer(const EXS_SPOOF_VERSION *version)
+static void ExsHandDownVersionLayer(const EXS_SPOOF_VERSION *version, BOOL newerNt)
 {
     static const WCHAR kLayerVariable[] = EX_LAYER_VARIABLE_INITIALIZER;
+    EX_LAYER_REQUEST flags = { 0, 0, 0, NULL };
     const EX_VERSION_LAYER *layer = ExLayerForVersion(version->majorVersion, version->minorVersion,
                                                       version->buildNumber, version->servicePackMajor);
     BOOL runningWindowsOwn = (version->majorVersion == EXS_SHARED_NT_MAJOR_VERSION &&
                               version->minorVersion == EXS_SHARED_NT_MINOR_VERSION);
     WCHAR layerName[EXS_LAYER_NAME_CAPACITY];
-    ULONG i;
 
     if (layer == NULL || runningWindowsOwn) {
         SetEnvironmentVariableW(kLayerVariable, NULL);
@@ -626,16 +710,97 @@ static void ExsHandDownVersionLayer(const EXS_SPOOF_VERSION *version)
                  : "ExSpoof: no Windows layer names this version -- only the program itself sees it.\r\n");
         return;
     }
-    for (i = 0; layer->name[i] != 0 && i + 1 < EXS_LAYER_NAME_CAPACITY; i++)
-        layerName[i] = (WCHAR)(unsigned char)layer->name[i];
-    layerName[i] = 0;
+    flags.newerNt = newerNt;
+    ExLayerBuildPropagatedValue(&flags, layer, layerName, EXS_LAYER_NAME_CAPACITY);
     if (SetEnvironmentVariableW(kLayerVariable, layerName)) {
         ExsPrint("ExSpoof: the programs it starts inherit the compatibility layer ");
         ExsPrint(layer->name);
-        ExsPrint(" (__COMPAT_LAYER).\r\n");
+        ExsPrint(newerNt ? ", or see the newer Windows they were made for (__COMPAT_LAYER).\r\n"
+                         : " (__COMPAT_LAYER).\r\n");
     } else {
         ExsPrint("ExSpoof: warning -- could not set __COMPAT_LAYER; only the program itself is given the version.\r\n");
     }
+}
+
+/*==========================================================================
+  /newer: the version for the target, by its file.
+==========================================================================*/
+#define EXS_TARGET_PATH_CAPACITY    600
+
+/*
+ * The file the target's command line begins with: its first token without
+ * quotation marks, found the way a program is (in the folders of the search
+ * path, ".exe" added). The token itself when it is not found: whatever is wrong
+ * with it, CreateProcess will say so.
+ */
+static void ExsFindTargetFile(WCHAR *targetCommandLine, WCHAR path[EXS_TARGET_PATH_CAPACITY])
+{
+    static const WCHAR kExtension[] = { '.','e','x','e', 0 };
+    WCHAR  name[EXS_TARGET_PATH_CAPACITY], *end = ExsSkipToken(targetCommandLine), *scan;
+    ULONG  length = 0, i;
+    DWORD  found;
+
+    for (scan = targetCommandLine; scan < end && length + 1 < EXS_TARGET_PATH_CAPACITY; scan++)
+        if (*scan != '"') name[length++] = *scan;
+    name[length] = 0;
+    found = SearchPathW(NULL, name, kExtension, EXS_TARGET_PATH_CAPACITY, path, NULL);
+    if (found == 0 || found >= EXS_TARGET_PATH_CAPACITY) for (i = 0; i <= length; i++) path[i] = name[i];
+}
+
+/* Say what has been chosen, and why. */
+static void ExsPrintChoice(const EXS_CHOICE *choice)
+{
+    ExsPrint("ExSpoof: chosen: ");
+    ExsPrint(kExVerPresets[choice->PresetIndex].displayName);
+    if (choice->Needs.Library[0] != 0) {
+        ExsPrint(" -- it needs ");
+        ExsPrint(choice->Needs.Library);
+        if (choice->Needs.Function[0] != 0) { ExsPrint("'s "); ExsPrint(choice->Needs.Function); }
+        ExsPrint(", which came with Windows ");
+    } else if (choice->Needs.Major != 0) {
+        ExsPrint(" -- it was made for Windows ");
+    } else {
+        ExsPrint(".\r\n");
+        return;
+    }
+    ExsPrintUnsigned(choice->Needs.Major); ExsPrint(".");
+    ExsPrintUnsigned(choice->Needs.Minor); ExsPrint(" or later.\r\n");
+}
+
+/*
+ * Fill in options->version for the target. FALSE: the target gets none -- a
+ * program for DOS or 16-bit Windows, which runs in a program of Windows' own.
+ * Does not return for a program that no version would help to run here.
+ */
+static BOOL ExsChooseVersion(EXS_OPTIONS *options, WCHAR *targetCommandLine, const char *installerOption)
+{
+    static EXS_CHOICE choice;
+    WCHAR path[EXS_TARGET_PATH_CAPACITY];
+    const EX_VER_PRESET *preset;
+
+    choice.PresetIndex = options->atLeast;
+    choice.Needs.Kind  = ExsProgramForWindows;
+    if (installerOption == NULL || installerOption[1] == 'i') {      /* (a patch says nothing about it) */
+        ExsFindTargetFile(targetCommandLine, path);
+        ExsChooseWindows(path, options->atLeast, &choice);
+    }
+    if (choice.Needs.Kind == ExsProgramForOtherProcessor) {
+        ExsPrint("ExSpoof: it is for another processor (a 64-bit program?), this Windows cannot run it.\r\n");
+        ExsReport(ExsReportFailed, EXS_ERROR_WRONG_PROCESSOR);
+        ExitProcess(4);
+    }
+    if (choice.Needs.Kind == ExsProgramForDos) {
+        ExsPrint("ExSpoof: a program for DOS or 16-bit Windows -- started as it is.\r\n");
+        return FALSE;
+    }
+    ExsPrintChoice(&choice);
+    preset = &kExVerPresets[choice.PresetIndex];
+    options->version.majorVersion     = preset->major;
+    options->version.minorVersion     = preset->minor;
+    options->version.buildNumber      = (USHORT)preset->build;
+    options->version.servicePackMajor = (USHORT)preset->servicePack;
+    if (g_report != NULL) g_report->PresetIndex = choice.PresetIndex;
+    return TRUE;
 }
 
 /*==========================================================================
@@ -644,23 +809,24 @@ static void ExsHandDownVersionLayer(const EXS_SPOOF_VERSION *version)
 void start(void)
 {
     /* Windows XP SP3 defaults; overridable from the command line. */
-    EXS_SPOOF_VERSION version = { 5u, 1u, 2600u, 3u, 2u };
+    EXS_OPTIONS options = { { 5u, 1u, 2600u, 3u, 2u }, FALSE, EX_VER_PRESET_DEFAULT, FALSE };
 
     WCHAR  *commandLine;
     WCHAR  *cursor;
     /* CreateProcessW may write into lpCommandLine (it NUL-terminates the program
        path), so the target command line must live in writable memory of our own,
        not in the read-only tail of GetCommandLineW's buffer. */
-    static WCHAR targetCommandLine[2048];
+    static WCHAR targetCommandLine[EXS_COMMAND_LINE_CAPACITY];
     const char *installerOption;
     ULONG  targetLength, prefixLength = 0;
-    EXS_STARTUPINFOW        startupInfo;
+    EXS_STARTUPINFOW        startupInfo, ownStartupInfo;
     EXS_PROCESS_INFORMATION processInfo;
     PROCESS_BASIC_INFORMATION basicInfo;
     PFN_NtQueryInformationProcess queryProcess;
     HMODULE ntdllModule;
     NTSTATUS status;
-    DWORD   exitCode = 0;
+    BOOL    givesVersion = TRUE;
+    DWORD   exitCode = 0, error;
     ULONG   i;
 
     ExsOpenLogFile();
@@ -670,32 +836,27 @@ void start(void)
           private writable buffer for CreateProcessW. */
     commandLine = GetCommandLineW();
     cursor = ExsSkipToken(commandLine);         /* skip "ExSpoof.exe"           */
-    while (ExsParseOption(&cursor, &version)) { /* consume leading /options     */ }
+    while (ExsParseOption(&cursor, &options)) { /* consume leading /options     */ }
+    if (g_report != NULL) g_report->PresetIndex = -1;
     cursor = ExsSkipSpaces(cursor);
     if (*cursor == 0) {
         ExsPrint("ExSpoof: no program specified.\r\n"
-                 "Usage: ExSpoof [/osver:5.1.2600] [/sp:3] [/platform:2] [/quiet] "
+                 "Usage: ExSpoof [/newer] [/osver:5.1.2600] [/sp:3] [/platform:2] [/newconsole] [/quiet] "
                  "<program or .msi> [args...]\r\n");
         ExitProcess(2);
     }
 
     installerOption = ExsInstallerOption(cursor);
     if (installerOption != NULL) {
-        prefixLength = ExsInstallerCommand(installerOption, targetCommandLine, 2047);
+        prefixLength = ExsInstallerCommand(installerOption, targetCommandLine, EXS_COMMAND_LINE_CAPACITY - 1);
         ExsPrint("ExSpoof: a Windows Installer file -- msiexec.exe installs it.\r\n");
     }
     targetLength = 0;
-    while (cursor[targetLength] != 0 && prefixLength + targetLength < 2047) {
+    while (cursor[targetLength] != 0 && prefixLength + targetLength < EXS_COMMAND_LINE_CAPACITY - 1) {
         targetCommandLine[prefixLength + targetLength] = cursor[targetLength];
         targetLength++;
     }
     targetCommandLine[prefixLength + targetLength] = 0;
-
-    ExsPrint("ExSpoof: launching target as Windows ");
-    ExsPrintUnsigned(version.majorVersion); ExsPrint(".");
-    ExsPrintUnsigned(version.minorVersion); ExsPrint(" build ");
-    ExsPrintUnsigned(version.buildNumber);  ExsPrint(" SP ");
-    ExsPrintUnsigned(version.servicePackMajor); ExsPrint("\r\n");
 
     /* 2) Resolve NtQueryInformationProcess (always present in ntdll). */
     {
@@ -711,7 +872,9 @@ void start(void)
 
     /* 2b) Relax this launcher's subsystem-version gate so CreateProcessW can start
           an XP-era (5.1-subsystem) image such as Office 2010's setup.exe; without
-          this the launch fails on Windows 2000 with ERROR_BAD_EXE_FORMAT. */
+          this the launch fails on Windows 2000 with ERROR_BAD_EXE_FORMAT. (Before
+          a package is looked at: that brings user32 here, and with it ExCompat,
+          which has a gate of its own for kernel32's -- unless it finds this one.) */
     if (ExsRelaxImageVersionGate())
         ExsPrint("ExSpoof: subsystem-version loader gate relaxed for this launcher.\r\n");
     else
@@ -723,19 +886,38 @@ void start(void)
     if (ExsBringSideBySideToTarget())
         ExsPrint("ExSpoof: side-by-side process creation in place for the target.\r\n");
 
-    /* 2d) Windows XP's way to give the programs the target starts the same
-          version: the layer naming it, in the environment the target inherits. */
-    ExsHandDownVersionLayer(&version);
+    /* 2d) Which version it is to be, and Windows XP's way to give the programs the
+          target starts the same one: the layer naming it, in the environment the
+          target inherits. */
+    if (options.choosesNewer)
+        givesVersion = ExsChooseVersion(&options, cursor, installerOption);
+    if (givesVersion) {
+        ExsPrint("ExSpoof: launching target as Windows ");
+        ExsPrintUnsigned(options.version.majorVersion); ExsPrint(".");
+        ExsPrintUnsigned(options.version.minorVersion); ExsPrint(" build ");
+        ExsPrintUnsigned(options.version.buildNumber);  ExsPrint(" SP ");
+        ExsPrintUnsigned(options.version.servicePackMajor); ExsPrint("\r\n");
+        ExsHandDownVersionLayer(&options.version, options.choosesNewer);
+    }
 
     /* 3) Start the target suspended -- created but not yet running. */
     for (i = 0; i < sizeof(startupInfo); i++) ((BYTE *)&startupInfo)[i] = 0;
     for (i = 0; i < sizeof(processInfo); i++) ((BYTE *)&processInfo)[i] = 0;
     startupInfo.cb = sizeof(startupInfo);
+    if (options.newConsole) {
+        /* Started from a window: how the target's is to appear is said to us. */
+        GetStartupInfoW(&ownStartupInfo);
+        startupInfo.dwFlags     = ownStartupInfo.dwFlags & EXS_STARTF_USESHOWWINDOW;
+        startupInfo.wShowWindow = ownStartupInfo.wShowWindow;
+    }
 
-    if (!CreateProcessW(NULL, targetCommandLine, NULL, NULL, TRUE, EXS_CREATE_SUSPENDED,
+    if (!CreateProcessW(NULL, targetCommandLine, NULL, NULL, TRUE,
+                        EXS_CREATE_SUSPENDED | (options.newConsole ? EXS_CREATE_NEW_CONSOLE : 0),
                         NULL, NULL, &startupInfo, &processInfo)) {
+        error = GetLastError();
         ExsPrint("ExSpoof: CreateProcess failed, error ");
-        ExsPrintUnsigned(GetLastError()); ExsPrint("\r\n");
+        ExsPrintUnsigned(error); ExsPrint("\r\n");
+        ExsReport(ExsReportFailed, error);
         ExitProcess(4);
     }
 
@@ -743,16 +925,33 @@ void start(void)
     for (i = 0; i < sizeof(basicInfo); i++) ((BYTE *)&basicInfo)[i] = 0;
     status = queryProcess(processInfo.hProcess, ProcessBasicInformation,
                           &basicInfo, sizeof(basicInfo), NULL);
-    if (status != 0 || basicInfo.PebBaseAddress == NULL) {
+    if (!givesVersion) {
+        /* (nothing to write) */
+    } else if (status != 0 || basicInfo.PebBaseAddress == NULL) {
         ExsPrint("ExSpoof: could not read the target's PEB address.\r\n");
         /* Fall through and still run the target rather than leaving it stuck. */
-    } else if (ExsPatchProcessVersion(processInfo.hProcess, basicInfo.PebBaseAddress, &version)) {
+    } else if (ExsPatchProcessVersion(processInfo.hProcess, basicInfo.PebBaseAddress, &options.version)) {
         ExsPrint("ExSpoof: version spoof applied to the target process.\r\n");
     } else {
         ExsPrint("ExSpoof: warning -- the version spoof was only partly applied.\r\n");
     }
 
+    /* 4b) The version is meant for this run, whatever is remembered about a program
+           of that name (exgiven.h). The event is there until we end. */
+    {
+        WCHAR eventName[EX_GIVEN_EVENT_NAME_CAPACITY];
+        ExGivenEventName(processInfo.dwProcessId, eventName);
+        if (givesVersion) CreateEventW(NULL, TRUE, FALSE, eventName);
+    }
+
     /* 5) Run the target, wait for it, and surface its exit code as ours. */
+    if (g_report != NULL) {
+        ULONGLONG created = 0, ended, kernelTime, userTime;
+        GetProcessTimes(processInfo.hProcess, &created, &ended, &kernelTime, &userTime);
+        g_report->ProcessId      = processInfo.dwProcessId;
+        g_report->ProcessCreated = created;
+    }
+    ExsReport(ExsReportStarted, 0);
     ResumeThread(processInfo.hThread);
     WaitForSingleObject(processInfo.hProcess, EXS_INFINITE);
     if (!GetExitCodeProcess(processInfo.hProcess, &exitCode)) exitCode = 0;

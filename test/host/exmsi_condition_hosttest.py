@@ -148,8 +148,9 @@ def main():
     check(sound == decided and decided > 500, "%d of 3000 conditions decided without U1 and U2, all rightly" % decided)
 
     # ---- the Windows a package gets --------------------------------------------
-    def ask(conditions, told=(5, 0, 2195, 4), installed=0, product=1):
-        return driver.call("ask", *[str(number) for number in told], str(installed), str(product), *[wide(c) for c in conditions])
+    def ask(conditions, told=(5, 0, 2195, 4), installed=0, product=1, any_windows=0):
+        return driver.call("ask", *[str(number) for number in told], str(installed), str(product), str(any_windows),
+                           *[wide(c) for c in conditions])
 
     xpsp3, w2k, xp = "5.1.2600.3", (5, 0, 2195, 4), (5, 1, 2600, 3)
     decisions = [
@@ -161,8 +162,18 @@ def main():
         ("the strict way, and it is installed", ["VersionNT>=501"], {"installed": 1}, xpsp3),
         ("Windows XP SP2, two conditions", ["VersionNT>=501", "VersionNT<>501 OR ServicePackLevel>=2"], {}, xpsp3),
         ("Windows XP before SP2", ["VersionNT=501 AND ServicePackLevel<2"], {}, "5.1.2600.1"),
-        ("Windows Server 2003", ["VersionNT>501"], {}, "5.2.3790.0"),
-        ("Windows Vista", ["VersionNT>=600"], {}, "6.0.6000.0"),
+        ("Windows Server 2003", ["VersionNT>501"], {}, "5.2.3790.2"),
+        ("Windows Vista", ["VersionNT>=600"], {}, "6.0.6002.2"),
+        ("Windows 7, nobody has asked for it", ["VersionNT>=601"], {}, "none"),
+        ("Windows 7 or Windows XP", ["VersionNT>=601 OR VersionNT=501"], {}, xpsp3),
+        ("Windows 7, a newer NT is asked for", ["VersionNT>=601"], {"any_windows": 1}, "6.1.7601.1"),
+        ("Windows 8", ["VersionNT>601"], {"any_windows": 1}, "6.2.9200.0"),
+        ("Windows 8.1 or 10, by the build", ["WindowsBuild>=9600"], {"any_windows": 1}, "6.3.9600.0"),
+        ("no Windows Installer says that", ["VersionNT>=1000"], {"any_windows": 1}, "none"),
+        ("a newer NT is asked for, Windows XP is enough", ["VersionNT>=501"], {"any_windows": 1}, xpsp3),
+        ("a newer NT is asked for, Windows XP is told and enough", ["VersionNT>=501"], {"any_windows": 1, "told": xp}, "none"),
+        ("a newer NT is asked for, Windows XP is told and not enough", ["VersionNT>=601"], {"any_windows": 1, "told": xp},
+         "6.1.7601.1"),
         ("no 9x, and something else that is not known", ["NOT Version9X", "NETFRAMEWORK20"], {}, "none"),
         ("Windows XP and something else", ["VersionNT>=501", "NETFRAMEWORK20 OR Installed"], {}, xpsp3),
         ("Windows XP or something else", ["VersionNT>=501 OR SPECIAL"], {}, "none"),
@@ -173,7 +184,7 @@ def main():
         ("not understood", ["VersionNT >= ", "VersionNT>=501"], {}, xpsp3),
         ("Windows XP is told already", ["VersionNT>=501"], {"told": xp}, "none"),
         ("Windows 2000 alone, and Windows XP is told", ["VersionNT=500"], {"told": xp}, "5.0.2195.4"),
-        ("Windows Vista, and Windows XP is told", ["VersionNT>=600"], {"told": xp}, "6.0.6000.0"),
+        ("Windows Vista, and Windows XP is told", ["VersionNT>=600"], {"told": xp}, "6.0.6002.2"),
         ("the file is another product's", ["VersionNT>=501"], {"product": 0}, "none"),
         ("the file is no package", ["VersionNT>=501"], {"product": 2}, "none"),
         ("a condition too long to ask", ["VersionNT>=501" + " " * 1100], {}, "none"),

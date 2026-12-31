@@ -522,6 +522,11 @@ rem     Windows their program sees, whoever installs, repairs, changes, upgrades
 rem     or removes them; a package for Windows XP is recognised by itself
 if exist %SRC%\PKGVER.EXE %SRC%\PKGVER.EXE
 if exist %SRC%\PKGVER.EXE echo GAES3-PKGVER-RC=%errorlevel% >COM1
+rem     "Run as newer NT" (ExSpoof /newer, ExSpoofGui /newer): programs get the
+rem     Windows they need, one that refuses is offered a newer one (the test
+rem     plays the user), and the menu entries Setup makes
+if exist %SRC%\NEWERNT.EXE %SRC%\NEWERNT.EXE
+if exist %SRC%\NEWERNT.EXE echo GAES3-NEWERNT-RC=%errorlevel% >COM1
 rem     winspool's Windows XP SP2 APD_COPY_FROM_DIRECTORY (-> ExSpool): the files
 rem     of Windows' own "Generic / Text Only" driver (installed first from
 rem     ntprint.inf) installed under a test name from a folder of their own

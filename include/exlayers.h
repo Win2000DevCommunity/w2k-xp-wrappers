@@ -77,6 +77,13 @@
       so the two are the same layer.
     * Windows XP also leaves modules under the Windows directory's WinSxS
       folder unhooked; no program is started from there.
+    * "Run as newer NT" (ExSpoof /newer) leaves the choice of a Windows to
+      ExSpoof, for the program and for everything it starts. The name NEWERNT
+      beside a version layer, "WINXPSP3 NEWERNT", says so: a program that
+      inherits it and was made for a newer Windows than the layer's -- its file
+      header says for which -- sees that one, and hands that one on. Without
+      the name an inherited layer counts whatever the program was made for, as
+      on every Windows.
     * Windows Installer's program, the system directory's msiexec.exe, gets
       the layer it inherits, sees its version and passes it on, like a program
       that is no part of Windows: it is started to install the package of the
@@ -101,6 +108,9 @@
    at most 260 characters; the NUL is the 261st). */
 #define EX_LAYER_STRING_CAPACITY   261
 
+/* "Every program the Windows it needs" (WHERE EXWRAPPER DIFFERS). */
+#define EX_LAYER_NEWER_NT_NAME     "NEWERNT"
+
 /* The flag characters of a layer string. */
 #define EX_LAYER_FLAG_DATABASE_FIXES_OFF  '!'   /* only the layers apply      */
 #define EX_LAYER_FLAG_SYSTEM_PROGRAMS     '#'   /* layers reach system programs */
@@ -122,17 +132,19 @@ typedef struct {
 
 /*
  * The version layers. Windows XP and its successors name them WINXPSP2,
- * WINXPSP3, WINSRV03SP1, VISTARTM, VISTASP1, VISTASP2, WIN2000 and NT4SP5;
- * WINXPSP1, WINXP, WINSRV03, WINSRV2003 and VISTA are the further names
- * ExCompat has always accepted from the Layers store. Matching is by whole
- * name, so the order matters only when two entries present the same version
- * (the canonical one first).
+ * WINXPSP3, WINSRV03SP1, VISTARTM, VISTASP1, VISTASP2, WIN7RTM, WIN8RTM,
+ * WIN2000 and NT4SP5; WINXPSP1, WINXP, WINSRV03, WINSRV2003 and VISTA are the
+ * further names ExCompat has always accepted from the Layers store, the rest
+ * names of ExWrapper's own. Matching is by whole name. Of a Windows the last
+ * service pack comes first (ExLayerForProgram), and of two entries that present
+ * the same version the canonical one.
  */
 static const EX_VERSION_LAYER kExVersionLayers[] = {
     { "WINXPSP3",    5, 1, 2600, 3, 1 },
     { "WINXPSP2",    5, 1, 2600, 2, 1 },
     { "WINXPSP1",    5, 1, 2600, 1, 1 },
     { "WINXP",       5, 1, 2600, 0, 1 },
+    { "WINSRV03SP2", 5, 2, 3790, 2, 1 },
     { "WINSRV03SP1", 5, 2, 3790, 1, 1 },
     { "WINSRV03",    5, 2, 3790, 0, 1 },
     { "WINSRV2003",  5, 2, 3790, 0, 0 },
@@ -140,6 +152,11 @@ static const EX_VERSION_LAYER kExVersionLayers[] = {
     { "VISTASP1",    6, 0, 6001, 1, 1 },
     { "VISTARTM",    6, 0, 6000, 0, 1 },
     { "VISTA",       6, 0, 6000, 0, 0 },
+    { "WIN7SP1",     6, 1, 7601, 1, 1 },
+    { "WIN7RTM",     6, 1, 7600, 0, 1 },
+    { "WIN8RTM",     6, 2, 9200, 0, 1 },
+    { "WIN81RTM",    6, 3, 9600, 0, 1 },
+    { "WIN10",      10, 0, 19045, 0, 1 },
     { "WIN2000",     5, 0, 2195, 4, 1 },
     { "NT4SP5",      4, 0, 1381, 5, 1 },
 };
@@ -149,6 +166,7 @@ static const EX_VERSION_LAYER kExVersionLayers[] = {
 typedef struct {
     int                     databaseFixesOff;   /* the '!' flag              */
     int                     systemPrograms;     /* the '#' flag              */
+    int                     newerNt;            /* NEWERNT is among the names */
     const EX_VERSION_LAYER *versionLayer;       /* NULL: names none          */
 } EX_LAYER_REQUEST;
 
@@ -182,7 +200,8 @@ static inline int ExLayerTokenIsName(const unsigned short *token, unsigned long 
  * Read a layer string as Windows XP does (see the header): its flags as
  * shimeng!SeiCheckLayerEnvVarFlags reads them, and the first of its layer
  * names -- tokenized as apphelp!SdbParseLayerString tokenizes them -- that is
- * a version layer. A NULL or empty string asks for nothing.
+ * a version layer; and whether NEWERNT is one of them. A NULL or empty string
+ * asks for nothing.
  */
 static inline void ExLayerReadString(const unsigned short *text, EX_LAYER_REQUEST *request)
 {
@@ -191,6 +210,7 @@ static inline void ExLayerReadString(const unsigned short *text, EX_LAYER_REQUES
 
     request->databaseFixesOff = 0;
     request->systemPrograms   = 0;
+    request->newerNt          = 0;
     request->versionLayer     = 0;
     if (text == 0) return;
 
@@ -214,12 +234,10 @@ static inline void ExLayerReadString(const unsigned short *text, EX_LAYER_REQUES
                position < EX_LAYER_STRING_CAPACITY - 1)
             position++;
         length = position - start;
-        for (index = 0; index < EX_VERSION_LAYER_COUNT; index++) {
-            if (ExLayerTokenIsName(&text[start], length, kExVersionLayers[index].name)) {
-                request->versionLayer = &kExVersionLayers[index];
-                return;                               /* the first version layer */
-            }
-        }
+        if (ExLayerTokenIsName(&text[start], length, EX_LAYER_NEWER_NT_NAME)) request->newerNt = 1;
+        for (index = 0; request->versionLayer == 0 && index < EX_VERSION_LAYER_COUNT; index++)
+            if (ExLayerTokenIsName(&text[start], length, kExVersionLayers[index].name))
+                request->versionLayer = &kExVersionLayers[index];         /* the first version layer */
         while (ExLayerIsWhiteSpace(text[position])) position++;
     }
 }
@@ -243,6 +261,31 @@ static inline const EX_VERSION_LAYER *ExLayerForVersion(unsigned major, unsigned
 }
 
 /*
+ * The layer for a program that inherits `inherited` with NEWERNT and was made
+ * for the Windows major.minor, its file header says: the inherited one, or, for
+ * a program made for a newer Windows, that Windows with its last service pack
+ * (the newest there is, for one that is newer still).
+ */
+static inline const EX_VERSION_LAYER *ExLayerForProgram(const EX_VERSION_LAYER *inherited,
+                                                        unsigned major, unsigned minor)
+{
+    const EX_VERSION_LAYER *best = inherited;
+    int index;
+    if (inherited == 0 || major < inherited->major || (major == inherited->major && minor <= inherited->minor))
+        return inherited;
+    for (index = 0; index < EX_VERSION_LAYER_COUNT; index++) {
+        const EX_VERSION_LAYER *layer = &kExVersionLayers[index];
+        int isEnough = layer->major > major || (layer->major == major && layer->minor >= minor);
+        int bestIsEnough = best->major > major || (best->major == major && best->minor >= minor);
+        int isNewer = layer->major > best->major || (layer->major == best->major && layer->minor > best->minor);
+        int isOlder = layer->major < best->major || (layer->major == best->major && layer->minor < best->minor);
+        /* The oldest that is enough; the newest while none is. */
+        if (layer->canonical && (bestIsEnough ? isEnough && isOlder : isNewer)) best = layer;
+    }
+    return best;
+}
+
+/*
  * Windows XP's test of whether a process may rewrite the __COMPAT_LAYER it
  * inherited (shimeng!SeiSetLayerEnvVar): not when the value starts with '!'
  * or has '!' as its second character. `inherited` is NULL when the process
@@ -258,8 +301,9 @@ static inline int ExLayerInheritedValueIsKept(const unsigned short *inherited)
 /*
  * The value a process that got a layer writes into its own __COMPAT_LAYER
  * (shimeng!SeiBuildShimRefArray): '!' when the inherited value asked for it,
- * '#' likewise, then the applied layer's name followed by a space. Writes at
- * most `capacity` characters with the NUL; returns the length without it.
+ * '#' likewise, then the applied layer's name followed by a space -- and
+ * NEWERNT, when that was inherited. Writes at most `capacity` characters with
+ * the NUL; returns the length without it.
  */
 static inline unsigned long ExLayerBuildPropagatedValue(const EX_LAYER_REQUEST *inheritedFlags,
                                                         const EX_VERSION_LAYER *applied,
@@ -274,6 +318,12 @@ static inline unsigned long ExLayerBuildPropagatedValue(const EX_LAYER_REQUEST *
     for (i = 0; applied != 0 && applied->name[i] != 0 && length + 1 < capacity; i++)
         value[length++] = (unsigned short)(unsigned char)applied->name[i];
     if (applied != 0 && length + 1 < capacity) value[length++] = ' ';
+    if (applied != 0 && inheritedFlags != 0 && inheritedFlags->newerNt &&
+        length + sizeof(EX_LAYER_NEWER_NT_NAME) + 1 < capacity) {
+        for (i = 0; i < sizeof(EX_LAYER_NEWER_NT_NAME) - 1; i++)
+            value[length++] = (unsigned short)(unsigned char)EX_LAYER_NEWER_NT_NAME[i];
+        value[length++] = ' ';
+    }
     value[length] = 0;
     return length;
 }
@@ -346,6 +396,8 @@ static inline int ExLayerPathIsWindowsInstaller(const unsigned short *path,
  *                   __COMPAT_LAYER (ExLayerBuildPropagatedValue);
  *   removeVariable  the process removes its __COMPAT_LAYER;
  *   layer           the version layer applied (NULL when none applies);
+ *   mayBeNewer      it is an inherited one with NEWERNT: the program sees what
+ *                   ExLayerForProgram makes of it;
  *   inherited       the inherited value's flags (for the propagated value).
  * The layer saved for the path wins over the inherited one (see WHERE
  * EXWRAPPER DIFFERS: the first version layer is applied, and the saved one is
@@ -355,6 +407,7 @@ typedef struct {
     int                     applyVersion;
     int                     writeVariable;
     int                     removeVariable;
+    int                     mayBeNewer;
     const EX_VERSION_LAYER *layer;
     EX_LAYER_REQUEST        inherited;
 } EX_LAYER_OUTCOME;
@@ -374,6 +427,7 @@ static inline void ExLayerDecide(const unsigned short *imagePath,
     outcome->applyVersion   = 0;
     outcome->writeVariable  = 0;
     outcome->removeVariable = 0;
+    outcome->mayBeNewer     = 0;
     outcome->layer          = 0;
     ExLayerReadString(inheritedValue, &outcome->inherited);
 
@@ -387,7 +441,11 @@ static inline void ExLayerDecide(const unsigned short *imagePath,
 
     ExLayerReadString(savedValue, &saved);
     outcome->layer = saved.versionLayer != 0 ? saved.versionLayer : outcome->inherited.versionLayer;
-    if (outcome->layer == 0) return;                   /* no version layer applies */
+    outcome->mayBeNewer = saved.versionLayer == 0 && outcome->inherited.newerNt;
+    if (outcome->layer == 0) {                         /* no version layer applies */
+        outcome->mayBeNewer = 0;
+        return;
+    }
 
     /* shimeng!PatchNewModules: no module in the system directory is hooked. */
     outcome->applyVersion  = !inSystemDirectory;

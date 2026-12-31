@@ -92,6 +92,10 @@
  *   XP's rules -- see "Windows XP's compatibility layers" below. That is how
  *   a program ExSpoof starts once with Windows XP SP3 hands the same version
  *   to the installer copy it launches.
+ *   Neither store counts for the program ExSpoof itself has started: the version
+ *   that run was given does (include/exgiven.h). And a program of a run "as
+ *   newer NT" sees at least what the run was given, when an older Windows is
+ *   remembered for its name -- many programs are called setup.exe.
  *
  * LANGUAGE INDEPENDENCE
  *   The only text ExCompat writes is the service-pack string, and Windows
@@ -101,6 +105,7 @@
  *   the registry, as Windows file names require.
  *============================================================================*/
 #include "excore.h"
+#include "exgiven.h"
 #include "exlayers.h"           /* Windows XP's version layers and __COMPAT_LAYER rules */
 #include "exc_imageversion.h"   /* product version of a mapped image (AppCompat qualifier) */
 #include "exc_kernelimage.h"    /* the kernel image's version, as the presented Windows reports it */
@@ -125,6 +130,10 @@ __declspec(dllimport) BOOL    WINAPI SetEnvironmentVariableW(LPCWSTR name, LPCWS
 __declspec(dllimport) UINT    WINAPI GetSystemDirectoryW(LPWSTR buffer, UINT size);
 /* The Layers store is keyed by a program's long path (as Windows XP looks it up). */
 __declspec(dllimport) DWORD   WINAPI GetLongPathNameW(LPCWSTR shortPath, LPWSTR longPath, DWORD size);
+/* The sign ExSpoof leaves for the program it has started (include/exgiven.h). */
+__declspec(dllimport) DWORD   WINAPI GetCurrentProcessId(void);
+__declspec(dllimport) HANDLE  WINAPI OpenEventW(DWORD access, BOOL inherit, LPCWSTR name);
+__declspec(dllimport) BOOL    WINAPI CloseHandle(HANDLE handle);
 /* A child's environment block is edited in a buffer from the process heap
    (repeating a prototype declared again further down is harmless). */
 __declspec(dllimport) HANDLE  WINAPI GetProcessHeap(void);
@@ -713,6 +722,9 @@ static BOOL ExcHasLoaderRelax(const EXC_IMAGE_CONTEXT *ctx)
     layer the one it passes on.
 
   WHERE IT DIFFERS
+    * "Run as newer NT" (ExSpoof /newer) hands the choice down, too: a program
+      that inherits NEWERNT beside a layer and was made for a newer Windows
+      sees that one (include/exlayers.h).
     * Only HKLM's Layers store is read (Windows XP reads HKCU's as well).
     * An inherited value longer than Windows XP's 260 characters is treated as
       no variable at all.
@@ -728,6 +740,11 @@ static const WCHAR kExcLayerVariable[] = EX_LAYER_VARIABLE_INITIALIZER;
    on Windows NT 4.0, 2000 and XP. */
 #define EXC_SHARED_NT_SYSTEM_ROOT        ((const WCHAR *)0x7FFE0030u)
 #define EXC_SHARED_NT_SYSTEM_ROOT_CHARS  260
+
+/* And the running Windows' own version (NtMajorVersion, NtMinorVersion), which
+   the kernel fills in and no process can change. */
+#define EXC_SHARED_NT_MAJOR_VERSION      (*(const volatile ULONG *)0x7FFE026Cu)
+#define EXC_SHARED_NT_MINOR_VERSION      (*(const volatile ULONG *)0x7FFE0270u)
 
 /* The system and Windows directories, learned once from Windows. */
 static WCHAR g_systemDirectory[MAX_PATH];
@@ -809,13 +826,25 @@ static BOOL ExcImageIsWindowsOwn(const WCHAR *imagePath)
             ExLayerPathIsInDirectory(imagePath, g_windowsDirectory, 1));
 }
 
+/* Where the choice of a Windows is left to ExWrapper (NEWERNT), a program made
+   for a newer Windows than the inherited layer's gets that one: its header, in
+   the image mapped at `imageBase`, says for which it was made. */
+static void ExcChooseNewerLayer(EX_LAYER_OUTCOME *outcome, EXC_IMAGE_READER read, void *readerContext,
+                                const BYTE *imageBase)
+{
+    ULONG major, minor;
+    if (outcome->mayBeNewer && ExcImageSubsystemVersion(read, readerContext, imageBase, &major, &minor))
+        outcome->layer = ExLayerForProgram(outcome->layer, major, minor);
+}
+
 /*
  * Decide this process's layers by Windows XP's rules: the __COMPAT_LAYER it
  * inherited, the layer saved for its full path, and where its image lies.
  * `rememberedVersion` is the version the user remembered for this program, or
- * NULL: it counts as a saved layer when the Layers store has none.
+ * NULL: it counts as a saved layer when the Layers store has none. savedCounts:
+ * whether that store is asked at all.
  */
-static void ExcDecideLayers(const EXC_IMAGE_CONTEXT *ctx, const EXC_VERSION *rememberedVersion,
+static void ExcDecideLayers(const EXC_IMAGE_CONTEXT *ctx, const EXC_VERSION *rememberedVersion, BOOL savedCounts,
                             EXC_LAYER_DECISION *decision)
 {
     const EX_VERSION_LAYER *rememberedLayer;
@@ -832,7 +861,7 @@ static void ExcDecideLayers(const EXC_IMAGE_CONTEXT *ctx, const EXC_VERSION *rem
     if (length != 0 && length < EX_LAYER_STRING_CAPACITY) decision->inherited = TRUE;
     else decision->inheritedValue[0] = 0;
 
-    saved = ExcReadSavedLayer(ctx, ctx->imagePath, savedValue);
+    saved = savedCounts && ExcReadSavedLayer(ctx, ctx->imagePath, savedValue);
     if (!saved && rememberedVersion != NULL && !ExcImageIsWindowsOwn(ctx->imagePath)) {
         rememberedLayer = ExLayerForVersion(rememberedVersion->major, rememberedVersion->minor,
                                             rememberedVersion->build, rememberedVersion->servicePack);
@@ -845,6 +874,47 @@ static void ExcDecideLayers(const EXC_IMAGE_CONTEXT *ctx, const EXC_VERSION *rem
     ExLayerDecide(ctx->imagePath, g_systemDirectory, g_windowsDirectory,
                   decision->inherited ? decision->inheritedValue : NULL,
                   saved ? savedValue : NULL, &decision->outcome);
+    ExcChooseNewerLayer(&decision->outcome, ExcReadMappedImage, NULL, (const BYTE *)GetModuleHandleW(NULL));
+}
+
+/* Whether ExSpoof has given this process its version, for this run
+   (include/exgiven.h). */
+static BOOL ExcVersionWasGiven(void)
+{
+    WCHAR  name[EX_GIVEN_EVENT_NAME_CAPACITY];
+    HANDLE event;
+
+    ExGivenEventName(GetCurrentProcessId(), name);
+    event = OpenEventW(0x00100000u /* SYNCHRONIZE */, FALSE, name);
+    if (event == NULL) return FALSE;
+    CloseHandle(event);
+    return TRUE;
+}
+
+/* The version that is in this process's environment block already. FALSE when it
+   is the running Windows' own: then there is nothing to present. */
+static BOOL ExcReadGivenVersion(EXC_VERSION *version)
+{
+    const BYTE *peb = ExcCurrentPeb();
+
+    if (peb == NULL) return FALSE;
+    version->major       = *(const ULONG *)(peb + PEB_OFF_OSMAJORVERSION);
+    version->minor       = *(const ULONG *)(peb + PEB_OFF_OSMINORVERSION);
+    version->build       = *(const USHORT *)(peb + PEB_OFF_OSBUILDNUMBER);
+    version->servicePack = (USHORT)(*(const USHORT *)(peb + PEB_OFF_OSCSDVERSION) >> 8);
+    return version->major != EXC_SHARED_NT_MAJOR_VERSION || version->minor != EXC_SHARED_NT_MINOR_VERSION;
+}
+
+/* Whether this process belongs to a run "as newer NT" that was given a newer
+   Windows than `version`. */
+static BOOL ExcInheritsNewerVersion(const EXC_LAYER_DECISION *decision, const EXC_VERSION *version)
+{
+    const EX_VERSION_LAYER *layer = decision->outcome.inherited.versionLayer;
+
+    if (!decision->inherited || !decision->outcome.inherited.newerNt || layer == NULL) return FALSE;
+    if (layer->major != version->major) return layer->major > version->major;
+    if (layer->minor != version->minor) return layer->minor > version->minor;
+    return layer->servicePack > version->servicePack;
 }
 
 /*
@@ -1828,6 +1898,7 @@ static BOOL ExcApplyChildLayers(HANDLE hProcess, const WCHAR *inheritedValue, EX
     ExcLearnSystemDirectories();
     ExLayerDecide(imagePath, g_systemDirectory, g_windowsDirectory, inheritedValue,
                   saved ? savedValue : NULL, &outcome);
+    ExcChooseNewerLayer(&outcome, ExcReadChildImage, (void *)hProcess, ExcChildImageBase(hProcess));
     if (outcome.removeVariable) ExcRemoveChildLayerVariable(hProcess);
     if (outcome.applyVersion && outcome.layer != NULL) {
         ExcLayerToVersion(outcome.layer, layerVersion);
@@ -2403,16 +2474,13 @@ static void ExcInitializeSideBySide(const EXC_IMAGE_CONTEXT *ctx)
   child's PEB before the child runs. By the end of DllEntry the PEB holds its
   final numbers in every one of these cases.
 ===========================================================================*/
-#define EXC_SHARED_NT_MAJOR_VERSION ((const volatile ULONG *)0x7FFE026Cu)
-#define EXC_SHARED_NT_MINOR_VERSION ((const volatile ULONG *)0x7FFE0270u)
-
 /* TRUE, with the presented numbers, when this process is shown a newer Windows
    than the one running. */
 static BOOL ExcProcessIsPresented(EXC_PRESENTED_WINDOWS *presented)
 {
     BYTE  *peb = ExcCurrentPeb();
-    ULONG  runningMajor = *EXC_SHARED_NT_MAJOR_VERSION;
-    ULONG  runningMinor = *EXC_SHARED_NT_MINOR_VERSION;
+    ULONG  runningMajor = EXC_SHARED_NT_MAJOR_VERSION;
+    ULONG  runningMinor = EXC_SHARED_NT_MINOR_VERSION;
 
     if (peb == NULL) return FALSE;
     presented->major       = *(const ULONG  *)(peb + PEB_OFF_OSMAJORVERSION);
@@ -2434,7 +2502,7 @@ BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
     (void)reserved;
     if (reason == DLL_PROCESS_ATTACH) {
         EXC_VERSION ver;
-        BOOL        spoof, relax, passesLayers, isUsersChoice;
+        BOOL        spoof, relax, passesLayers, passesNewerNt, isUsersChoice;
 
         ExcGatherImageContext(&g_ctx);
 
@@ -2452,8 +2520,23 @@ BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
            which also say what this process passes on to the programs it
            starts (the variable is written or removed right here, before the
            program's own code runs). */
-        spoof = ExcDecideVersion(&g_ctx, &ver, &isUsersChoice);
-        ExcDecideLayers(&g_ctx, spoof && isUsersChoice ? &ver : NULL, &g_layers);
+        if (!ExcIsSessionCriticalProcess(&g_ctx) && ExcVersionWasGiven()) {
+            /* ... unless ExSpoof has given it one for this run: nothing that is
+               remembered counts then (include/exgiven.h). */
+            spoof = ExcReadGivenVersion(&ver);
+            ExcDecideLayers(&g_ctx, NULL, FALSE, &g_layers);
+        } else {
+            spoof = ExcDecideVersion(&g_ctx, &ver, &isUsersChoice);
+            ExcDecideLayers(&g_ctx, spoof && isUsersChoice ? &ver : NULL, TRUE, &g_layers);
+            if (spoof && ExcInheritsNewerVersion(&g_layers, &ver)) {
+                /* One of the programs of "Run as newer NT": it sees at least what
+                   that run has been given, also when an older Windows is
+                   remembered for a program of its name. */
+                ExcDecideLayers(&g_ctx, NULL, TRUE, &g_layers);
+                if (g_layers.outcome.applyVersion) spoof = FALSE;
+                else ExcDecideLayers(&g_ctx, isUsersChoice ? &ver : NULL, TRUE, &g_layers);
+            }
+        }
         if (!spoof && g_layers.outcome.applyVersion && g_layers.outcome.layer != NULL) {
             ExcLayerToVersion(g_layers.outcome.layer, &ver);
             spoof = TRUE;
@@ -2462,6 +2545,7 @@ BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
         ExcPassLayersToChildren(&g_layers);
         passesLayers = g_layers.outcome.writeVariable ||
                        (g_layers.inherited && !g_layers.outcome.removeVariable);
+        passesNewerNt = passesLayers && g_layers.outcome.inherited.newerNt;
         if (spoof) {
             ExcApplyVersionToPeb(&ver);             /* GetVersion / GetVersionEx   */
             ExcInstallVerifyVersionInfoHook();      /* VerifyVersionInfo           */
@@ -2472,8 +2556,9 @@ BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
            LoaderRelax-listed launcher is opted in: it accepts any subsystem
            version, and gets the CreateProcessW hook as well, so the shim reaches
            any listed child (such as ose.exe) that user32-based AppInit_DLLs
-           cannot. All of it acts only in this process's own copy-on-write
-           memory. */
+           cannot. So does whoever hands "every program the Windows it needs" on
+           (cmd.exe with a batch file, which is not spoofed itself). All of it
+           acts only in this process's own copy-on-write memory. */
         relax = ExcHasLoaderRelax(&g_ctx);
         if (spoof || relax) {
             EXC_TRACE("attach: opted in (bit0=spoof bit1=relax)", NULL,
@@ -2482,7 +2567,7 @@ BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
                 EXC_TRACE("attach: spoofed build number", NULL, (ULONG)ver.build, 1);
         }
         if (spoof || relax || !ExcIsSessionCriticalProcess(&g_ctx))
-            ExcInstallLaunchGate(spoof || relax);
+            ExcInstallLaunchGate(spoof || relax || passesNewerNt);
         /* The CreateProcessW hook also goes into a process that passes a layer
            on -- one layered itself, or cmd.exe keeping an inherited one -- so a
            child of it that no AppInit DLL reaches gets the layer too. */

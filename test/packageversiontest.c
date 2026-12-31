@@ -16,8 +16,8 @@
   ----
   The packages (test/packageversion/build_packages.py): PKGXP.MSI wants Windows
   XP or later, also when it is repaired and removed; PKGANY.MSI takes every
-  Windows; PKGNEW.MSI is a newer version of both. All write down what they are
-  told, choose between two components by it, and run six custom actions that
+  Windows; PKGNEW.MSI is a newer version of both; PKGNT7.MSI wants Windows 7.
+  All write down what they are told, choose between two components by it, and run six custom actions that
   write down the version they see: a DLL and this program, each as an immediate,
   a deferred and a system action. With dialogs there are two more.
 
@@ -43,9 +43,17 @@
       chooses a Windows for a program means what it does;
     - removed, a product is a package like any other again;
     - ExSpoof.exe with a package instead of a program: it is installed for the
-      Windows that was chosen;
+      Windows that was chosen; with /newer, for the one it needs;
+    - PKGNT7.MSI refuses when nobody has asked for a newer Windows than Windows
+      Vista, and when its program was given Windows XP. By a program that was run
+      "as newer NT" (the word NEWERNT beside the layer) it is told Windows 7 --
+      by the service, by msiexec.exe, and with dialogs in either --, while
+      PKGANY.MSI is told what the program sees -- but Windows 7 when it was
+      installed for that and is only repaired;
+    - Windows 10: the program and the custom actions see 10.0.19045, the package
+      is told 603 and 9600, as Windows 10's own Windows Installer does;
     - which Windows a package asks for, as ExSpoofGui finds out
-      (exspoofgui_package.c): the packages above and three made for this;
+      (exspoof_package.c): the packages above and three made for this;
     - ExMsi's evaluator of launch conditions (exmsi_condition.c) says what
       Windows Installer says, over twenty thousand conditions.
 
@@ -65,7 +73,7 @@
 ===========================================================================*/
 #include "excore.h"
 #include "exverpresets.h"
-#include "../modules/exspoofgui/exspoofgui_package.h"
+#include "../modules/exspoof/exspoof_package.h"
 #include "../modules/exmsi/exmsi_private.h"
 #include "packageversion/packageversionreport.h"
 
@@ -154,6 +162,7 @@ typedef struct {
 static const PACKAGE kXp  = { L"Xp",  L"PKGXP.MSI",  L"{5D0C3A7E-41B6-4F0B-9E57-6B2D1C9F8101}" };
 static const PACKAGE kAny = { L"Any", L"PKGANY.MSI", L"{5D0C3A7E-41B6-4F0B-9E57-6B2D1C9F8201}" };
 static const PACKAGE kNew = { L"New", L"PKGNEW.MSI", L"{5D0C3A7E-41B6-4F0B-9E57-6B2D1C9F8301}" };
+static const PACKAGE kSeven = { L"Seven", L"PKGNT7.MSI", L"{5D0C3A7E-41B6-4F0B-9E57-6B2D1C9F8801}" };
 static const PACKAGE kRestart = { L"Restart", L"PKGRST.MSI", L"{5D0C3A7E-41B6-4F0B-9E57-6B2D1C9F8401}" };
 
 /* What a package and its actions are expected to see. */
@@ -162,6 +171,8 @@ typedef struct {
 } EXPECTED;
 static const EXPECTED kWindowsXp    = { L"501", L"2600", L"3", L"for Windows XP", L"5.1.2600.3" };
 static const EXPECTED kWindowsVista = { L"600", L"6002", L"2", L"for Windows XP", L"6.0.6002.2" };
+static const EXPECTED kWindows7     = { L"601", L"7601", L"1", L"for Windows XP", L"6.1.7601.1" };
+static const EXPECTED kWindows10    = { L"603", L"9600", L"0", L"for Windows XP", L"10.0.19045.0" };
 static EXPECTED g_running;       /* the Windows that runs, read from this program */
 static WCHAR g_runningTexts[4][REPORT_VERSION_CHARS];
 
@@ -538,9 +549,8 @@ static void CheckRememberedProgram(void)
 }
 
 /* A package instead of a program: ExSpoof.exe starts Windows Installer with it. */
-static void CheckExSpoof(void)
+static void CheckExSpoof(const char *step, LPCWSTR options, const PACKAGE *package, const EXPECTED *expected)
 {
-    static const char  step[] = "ExSpoof.exe with a package";
     static WCHAR program[PATH_CHARACTERS], arguments[3 * PATH_CHARACTERS];
     HANDLE key;
     DWORD  type = 0, bytes = (PATH_CHARACTERS - 20) * sizeof(WCHAR);
@@ -554,29 +564,86 @@ static void CheckExSpoof(void)
     }
     for (end = program; *end != 0; end++) { }
     Append(end, L"\\ExSpoof.exe");
-    ForgetReport(&kAny);
-    end = Append(Append(Append(Append(arguments, L"/quiet /osver:5.1.2600 /sp:3 \""), g_folder), kAny.File), L"\" /qn ");
+    ForgetReport(package);
+    end = Append(Append(Append(Append(Append(arguments, options), L" \""), g_folder), package->File), L"\" /qn ");
     AppendReporter(end);
-    CheckResult(step, "PKGANY.MSI is installed", Run(program, arguments, NULL, NULL), 0);
+    CheckResult(step, "the package is installed", Run(program, arguments, NULL, NULL), 0);
+    CheckReport(step, package, expected);
+    Remove(step, package, expected);
+}
+
+/* "Run as newer NT": the program sees the oldest Windows that is enough for
+   itself, and a package that refuses that one is told what it takes. */
+static void CheckNewerNt(void)
+{
+    static const WCHAR kNewer[] = L"WINXPSP3 NEWERNT";
+    static WCHAR arguments[2 * PATH_CHARACTERS];
+    const char *step;
+
+    step = "a package for Windows 7";
+    CheckResult(step, "refuses when nobody has asked for a newer Windows", InstallByChild(&kSeven, NULL), ERROR_INSTALL_FAILURE_);
+    CheckResult(step, "refuses when its program was given Windows XP SP3", InstallByChild(&kSeven, L"WINXPSP3"),
+                ERROR_INSTALL_FAILURE_);
+
+    step = "a package for Windows 7, and its program was run as newer NT";
+    CheckResult(step, "PKGNT7.MSI is installed", InstallByChild(&kSeven, kNewer), 0);
+    CheckReport(step, &kSeven, &kWindows7);
+    Remove(step, &kSeven, &kWindows7);
+
+    step = "the same with dialogs in the program";
+    CheckResult(step, "PKGNT7.MSI is installed", InstallByRole(&kSeven, L"/installdialogs", kNewer), 0);
+    CheckReportWithDialogs(step, &kSeven, &kWindows7);
+    Remove(step, &kSeven, &kWindows7);
+
+    step = "the same by msiexec.exe, which the program starts";
+    ForgetReport(&kSeven);
+    CheckResult(step, "PKGNT7.MSI is installed", Run(g_program, InstallArguments(arguments, L"/msiexec", &kSeven), kNewer, NULL), 0);
+    CheckReport(step, &kSeven, &kWindows7);
+    Remove(step, &kSeven, &kWindows7);
+
+    step = "the same with dialogs in msiexec.exe";
+    ForgetReport(&kSeven);
+    CheckResult(step, "PKGNT7.MSI is installed",
+                Run(g_program, InstallArguments(arguments, L"/msiexecdialogs", &kSeven), kNewer, NULL), 0);
+    CheckReportWithDialogs(step, &kSeven, &kWindows7);
+    Remove(step, &kSeven, &kWindows7);
+
+    step = "a package that takes any Windows, and its program was run as newer NT";
+    CheckResult(step, "PKGANY.MSI is installed", InstallByChild(&kAny, kNewer), 0);
     CheckReport(step, &kAny, &kWindowsXp);
     Remove(step, &kAny, &kWindowsXp);
+
+    step = "a product for Windows 7, and a program that was run as newer NT repairs it";
+    CheckResult(step, "PKGANY.MSI is installed for Windows 7", InstallByChild(&kAny, L"WIN7SP1"), 0);
+    CheckResult(step, "it is repaired", RepairByChild(&kAny, L"/repair", kNewer), 0);
+    CheckReport(step, &kAny, &kWindows7);
+    CheckResult(step, "and with dialogs", RepairByChild(&kAny, L"/dialogs", kNewer), 0);
+    CheckReportWithDialogs(step, &kAny, &kWindows7);
+    Remove(step, &kAny, &kWindows7);
+
+    step = "a program given Windows 10";
+    CheckResult(step, "PKGANY.MSI is installed with dialogs", InstallByRole(&kAny, L"/installdialogs", L"WIN10"), 0);
+    CheckReportWithDialogs(step, &kAny, &kWindows10);
+    Remove(step, &kAny, &kWindows10);
+    ForgetReport(&kSeven);
 }
 
 /* What ExSpoofGui says about a package. */
 static void CheckAnalysis(void)
 {
     static const char step[] = "which Windows a package asks for";
-    static const struct { LPCWSTR File; const char *What; EXG_PACKAGE_ANSWER Answer; const char *Preset; } packages[] = {
-        { L"PKGXP.MSI",  "PKGXP.MSI: Windows XP",                          ExgPackageAsksForNewer,      "xpsp3" },
-        { L"PKGANY.MSI", "PKGANY.MSI: takes Windows 2000",                 ExgPackageTakesWindows2000,  NULL },
+    static const struct { LPCWSTR File; const char *What; EXS_PACKAGE_ANSWER Answer; const char *Preset; } packages[] = {
+        { L"PKGXP.MSI",  "PKGXP.MSI: Windows XP",                          ExsPackageAsksForNewer,      "xpsp3" },
+        { L"PKGANY.MSI", "PKGANY.MSI: takes Windows 2000",                 ExsPackageTakesWindows2000,  NULL },
         { L"PKGASK.MSI", "PKGASK.MSI: Windows Server 2003 or later, among other conditions",
-                                                                           ExgPackageAsksForNewer,      "2003" },
-        { L"PKGOLD.MSI", "PKGOLD.MSI: Windows XP before its Service Pack 2", ExgPackageAsksForNewer,    "xpsp1" },
-        { L"PKGX64.MSI", "PKGX64.MSI: for another processor",              ExgPackageForOtherProcessor, NULL },
-        { L"PKGVER.EXE", "PKGVER.EXE: no package",                         ExgPackageUnreadable,        NULL }
+                                                                           ExsPackageAsksForNewer,      "2003" },
+        { L"PKGOLD.MSI", "PKGOLD.MSI: Windows XP before its Service Pack 2", ExsPackageAsksForNewer,    "xpsp1" },
+        { L"PKGNT7.MSI", "PKGNT7.MSI: Windows 7",                          ExsPackageAsksForNewer,      "win7" },
+        { L"PKGX64.MSI", "PKGX64.MSI: for another processor",              ExsPackageForOtherProcessor, NULL },
+        { L"PKGVER.EXE", "PKGVER.EXE: no package",                         ExsPackageUnreadable,        NULL }
     };
     static WCHAR path[PATH_CHARACTERS];
-    EXG_PACKAGE_ANSWER answer;
+    EXS_PACKAGE_ANSWER answer;
     DWORD i, k;
     int   presetIndex;
     BOOL  holds;
@@ -584,7 +651,7 @@ static void CheckAnalysis(void)
     for (i = 0; i < sizeof(packages) / sizeof(packages[0]); i++) {
         Append(Append(path, g_folder), packages[i].File);
         presetIndex = -1;
-        answer = ExgAnalyzePackage(path, &presetIndex);
+        answer = ExsAnalyzePackage(path, EX_VER_PRESET_DEFAULT, &presetIndex);
         holds = answer == packages[i].Answer;
         if (holds && packages[i].Preset != NULL) {
             const char *token = kExVerPresets[presetIndex].token;
@@ -772,7 +839,7 @@ static void CheckPackageForWindowsXp(void)
 
 static void RunChecks(void)
 {
-    static const PACKAGE *const packages[] = { &kXp, &kAny, &kNew };
+    static const PACKAGE *const packages[] = { &kXp, &kAny, &kNew, &kSeven };
     static WCHAR arguments[2 * PATH_CHARACTERS];
     const char *step;
     DWORD i;
@@ -830,6 +897,12 @@ static void RunChecks(void)
                 Run(g_program, InstallArguments(arguments, L"/msiexec", &kAny), L"WINXPSP3", NULL), 0);
     CheckReport(step, &kAny, &kWindowsXp);
     Remove(step, &kAny, &kWindowsXp);
+    step = "the same with dialogs in msiexec.exe, started by such a program";
+    ForgetReport(&kAny);
+    CheckResult(step, "PKGANY.MSI is installed",
+                Run(g_program, InstallArguments(arguments, L"/msiexecdialogs", &kAny), L"WINXPSP3", NULL), 0);
+    CheckReportWithDialogs(step, &kAny, &kWindowsXp);
+    Remove(step, &kAny, &kWindowsXp);
 
     CheckRememberedProgram();
     CheckUpgrade();
@@ -840,7 +913,10 @@ static void RunChecks(void)
     Remove(step, &kAny, &kWindowsVista);
 
     CheckTwoAtOnce();
-    CheckExSpoof();
+    CheckExSpoof("ExSpoof.exe with a package", L"/quiet /osver:5.1.2600 /sp:3", &kAny, &kWindowsXp);
+    CheckExSpoof("ExSpoof.exe /newer with a package for Windows XP", L"/quiet /newer", &kXp, &kWindowsXp);
+    CheckExSpoof("ExSpoof.exe /newer with a package for Windows 7", L"/quiet /newer", &kSeven, &kWindows7);
+    CheckNewerNt();
     CheckAnalysis();
     CheckConditions();
     for (i = 0; i < sizeof(packages) / sizeof(packages[0]); i++) ForgetReport(packages[i]);
@@ -893,6 +969,7 @@ void start(void)
     LPCWSTR rest = GetCommandLineW();
     char    line[LINE_BYTES];
     DWORD   length;
+    BOOL    withDialogs;
     void  (*checks)(void) = RunChecks;
 
     GetDesktopWindow();
@@ -913,9 +990,10 @@ void start(void)
             ExitProcess(RepairHere(package, FALSE));
         if (SameText(argument, L"/dialogs") && NextArgument(&rest, package, PATH_CHARACTERS))
             ExitProcess(RepairHere(package, TRUE));
-        /* These two hand on what this program sees by themselves: the layer is
+        /* These three hand on what this program sees by themselves: the layer is
            in its environment, not named here. */
-        if (SameText(argument, L"/msiexec") && NextArgument(&rest, package, PATH_CHARACTERS)) {
+        withDialogs = SameText(argument, L"/msiexecdialogs");
+        if ((withDialogs || SameText(argument, L"/msiexec")) && NextArgument(&rest, package, PATH_CHARACTERS)) {
             static WCHAR program[PATH_CHARACTERS], commandLine[4 * PATH_CHARACTERS];
             STARTUP startup;
             PROCESS process;
@@ -923,7 +1001,8 @@ void start(void)
             for (i = 0; i < sizeof(startup); i++) ((BYTE *)&startup)[i] = 0;
             startup.Bytes = sizeof(startup);
             SystemProgram(program, L"msiexec.exe");
-            AppendReporter(Append(Append(Append(commandLine, L"msiexec.exe /i \""), package), L"\" /qn "));
+            AppendReporter(Append(Append(Append(commandLine, L"msiexec.exe /i \""), package),
+                                  withDialogs ? L"\" /qr " : L"\" /qn "));
             if (!CreateProcessW(program, commandLine, NULL, NULL, FALSE, 0, NULL, NULL, &startup, &process))
                 ExitProcess(CHILD_DID_NOT_RUN);
             ExitProcess(ResultOf(&process));
