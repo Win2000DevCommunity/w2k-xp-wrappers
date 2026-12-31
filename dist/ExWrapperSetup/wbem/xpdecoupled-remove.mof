@@ -1,8 +1,0 @@
-/*===========================================================================
-  xpdecoupled-remove.mof -- takes the class of xpdecoupled.mof out of root\cimv2
-                            again (ExWmiPrv.exe /unregister, which takes every
-                            registration of its providers out itself).
-===========================================================================*/
-#pragma namespace("\\\\.\\root\\cimv2")
-
-#pragma deleteclass("ExWrapper_DecoupledProviders", nofail)

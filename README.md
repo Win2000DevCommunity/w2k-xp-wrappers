@@ -2122,7 +2122,8 @@ simplest option). An application uses the shimmed functions either by resolving 
   build/msi45_redist/,          Microsoft-binary inputs of the package (not in git;
   build/xp_winsxs/,               PLACEHOLDER.txt in each); build/sysrepl_rollup1/ (the same) is
   build/xp_system/                needed only to change the recipe
-  dist/ExWrapperSetup/          the assembled installer package
+  dist/ExWrapperSetup/          the assembled installer package; build/assemble_package.sh makes it
+                                (not in git: it holds Microsoft's files)
   test/comptest.c               comparative test harness (W2K-shim vs XP-native)
   test/result_w2k.txt, _xp.txt  captured runs on both systems (identical verdicts)
   test/aesprovtest.c            on-target known-answer test of the PROV_RSA_AES provider

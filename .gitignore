@@ -11,14 +11,9 @@ __pycache__/
 *.o
 *.obj
 
-# Microsoft-derived binaries are not redistributed (supply from licensed media)
-dist/ExWrapperSetup/sysrepl/*.dll
-dist/ExWrapperSetup/sysrepl/*.DLL
-dist/ExWrapperSetup/sysrepl/*.exe
-dist/ExWrapperSetup/sysrepl/*.EXE
-dist/ExWrapperSetup/msi45/*.dll
-dist/ExWrapperSetup/msi45/*.exe
-dist/ExWrapperSetup/msi45/*.mui
+# The assembled installer package. build/assemble_package.sh makes it; it holds
+# Microsoft's files (supply them from licensed media) and is never committed.
+dist/ExWrapperSetup/
 
 # local credentials -- never commit
 .ghtoken
@@ -35,32 +30,22 @@ build/msi45_redist/*
 # tools/xp_winsxs_payload.py from the user's XP SP3 media.
 build/xp_winsxs/*
 !build/xp_winsxs/PLACEHOLDER.txt
-dist/ExWrapperSetup/winsxs/*
-!dist/ExWrapperSetup/winsxs/PLACEHOLDER.txt
 # Windows XP SP3's system32 files Windows 2000 lacks (msvcp60.dll), laid out by
 # tools/xp_system_payload.py from the user's XP SP3 media.
 build/xp_system/*
 !build/xp_system/PLACEHOLDER.txt
-dist/ExWrapperSetup/xpsys/*
-!dist/ExWrapperSetup/xpsys/PLACEHOLDER.txt
 # InkBall and the Tablet PC ink platform (Microsoft binaries), taken by
 # tools/tabletpc_payload.py from the user's Tablet PC Edition 2005 media.
 build/xp_tabletpc/*
 !build/xp_tabletpc/PLACEHOLDER.txt
-dist/ExWrapperSetup/tabletpc/*
-!dist/ExWrapperSetup/tabletpc/PLACEHOLDER.txt
 # MSConfig and the games of Windows XP (Microsoft binaries), taken by
 # tools/xp_programs_payload.py from the user's XP SP3 media.
 build/xp_programs/*
 !build/xp_programs/PLACEHOLDER.txt
-dist/ExWrapperSetup/xpprogs/*
-!dist/ExWrapperSetup/xpprogs/PLACEHOLDER.txt
 # Windows XP's WMI providers and the files with their classes (Microsoft's),
 # taken by tools/xp_wmi_payload.py from the user's XP SP3 media.
 build/xp_wmi/*
 !build/xp_wmi/PLACEHOLDER.txt
-dist/ExWrapperSetup/xpwmi/*
-!dist/ExWrapperSetup/xpwmi/PLACEHOLDER.txt
 build/sysrepl/
 build/msi_consistent_31.dll
 
