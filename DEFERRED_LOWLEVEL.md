@@ -5516,7 +5516,9 @@ program itself, upgraded, removed; by programs with a layer, a remembered one, E
 package that restarts Windows in the middle (9 checks). The same on two processors. On the build host `exmsi_transform_hosttest.py` (978), `exmsi_condition_hosttest.py`
 (192). Real setups on machines that had got nothing but ExWrapper, with Windows XP for the setup program alone
 (ExSpoof.exe): the .NET Framework 2.0 SP1 (that one without) and 3.0, both 0; Office 2010 Professional Plus, 0 after twelve minutes,
-each of its 18 packages noted as 5.1.2600.3.
+each of its 18 packages noted as 5.1.2600.3. The same Office repaired: 3010 (done, a restart is due), all 18 packages without
+an error; and with the notes deleted, as on a machine whose Office an ExWrapper from before 2026-12-31 has installed: components
+taken away (3010) and added again (0) with "Change" of Add/Remove Programs, every package told Windows XP SP3 again.
 
 ## C. Implementable, but data- or UI-heavy (scheduled after the pure functions)
 

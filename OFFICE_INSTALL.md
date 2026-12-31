@@ -656,6 +656,10 @@ the usual choices), each time with Windows Installer's own log beside setup's --
 | A change cancelled in setup's window, at 25 % and at 93 % of the bar | "... configuration has been cancelled": everything as before; the same change once more: complete |
 | Repair | 3010: done, a restart is due; all 18 packages without an error. Before 2026-12-30 it ended with **error 1923** ("Service 'Office Software Protection Platform' (osppsvc) could not be installed") and 1603, and everything was rolled back: DEFERRED_LOWLEVEL.md, B33 |
 
+Again on 2026-12-31, on a new machine that had got nothing but ExWrapper and, with only its `setup.exe` chosen, Office
+(no entry for `msiexec.exe` any more, DEFERRED_LOWLEVEL.md B53): repair 3010, all 18 packages without an error; components
+taken away 3010, added again 0.
+
 **One moment is too late to cancel, on Windows XP as well.** A "Yes" to "Are you sure you want to cancel setup?" in the last
 three seconds of the last package (that long under emulation) ends setup.exe with an error (Windows 2000: "Setup.exe has
 generated errors"; Windows XP: "Microsoft Setup Bootstrapper has encountered a problem"). It is Office's own fault: OSETUP.DLL
