@@ -36,6 +36,12 @@ below and `HANDOFF/STATUS.md` give the details and the test runs):
   ("MSConfig and the games of Windows XP" below).
 - **AnyDesk 9.8**, installed as a service, its sessions as on XP; **the last Windows XP Steam
   client** starts and its built-in browser works (work in progress).
+- **VirtualBox's Guest Additions** 7.2.20 -- shared folders, clipboard, mouse integration,
+  screen size and seamless windows, whichever is installed first, they or ExWrapper (tested
+  on a machine with VirtualBox's display and guest device emulated: DEFERRED_LOWLEVEL.md B55).
+- **Setup programs and packages made for a newer Windows** -- Windows Installer 4.5 comes with
+  ExWrapper's installer, and a right click, "Run as newer NT", finds the Windows a program or a
+  package needs ("Run as newer NT" below).
 - **What XP-era programs import**, audited from their import tables (Git for Windows 2.10,
   MPC-HC, Notepad++, CMake, WinMerge, Python 2.7 extensions, ... -- 980 images): the Windows
   XP functions they ask for are exported, except Windows XP's debug objects
