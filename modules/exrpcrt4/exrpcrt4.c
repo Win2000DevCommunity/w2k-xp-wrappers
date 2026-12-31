@@ -917,10 +917,72 @@ static void ExProbeDumpMsiexecProcs(void)
 }
 #endif /* EXRPC_PID_PROBE */
 
+/*
+ * The local client of a server call, or 0: the process id the LRPC runtime
+ * recorded in the call object, when `serverCall` is a readable Windows 2000 LRPC
+ * server-call object (the runtime's 0x89ABCDEF signature and 0x2000 LRPC type tag
+ * at their fixed offsets -- the object is validated before any field is trusted,
+ * never dereferenced blindly) and the id still names a live process.
+ */
+static ULONG ExLiveClientOfServerCall(const BYTE *serverCall)
+{
+    static const ULONG knownClientOffsets[] = { EXRPC_SCALL_CLIENT_PID_OFFSET /*SP4 0x8C*/,
+                                                0x94 /*SP4 Update Rollup 1*/ };
+    ULONG ownPid = GetCurrentProcessId();
+    ULONG i, off, pid;
+
+    if (serverCall == NULL ||
+        IsBadReadPtr(serverCall, EXRPC_SCALL_SCAN_HI) ||
+        *(const ULONG *)(serverCall + EXRPC_SCALL_SIGNATURE_OFFSET) != EXRPC_SCALL_SIGNATURE ||
+        *(const ULONG *)(serverCall + EXRPC_SCALL_TYPE_OFFSET)      != EXRPC_SCALL_TYPE_LRPC)
+        return 0;
+
+    /* (1) The client-pid field at a known offset, read directly and accepted
+           only if it still names a live process -- so a genuinely current call
+           yields the live client while a stale/completed object does not. This
+           reads the actual field, never an arbitrary live value, so a stale
+           object that merely happens to hold some other live pid elsewhere is
+           not mistaken for the client. */
+    for (i = 0; i < sizeof(knownClientOffsets) / sizeof(knownClientOffsets[0]); i++) {
+        pid = *(const ULONG *)(serverCall + knownClientOffsets[i]);
+        if (pid != ownPid && ExClientPidIsLive(pid)) {
+            EXT_TRACE_HEX("  client pid at known off=", knownClientOffsets[i]);
+            return pid;
+        }
+    }
+
+    /* (2) Service-level-independent recovery: the own-pid field sits a fixed
+           0x34 past the client-pid field, so locate this process's own id in
+           the object and step back by that delta to read the client field at
+           whatever absolute offset the running service level uses. Still a
+           direct field read, validated live. */
+    for (off = EXRPC_SCALL_SCAN_LO; off + sizeof(ULONG) <= EXRPC_SCALL_SCAN_HI; off += sizeof(ULONG)) {
+        if (*(const ULONG *)(serverCall + off) == ownPid &&
+            off >= EXRPC_SCALL_OWN_TO_CLIENT_DELTA) {
+            pid = *(const ULONG *)(serverCall + off - EXRPC_SCALL_OWN_TO_CLIENT_DELTA);
+            if (pid != ownPid && ExClientPidIsLive(pid)) {
+                EXT_TRACE_HEX("  client pid via own-pid delta; own at off=", off);
+                return pid;
+            }
+        }
+    }
+    return 0;
+}
+
+/*
+ * For ExWrapper's own modules: the process on this machine whose remote procedure
+ * call the calling thread is answering, or 0 when it is answering none. (Unlike
+ * the export below it never answers with a custom action server.) ExMsi asks for
+ * whom Windows Installer's service does an installation.
+ */
+ULONG WINAPI ExRpcrt4CallingProcess(void)
+{
+    return ExLiveClientOfServerCall((const BYTE *)ExCurrentServerCall());
+}
+
 RPC_STATUS WINAPI ExRpcrt4_I_RpcBindingInqLocalClientPID(RPC_BINDING_HANDLE Binding,
                                                          ULONG *Pid)
 {
-    const BYTE *serverCall;
     ULONG ownPid;
 
     EXT_TRACE("I_RpcBindingInqLocalClientPID called\r\n");
@@ -931,56 +993,14 @@ RPC_STATUS WINAPI ExRpcrt4_I_RpcBindingInqLocalClientPID(RPC_BINDING_HANDLE Bind
 
     if (Pid == NULL)
         return RPC_S_INVALID_ARG;
-    *Pid = 0;
     ownPid = GetCurrentProcessId();
 
-    /* The server-call object to read: the caller's explicit binding, or -- the
-       usual case (both the Windows Installer and osppsvc pass NULL) -- this
-       thread's current LRPC call. When it is a readable Windows 2000 LRPC
-       server-call object (the runtime's 0x89ABCDEF signature and 0x2000 LRPC type
-       tag at their fixed offsets), the recorded client pid is read from it; the
-       object is validated before any field is trusted, never dereferenced blindly. */
-    serverCall = (const BYTE *)(Binding != NULL ? Binding : ExCurrentServerCall());
-    if (serverCall != NULL &&
-        !IsBadReadPtr(serverCall, EXRPC_SCALL_SCAN_HI) &&
-        *(const ULONG *)(serverCall + EXRPC_SCALL_SIGNATURE_OFFSET) == EXRPC_SCALL_SIGNATURE &&
-        *(const ULONG *)(serverCall + EXRPC_SCALL_TYPE_OFFSET)      == EXRPC_SCALL_TYPE_LRPC) {
-        static const ULONG knownClientOffsets[] = { EXRPC_SCALL_CLIENT_PID_OFFSET /*SP4 0x8C*/,
-                                                     0x94 /*SP4 Update Rollup 1*/ };
-        ULONG i, off, pid;
-
-        /* (1) The client-pid field at a known offset, read directly and accepted
-               only if it still names a live process -- so a genuinely current call
-               yields the live client while a stale/completed object does not. This
-               reads the actual field, never an arbitrary live value, so a stale
-               object that merely happens to hold some other live pid elsewhere is
-               not mistaken for the client. */
-        for (i = 0; i < sizeof(knownClientOffsets) / sizeof(knownClientOffsets[0]); i++) {
-            pid = *(const ULONG *)(serverCall + knownClientOffsets[i]);
-            if (pid != ownPid && ExClientPidIsLive(pid)) {
-                EXT_TRACE_HEX("  client pid at known off=", knownClientOffsets[i]);
-                *Pid = pid;
-                return RPC_S_OK;
-            }
-        }
-
-        /* (2) Service-level-independent recovery: the own-pid field sits a fixed
-               0x34 past the client-pid field, so locate this process's own id in
-               the object and step back by that delta to read the client field at
-               whatever absolute offset the running service level uses. Still a
-               direct field read, validated live. */
-        for (off = EXRPC_SCALL_SCAN_LO; off + sizeof(ULONG) <= EXRPC_SCALL_SCAN_HI; off += sizeof(ULONG)) {
-            if (*(const ULONG *)(serverCall + off) == ownPid &&
-                off >= EXRPC_SCALL_OWN_TO_CLIENT_DELTA) {
-                pid = *(const ULONG *)(serverCall + off - EXRPC_SCALL_OWN_TO_CLIENT_DELTA);
-                if (pid != ownPid && ExClientPidIsLive(pid)) {
-                    EXT_TRACE_HEX("  client pid via own-pid delta; own at off=", off);
-                    *Pid = pid;
-                    return RPC_S_OK;
-                }
-            }
-        }
-    }
+    /* (1), (2) The server-call object to read: the caller's explicit binding, or
+       -- the usual case (both the Windows Installer and osppsvc pass NULL) -- this
+       thread's current LRPC call. */
+    *Pid = ExLiveClientOfServerCall((const BYTE *)(Binding != NULL ? Binding : ExCurrentServerCall()));
+    if (*Pid != 0)
+        return RPC_S_OK;
 
     /* (3) Out-of-process custom-action-server validation. Windows Installer 4.5
            runs DLL/EXE custom actions in a child msiexec ("custom action server")

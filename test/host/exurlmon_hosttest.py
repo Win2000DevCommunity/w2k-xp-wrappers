@@ -31,11 +31,17 @@ CoInternetIsFeatureEnabledForUrl, CoInternetFeatureSettingsChanged):
   * CoInternetIsFeatureEnabledForUrl over a stand-in security manager: the
     URL action asked for, the flags (PUAF_NOUI), the policy answers, a failing
     manager, no URL, features without a URL action, features switched off.
+  * CoInternetIsFeatureZoneElevationEnabled: every policy answer, the question to
+    the user (Windows XP's dialog on one side, the message box on the other)
+    over the window of the security manager's site -- its window, none, a
+    failing one, one that forbids a question --, each answer, missing
+    addresses, and what the site is told before and after.
 Program names: plain, in folders, with '/' and ':' separators, a trailing
 separator, empty.
 
 ExUrlmon alone: the default security manager, made on first need through the
-machine's urlmon.dll's CoInternetCreateSecurityManager and reused.
+machine's urlmon.dll's CoInternetCreateSecurityManager and reused; the question
+in every language, with addresses of any length.
 
 Usage:  python3 test/host/exurlmon_hosttest.py      (exit status 0 = all pass)
 """
@@ -63,6 +69,9 @@ XP_EXPECTED_SIZE = 619520
 XP_TLS_INDEX_GLOBAL = 0x7E2541C8      # the thread-local slot index urlmon's DllMain allocates
 XP_TABLE_INITIALIZER = 0x7E1E6C45     # fills the feature table (names, defaults)
 XP_FEATURE_LOADER = 0x7E1E18D0        # the loader; DLL_THREAD_ATTACH calls it with 1
+XP_ACTIVATE_CONTEXT = 0x7E1E8D55      # the dialog's visual style,
+XP_DIALOG_RESOURCES = 0x7E20E925      # and where its resources are (xpsp2res.dll)
+XP_SHLWAPI_DIALOG_BOX = 59            # shlwapi's ordinal for DialogBoxParamW
 
 HKCU, HKLM = 0x80000001, 0x80000002
 REG_SZ, REG_EXPAND_SZ, REG_BINARY, REG_DWORD, REG_MULTI_SZ = 1, 2, 3, 4, 7
@@ -283,6 +292,12 @@ def serve_common(em, world, fake_urlmon_names):
 # ===========================================================================
 # The two implementations behind one interface.
 # ===========================================================================
+class User:
+    """Who answers the question, and what was seen of it."""
+    def __init__(self):
+        self.answer, self.seen = "no", []
+
+
 class Implementation:
     def __init__(self, em, world, path, label):
         self.em, self.world, self.path, self.label = em, world, path, label
@@ -290,6 +305,8 @@ class Implementation:
         self.is_ = em.export(path, "CoInternetIsFeatureEnabled")
         self.is_for_url_ = em.export(path, "CoInternetIsFeatureEnabledForUrl")
         self.changed_ = em.export(path, "CoInternetFeatureSettingsChanged")
+        self.elevation_ = em.export(path, "CoInternetIsFeatureZoneElevationEnabled")
+        self.user = User()
 
     def set(self, feature, flags, enable):
         return self.em.call(self.set_, feature, flags, enable)
@@ -302,6 +319,9 @@ class Implementation:
 
     def changed(self):
         return self.em.call(self.changed_)
+
+    def is_elevation_blocked(self, from_url, to_url, manager, flags):
+        return self.em.call(self.elevation_, from_url, to_url, manager, flags)
 
 
 class XpUrlmon(Implementation):
@@ -318,6 +338,25 @@ class XpUrlmon(Implementation):
         world.next_tls_index += 1
         em.write_u32(XP_TLS_INDEX_GLOBAL, index)
         em.call(XP_TABLE_INITIALIZER)
+        self.answer_dialog()
+
+    def answer_dialog(self):
+        """Windows XP's dialog, whose result is 0 for "Yes"."""
+        em, user = self.em, self.user
+        em.intercept(XP_DIALOG_RESOURCES, 0)(lambda em_: 0x0C000000)
+
+        @em.intercept(XP_ACTIVATE_CONTEXT, 1)
+        def activate(em_, cookie):
+            em_.write_u32(cookie, 0)
+            return 1
+        base, pe = em.modules[XP_SHLWAPI.lower()]
+        dialog_box = next(base + e.address for e in pe.DIRECTORY_ENTRY_EXPORT.symbols if e.ordinal == XP_SHLWAPI_DIALOG_BOX)
+
+        @em.intercept(dialog_box, 5)
+        def dialog(em_, resources, template, owner, procedure, parameters):
+            check(template == 0x3714, "Windows XP asks with its dialog 3714h", hex(template))
+            user.seen.append((owner, em_.read_wide_string(em_.read_u32(parameters + 12)), em_.read_wide_string(em_.read_u32(parameters + 16))))
+            return {"yes": 0, "no": 1, "failed": 0xFFFFFFFF}[user.answer]
 
     def thread_attach(self):
         self.em.call(XP_FEATURE_LOADER, 1)
@@ -332,7 +371,21 @@ class ExUrlmon(Implementation):
         _, pe = em.modules[EXURLMON.lower()]
         self.entry = base + pe.OPTIONAL_HEADER.AddressOfEntryPoint
         self.base = base
+        self.language = 0x0409
+        self.answer_message_box()
         check(em.call(self.entry, base, 1, 0) == 1, "ExUrlmon DLL_PROCESS_ATTACH succeeds")
+
+    def answer_message_box(self):
+        em, user = self.em, self.user
+        em.handle("KERNEL32.DLL!GetUserDefaultUILanguage", 0)(lambda em_: self.language)
+
+        @em.handle("USER32.DLL!MessageBoxW", 4)
+        def message_box(em_, owner, text, caption, kind):
+            check(kind == 0x134 and em_.read_wide_string(caption) == "Internet Explorer", "a warning with Yes and No, No the default", hex(kind))
+            self.text = em_.read_wide_string(text)
+            lines = self.text.split("\n")
+            user.seen.append((owner, lines[2].split(": ", 1)[1], lines[3].split(": ", 1)[1]))
+            return {"yes": 6, "no": 7, "failed": 0}[user.answer]
 
     def thread_attach(self):
         self.em.call(self.entry, self.base, 2, 0)
@@ -346,6 +399,8 @@ class SecurityManager:
         self.calls = []
         self.policy = 0
         self.result = S_OK
+        self.site = None                      # or (what GetWindow returns, the window)
+        self.site_calls = []
         methods = []
         for index, name in enumerate(["QueryInterface", "AddRef", "Release", "SetSecuritySite",
                                       "GetSecuritySite", "MapUrlToZone", "GetSecurityId",
@@ -365,6 +420,41 @@ class SecurityManager:
 
         vtable = em.scratch(b"".join(struct.pack("<I", m) for m in methods))
         self.address = em.scratch(struct.pack("<I", vtable))
+        self.site_address = self.make_site()
+
+        @em.handle("FAKESM!GetSecuritySite#%d" % id(self), 2)
+        def get_security_site(em_, this, site):
+            em_.write_u32(site, self.site_address if self.site else 0)
+            return S_OK if self.site else E_FAIL
+
+        @em.handle("FAKESM!MapUrlToZone#%d" % id(self), 4)
+        def map_url_to_zone(em_, this, url, zone, flags):      # Windows XP shows the zones; not compared
+            em_.write_u32(zone, 3)
+            return S_OK
+
+    def make_site(self):
+        """Its IInternetSecurityMgrSite."""
+        em, name = self.em, "FAKESITE!%%s#%d" % id(self)
+        vtable = em.scratch(b"".join(struct.pack("<I", em._stub_for(name % method)) for method in
+                                     ("QueryInterface", "AddRef", "Release", "GetWindow", "EnableModeless")))
+
+        @em.handle(name % "GetWindow", 2)
+        def get_window(em_, this, window):
+            self.site_calls.append("window")
+            if self.site[1] is not None:
+                em_.write_u32(window, self.site[1])
+            return self.site[0]
+
+        @em.handle(name % "EnableModeless", 2)
+        def enable_modeless(em_, this, enable):
+            self.site_calls.append("modeless %d" % enable)
+            return S_OK
+
+        @em.handle(name % "Release", 1)
+        def release(em_, this):
+            self.site_calls.append("release")
+            return 1
+        return em.scratch(struct.pack("<I", vtable))
 
 
 def make_worlds():
@@ -469,6 +559,28 @@ def scenario_url(impl, world, em, manager):
     return results
 
 
+def scenario_elevation(impl, world, em, manager):
+    """CoInternetIsFeatureZoneElevationEnabled: the policy, the window, the answer."""
+    results = []
+    from_url, to_url = "http://example.org/page", "file:///C:/a folder/page.htm"
+    addresses = {None: 0, "from": em.scratch(utf16z(from_url)), "to": em.scratch(utf16z(to_url))}
+    sites = [None, (S_OK, 0x10234), (S_OK, 0), (S_FALSE, 0xFFFFFFFF), (S_FALSE, None), (S_FALSE, 0x10234), (S_OK, 0xFFFFFFFF), (E_FAIL, 0x10234), (E_FAIL, None)]
+    for enabled in (1, 0):
+        impl.set(1, 2, enabled)
+        for flags in (2, 1, 8, 0):
+            for policy in (0, 1, 3, 0x10, 0x11, 0x13, 0x31, 0x10000):
+                for manager.result in (S_OK, E_FAIL):
+                    for manager.site in sites if policy & 0xF == 1 else sites[:2]:
+                        for answer in ("yes", "no", "failed") if policy & 0xF == 1 else ("yes",):
+                            for first, second in (("from", "to"), (None, "to"), ("from", None)):
+                                manager.policy, impl.user.answer = policy, answer
+                                manager.calls, manager.site_calls, impl.user.seen = [], [], []
+                                blocked = impl.is_elevation_blocked(addresses[first], addresses[second], manager.address, flags)
+                                results.append((enabled, flags, policy, manager.result, manager.site, answer, first, second, blocked,
+                                                list(manager.calls), list(manager.site_calls), list(impl.user.seen)))
+    return results
+
+
 def scenario_registry(entries, program, hklm_only=None):
     """A registry holding `entries` [(key index, feature, value name, type,
     data)], then every answer; then a change, SettingsChanged and every answer
@@ -535,6 +647,7 @@ def main():
 
         run_pair(scenario_set_and_threads, "process / thread / zone settings, threads inheriting")
         run_pair(scenario_url, "CoInternetIsFeatureEnabledForUrl over a security manager")
+        run_pair(scenario_elevation, "CoInternetIsFeatureZoneElevationEnabled: policies, windows and answers")
 
         # ---- the registry, value by value, in each of the four keys ----
         program = r"C:\Program Files\Microsoft Office\Office14\WINWORD.EXE"
@@ -653,6 +766,29 @@ def main():
     manager.policy = 0
     check(ex.is_for_url(1, 2, url, 0) == S_FALSE and len(created) == 1,
           "the default security manager is made once and reused", created)
+    manager.policy, manager.site, ex.user.answer = 1, (S_OK, 0x10234), "yes"
+    check(ex.is_elevation_blocked(url, url, 0, 2) == S_FALSE and len(created) == 1 and len(ex.user.seen) == 1,
+          "the question over the default security manager's window", (created, ex.user.seen))
+
+    # ---- the question in every language, and long addresses ----
+    questions = set()
+    longest = 0
+    for language in (0x0409, 0x040C, 0x0407, 0x0C0A, 0x0410, 0x0416, 0x0413, 0x0419, 0x0415, 0x041F, 0x0411, 0x0412, 0x0804, 0x0404, 0x0401):
+        ex.language = language
+        for length in (10, 100, 101, 5000):
+            addresses = [scheme + "x" * (length - len(scheme)) for scheme in ("http://a", "file:///")]
+            pointers = [em.scratch(utf16z(address)) for address in addresses]
+            ex.user.answer = "no"
+            check(ex.is_elevation_blocked(pointers[0], pointers[1], 0, 2) == S_OK, "language %04x, addresses of %d characters" % (language, length))
+            shown = [address if length <= 100 else address[:100] + "..." for address in addresses]
+            check(ex.text.count(shown[0]) == 1 and ex.text.count(shown[1]) == 1 and ex.text.index(shown[0]) < ex.text.index(shown[1]) and
+                  "%" not in ex.text and "x" * 101 not in ex.text, "language %04x: both addresses in their places" % language, ex.text)
+            longest = max(longest, len(ex.text))
+        questions.add(ex.text)
+    check(len(questions) == 15 and longest < 700, "fifteen languages, and room for the longest question", (len(questions), longest))
+    ex.language = 0x040B
+    ex.is_elevation_blocked(url, url, 0, 2)
+    check(ex.text.startswith("This page wants"), "another language: English", ex.text)
 
     return report()
 

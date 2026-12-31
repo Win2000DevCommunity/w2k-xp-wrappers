@@ -40,8 +40,14 @@
  * thread looks at every start whether the database is still the file the classes were
  * registered in (its number on the volume, and the time it was made), and has them
  * registered again when it is another.
+ *
+ * SYSTEM DLLS THAT WINDOWS HAS REPLACED
+ * After all that the thread looks whether system32 still has the system DLLs Setup
+ * has put there (exsvchost_systemdlls.c).
  *============================================================================*/
 #include "excore.h"
+
+void ExsFollowSystemDlls(void);                  /* exsvchost_systemdlls.c */
 
 typedef HANDLE HKEY, SC_HANDLE_;
 
@@ -115,6 +121,7 @@ static const REGISTRATION kRegistrations[] = {
 #define ATTEMPT_INTERVAL_MS             30000
 #define ATTEMPTS                        20       /* ten minutes; then the next start of Windows goes on */
 #define STOP_WAIT_MS                    5000
+#define SETTLING_MS                     60000    /* the logon comes first */
 
 static HANDLE g_registrationThread;
 static HANDLE g_stopEvent;                       /* the service's; owned by exsvchost.c */
@@ -314,12 +321,13 @@ static DWORD WINAPI RegistrationThread(PVOID parameter)
         if (!IsAnythingDue()) break;
         stops = StopsWithin(ATTEMPT_INTERVAL_MS);
     }
+    if (!stops && !StopsWithin(SETTLING_MS)) ExsFollowSystemDlls();
     if (manager != NULL) CloseServiceHandle(manager);
     return 0;
 }
 
-/* Called while the service starts. The thread ends at once when there is nothing to
-   do, and that is so in every start but the first after Setup. */
+/* Called while the service starts. In every start but the first after Setup the
+   thread has nothing to register; it looks after the system DLLs, and ends. */
 void ExsStartInstallerRegistration(HANDLE stopEvent)
 {
     DWORD threadId;

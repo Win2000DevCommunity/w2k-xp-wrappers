@@ -82,8 +82,8 @@ exuser:ExUser:0x5C300000:ntdll.lib
 exole:ExOle:0x5C340000
 exsvcauth:ExW2kSvc:0x5C380000
 exuxtheme:uxtheme:0x5C3C0000
-exmsi:ExMsi:0x5C400000
 exrpcrt4:ExRpcrt4:0x5C440000
+exmsi:ExMsi:0x5C400000:exrpcrt4.lib
 exdnsapi:ExDnsapi:0x5C480000
 exbcrypt:Bcrypt:0x5C4C0000
 exoleaut:ExOleaut:0x5C540000
@@ -145,6 +145,8 @@ llvm-lib /out:excrypto.lib $cryptoobjs
 # The sources a module has from another part of the project, compiled for it once more.
 shared_sources_of() {
     case "$1" in
+    # how an entry of ExCompat's writes a Windows version
+    exmsi) echo ../modules/excompat/exc_imageversion.c;;
     # a program's own WMI provider is put behind the same object as the host's (ExWmiPrv.exe)
     exwbem) echo ../core/exwmiclient.c ../modules/exwmiprv/exwmiprv_own.c ../modules/exwmiprv/exwmiprv_provider.c ../modules/exwmiprv/exwmiprv_answers.c \
                  ../modules/exwmiprv/exwmiprv_events.c ../modules/exwmiprv/exwmiprv_sinksecurity.c;;
@@ -895,6 +897,8 @@ echo "== ExSvcHost.exe (LocalSystem bridge service for the service accounts) =="
 # classes in the first start after Setup, without holding the desktop up;
 # exsvchost_wmihost.c has the event providers of a WMI provider host that was
 # ended loaded again (include/exwmihostnote.h);
+# exsvchost_systemdlls.c looks whether system32 still has the system DLLs Setup
+# has augmented, and starts Setup when Windows has replaced one;
 # exsvchost_tracefiles.c gives a trace session with several files the next one
 # (include/extracefiles.h), with ExAdvapi's routine for the header of a full one.
 clang $CFLAGS ../modules/exsvchost/exsvchost.c -o exsvchost.obj
@@ -902,10 +906,11 @@ clang $CFLAGS ../modules/exsvchost/exsvchost_jobclose.c -o exsvchost_jobclose.ob
 clang $CFLAGS ../modules/exsvchost/exsvchost_nla.c -o exsvchost_nla.obj
 clang $CFLAGS ../modules/exsvchost/exsvchost_wmibridge.c -o exsvchost_wmibridge.obj
 clang $CFLAGS ../modules/exsvchost/exsvchost_installer.c -o exsvchost_installer.obj
+clang $CFLAGS ../modules/exsvchost/exsvchost_systemdlls.c -o exsvchost_systemdlls.obj
 clang $CFLAGS ../modules/exsvchost/exsvchost_wmihost.c -o exsvchost_wmihost.obj
 clang $CFLAGS ../modules/exsvchost/exsvchost_tracefiles.c -o exsvchost_tracefiles.obj
 clang $CFLAGS ../modules/exadvapi/exadvapi_tracefiles.c -o exsvchost_tracefileheader.obj
-lld-link $LDEXE exsvchost.obj exsvchost_jobclose.obj exsvchost_nla.obj exsvchost_wmibridge.obj exsvchost_installer.obj exsvchost_wmihost.obj exsvchost_tracefiles.obj \
+lld-link $LDEXE exsvchost.obj exsvchost_jobclose.obj exsvchost_nla.obj exsvchost_wmibridge.obj exsvchost_installer.obj exsvchost_systemdlls.obj exsvchost_wmihost.obj exsvchost_tracefiles.obj \
     exsvchost_tracefileheader.obj \
     kernel32.lib advapi32.lib \
     /out:ExSvcHost.exe
@@ -1542,6 +1547,31 @@ lld-link $LDEXE msiuitest.obj kernel32.lib user32.lib /out:msiuitest.exe
 PES="$PES msiuitest.exe"
 if command -v msibuild >/dev/null 2>&1; then
     bash ../test/msiui/build-msi.sh .
+fi
+
+# PKGVER.EXE (test/packageversiontest.c): a package is told the Windows version
+# its program sees (modules/exmsi) -- at the installation, a repair, a change
+# with dialogs, an upgrade and the removal, by itself, by msiexec.exe, by a
+# remembered program and by ExSpoof.exe --, or one that it takes; which Windows
+# a package asks for (modules/exspoofgui/exspoofgui_package.c); and ExMsi's
+# evaluator of launch conditions (modules/exmsi/exmsi_condition.c) beside
+# Windows Installer's own. Its packages (PKGXP.MSI,
+# PKGANY.MSI, PKGNEW.MSI, PKGRST.MSI; PKGASK.MSI, PKGOLD.MSI and PKGX64.MSI are
+# only looked at) are made from test/packageversion/ with msitools' msibuild
+# when it is installed; the built packages are kept beside the program
+# otherwise. Links user32 so AppInit_DLLs loads ExCompat into it.
+clang $CFLAGS ../test/packageversiontest.c -o packageversiontest.obj
+clang $CFLAGS ../modules/exspoofgui/exspoofgui_package.c -o packageversiontest_package.obj
+clang $CFLAGS ../modules/exmsi/exmsi_condition.c -o packageversiontest_condition.obj
+lld-link $LDEXE packageversiontest.obj packageversiontest_package.obj packageversiontest_condition.obj kernel32.lib user32.lib advapi32.lib /out:packageversiontest.exe
+PES="$PES packageversiontest.exe"
+clang $CFLAGS ../test/packageversion/packageversionaction.c -o packageversionaction.obj
+lld-link $LDDLL /dll packageversionaction.obj kernel32.lib advapi32.lib \
+    /def:../test/packageversion/packageversionaction.def /noimplib /out:packageversionaction.dll
+python3 ../tools/fix_w2k_bss.py packageversionaction.dll             # before it goes into the packages
+PES="$PES packageversionaction.dll"
+if command -v msibuild >/dev/null 2>&1; then
+    python3 ../test/packageversion/build_packages.py packageversionaction.dll .
 fi
 
 # PRNDRV.EXE (test/printdrivertest.c): Windows XP SP2's AddPrinterDriverEx flag

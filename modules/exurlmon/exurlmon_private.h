@@ -11,6 +11,10 @@
       CoInternetSetFeatureEnabled  Outlook's Social Connector (SOCIALCONNECTOR.DLL,
                                    a static import: without it the add-in does
                                    not load at all) and InfoPath (delay-loaded)
+      CoInternetIsFeatureZoneElevationEnabled
+                                   the .NET Framework 3.0's Windows Presentation
+                                   Foundation, before a page in the browser follows
+                                   a link to another one
 
   ExUrlmon implements the family CoInternetSetFeatureEnabled belongs to the
   way Windows XP SP3's urlmon.dll (6.0.2900.5512, reverse engineered) has it;
@@ -18,7 +22,11 @@
 
       exurlmon_feature.c   CoInternetSetFeatureEnabled, CoInternetIsFeatureEnabled,
                            CoInternetIsFeatureEnabledForUrl,
+                           CoInternetIsFeatureZoneElevationEnabled,
                            CoInternetFeatureSettingsChanged
+      exurlmon_zonequestion.c
+                           the question to the user that belongs to
+                           CoInternetIsFeatureZoneElevationEnabled
       exurlmon.c           the module entry point, and the genuine urlmon.dll
                            routine ExUrlmon builds on
 
@@ -36,7 +44,8 @@
 /*---------------------------------------------------------------------------
   COM basics (the subset ExUrlmon uses).
 ---------------------------------------------------------------------------*/
-typedef LONG HRESULT;
+typedef LONG   HRESULT;
+typedef HANDLE HWND;
 
 #define EXU_S_OK            ((HRESULT)0x00000000L)
 #define EXU_S_FALSE         ((HRESULT)0x00000001L)
@@ -52,13 +61,26 @@ typedef struct _EXU_GUID {
 } EXU_GUID;
 typedef const EXU_GUID *EXU_REFGUID;
 
+/* IInternetSecurityMgrSite (urlmon.h): where a security manager may show something. */
+typedef struct _EXU_SECURITY_SITE EXU_SECURITY_SITE;
+typedef struct _EXU_SECURITY_SITE_VTBL {
+    HRESULT (WINAPI *QueryInterface)(EXU_SECURITY_SITE *self, EXU_REFGUID iid, void **object);
+    ULONG   (WINAPI *AddRef)(EXU_SECURITY_SITE *self);
+    ULONG   (WINAPI *Release)(EXU_SECURITY_SITE *self);
+    HRESULT (WINAPI *GetWindow)(EXU_SECURITY_SITE *self, HWND *window);
+    HRESULT (WINAPI *EnableModeless)(EXU_SECURITY_SITE *self, BOOL enable);
+} EXU_SECURITY_SITE_VTBL;
+struct _EXU_SECURITY_SITE { const EXU_SECURITY_SITE_VTBL *lpVtbl; };
+
 /* IInternetSecurityManager (urlmon.h): ProcessUrlAction is the eighth slot. */
 typedef struct _EXU_SECURITY_MANAGER EXU_SECURITY_MANAGER;
 typedef struct _EXU_SECURITY_MANAGER_VTBL {
     HRESULT (WINAPI *QueryInterface)(EXU_SECURITY_MANAGER *self, EXU_REFGUID iid, void **object);
     ULONG   (WINAPI *AddRef)(EXU_SECURITY_MANAGER *self);
     ULONG   (WINAPI *Release)(EXU_SECURITY_MANAGER *self);
-    void    *SetSecuritySite, *GetSecuritySite, *MapUrlToZone, *GetSecurityId;
+    void    *SetSecuritySite;
+    HRESULT (WINAPI *GetSecuritySite)(EXU_SECURITY_MANAGER *self, EXU_SECURITY_SITE **site);
+    void    *MapUrlToZone, *GetSecurityId;
     HRESULT (WINAPI *ProcessUrlAction)(EXU_SECURITY_MANAGER *self, const WCHAR *url, DWORD action,
                                        BYTE *policy, DWORD policySize, BYTE *context,
                                        DWORD contextSize, DWORD flags, DWORD reserved);
@@ -86,6 +108,12 @@ EXU_PFN_CoInternetCreateSecurityManager ExUrlmonGenuineCoInternetCreateSecurityM
 BOOL ExUrlmonFeatureProcessAttach(void);
 void ExUrlmonFeatureThreadAttach(void);
 void ExUrlmonFeatureProcessDetach(void);
+
+/*---------------------------------------------------------------------------
+  Asks the user whether the page `fromUrl` may open `toUrl`, from a zone with
+  fewer restrictions (exurlmon_zonequestion.c). TRUE: yes.
+---------------------------------------------------------------------------*/
+BOOL ExUrlmonUserAllowsElevation(HWND owner, const WCHAR *fromUrl, const WCHAR *toUrl);
 
 /*---------------------------------------------------------------------------
   Windows 2000 functions used by more than one source file.

@@ -22,6 +22,7 @@
  * and every language of Windows.
  *============================================================================*/
 #include "excore.h"
+#include "exadvapi_lsalookup.h"
 
 /*---------------------------------------------------------------------------
   SID shape (as declared in winnt.h). A SID is a variable-length structure:
@@ -31,7 +32,6 @@
       DWORD SubAuthority[SubAuthorityCount]
   so its length is 8 + 4 * SubAuthorityCount bytes.
 ---------------------------------------------------------------------------*/
-typedef PVOID PSID;
 
 #define EX_SID_REVISION            1
 #define EX_SID_MAX_SUB_AUTHORITIES 15
@@ -294,9 +294,6 @@ BOOL WINAPI ExAdvapiIsWellKnownSid(PSID pSid, int type)
   lsasrv.dll, which Windows 2000 does not have, so they are answered in
   English on every language edition.
 ===========================================================================*/
-#define EX_SidTypeWellKnownGroup   5          /* SID_NAME_USE values            */
-#define EX_SidTypeInvalid          7
-#define EX_SidTypeUnknown          8
 #define EX_ERROR_PROC_NOT_FOUND    127u       /* ERROR_PROC_NOT_FOUND           */
 #define EX_CP_ACP                  0u         /* the system's ANSI code page    */
 
@@ -323,23 +320,7 @@ __declspec(dllimport) int     WINAPI WideCharToMultiByte(UINT codePage, DWORD fl
                                                          const char *defaultChar, BOOL *usedDefaultChar);
 #define EX_LPTR 0x0040   /* LMEM_FIXED | LMEM_ZEROINIT */
 
-/* --- LSA policy lookup structures (ntsecapi.h layout) ------------------- */
-typedef struct _EX_LSA_UNICODE_STRING {
-    USHORT Length;          /* bytes, excluding any terminator          */
-    USHORT MaximumLength;   /* bytes of the Buffer allocation            */
-    WCHAR *Buffer;
-} EX_LSA_UNICODE_STRING;
-
-typedef struct _EX_LSA_TRUST_INFORMATION {
-    EX_LSA_UNICODE_STRING Name;   /* domain name ("NT AUTHORITY")        */
-    PSID                  Sid;    /* domain SID (S-1-5 for NT AUTHORITY) */
-} EX_LSA_TRUST_INFORMATION;
-
-typedef struct _EX_LSA_REFERENCED_DOMAIN_LIST {
-    ULONG                     Entries;
-    EX_LSA_TRUST_INFORMATION *Domains;
-} EX_LSA_REFERENCED_DOMAIN_LIST;
-
+/* --- LSA policy lookup structures (more of them: exadvapi_lsalookup.h) --- */
 /* SID_NAME_USE translation result for a name->SID lookup. */
 typedef struct _EX_LSA_TRANSLATED_SID {
     DWORD Use;              /* SID_NAME_USE (SidTypeWellKnownGroup == 5)  */
@@ -353,15 +334,6 @@ typedef struct _EX_LSA_TRANSLATED_NAME {
     EX_LSA_UNICODE_STRING Name;    /* the account name ("NETWORK SERVICE")*/
     LONG                  DomainIndex;
 } EX_LSA_TRANSLATED_NAME;
-
-typedef PVOID EX_LSA_HANDLE;
-
-/* NTSTATUS results these functions return (ntstatus.h). */
-#define EX_STATUS_SUCCESS            ((NTSTATUS)0x00000000L)
-#define EX_STATUS_SOME_NOT_MAPPED    ((NTSTATUS)0x00000107L)   /* warning (>= 0) */
-#define EX_STATUS_NONE_MAPPED        ((NTSTATUS)0xC0000073L)   /* error   (< 0)  */
-#define EX_STATUS_NO_MEMORY          ((NTSTATUS)0xC0000017L)
-#define EX_STATUS_PROCEDURE_NOT_FOUND ((NTSTATUS)0xC000007AL)
 
 __declspec(dllimport) NTSTATUS WINAPI LsaFreeMemory(PVOID buffer);
 
@@ -851,7 +823,7 @@ int WINAPI ExAdvapiIsServiceAccountNameW(const WCHAR *user, const WCHAR *domain)
 #define EX_LSA_ACCOUNT_LOCAL    1    /* == EX_SERVICE_ACCOUNT_LOCAL   */
 #define EX_LSA_ACCOUNT_NETWORK  2    /* == EX_SERVICE_ACCOUNT_NETWORK */
 
-static ULONG ExLsaNameKind(const EX_LSA_UNICODE_STRING *name)
+ULONG ExLsaNameKind(const EX_LSA_UNICODE_STRING *name)
 {
     WCHAR buffer[160];
     ULONG characters = (name->Buffer && name->Length) ? (ULONG)(name->Length / sizeof(WCHAR)) : 0;
@@ -875,8 +847,7 @@ static ULONG ExAlignUp4(ULONG offset) { return (offset + 3u) & ~3u; }
  * as one LocalAlloc block. *ntAuthorityIndex receives the domain's index.
  * Returns NULL when the block cannot be allocated.
  */
-static EX_LSA_REFERENCED_DOMAIN_LIST *ExMergeNtAuthorityDomain(EX_LSA_REFERENCED_DOMAIN_LIST *genuine,
-                                                               LONG *ntAuthorityIndex)
+EX_LSA_REFERENCED_DOMAIN_LIST *ExMergeNtAuthorityDomain(EX_LSA_REFERENCED_DOMAIN_LIST *genuine, LONG *ntAuthorityIndex)
 {
     const WCHAR *authority = ExNtAuthorityDomainW();
     ULONG authorityLength = ExWideLength(authority);
@@ -945,9 +916,6 @@ static EX_LSA_REFERENCED_DOMAIN_LIST *ExMergeNtAuthorityDomain(EX_LSA_REFERENCED
     *ntAuthorityIndex = (LONG)existing;
     return merged;
 }
-
-/* An entry the LSA resolved: anything but SidTypeInvalid / SidTypeUnknown. */
-static BOOL ExUseIsMapped(DWORD use) { return use != EX_SidTypeInvalid && use != EX_SidTypeUnknown; }
 
 /*
  * LsaLookupNames: Windows 2000's own answer with the service accounts filled in.

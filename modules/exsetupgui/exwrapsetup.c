@@ -66,11 +66,14 @@
     * Start Menu shortcuts: the spoofer (ExSpoofGui) and an uninstall entry.
     * Add/Remove Programs registration, so it appears and uninstalls normally.
 
-  ONE BINARY, TWO ROLES
-  ---------------------
+  ONE BINARY, THREE ROLES
+  -----------------------
   Run with no arguments it installs; run with "/uninstall" it reverses every
   step. The Start Menu "Uninstall" shortcut and the Add/Remove Programs entry
-  both point at the installed copy with that switch.
+  both point at the installed copy with that switch. Run with "/follow" it does
+  the installation's part about system DLLs once more for those that Windows
+  itself has replaced since -- for another type of computer, by a hotfix. Nobody
+  has to do that by hand (Section 10r).
 
   DESIGN RULES (shared with the rest of the suite)
   ------------------------------------------------
@@ -261,6 +264,8 @@ typedef struct IPersistFile { IPersistFileVtbl *lpVtbl; } IPersistFile;
 #define MB_ICONINFORMATION    0x00000040u
 #define MB_ICONWARNING        0x00000030u
 #define MB_ICONERROR          0x00000010u
+#define MB_TOPMOST            0x00040000u
+#define MB_SERVICE_NOTIFICATION 0x00200000u    /* on the desktop that is shown, from any process */
 #define IDYES                 6
 #define SW_HIDE               0
 #define SW_SHOW               5
@@ -281,6 +286,9 @@ typedef struct IPersistFile { IPersistFileVtbl *lpVtbl; } IPersistFile;
 #define CREATE_NO_WINDOW      0x08000000u
 #define STARTF_USESHOWWINDOW  0x00000001u
 #define INFINITE              0xFFFFFFFFu
+#define WAIT_OBJECT_0         0u
+#define WAIT_ABANDONED        0x00000080u
+#define SECURITY_DESCRIPTOR_REVISION 1u
 
 /* MoveFileExW flags. */
 #define MOVEFILE_REPLACE_EXISTING   0x00000001u
@@ -433,6 +441,10 @@ __declspec(dllimport) BOOL   WINAPI CreateProcessW(LPCWSTR app, LPWSTR cmd, void
                                                    DWORD flags, void *env, LPCWSTR curDir,
                                                    STARTUPINFOW *si, PROCESS_INFORMATION *pi);
 __declspec(dllimport) DWORD  WINAPI WaitForSingleObject(HANDLE h, DWORD ms);
+typedef struct { DWORD nLength; void *lpSecurityDescriptor; BOOL bInheritHandle; } SECURITY_ATTRIBUTES;
+__declspec(dllimport) HANDLE WINAPI CreateMutexW(const SECURITY_ATTRIBUTES *security, BOOL own, LPCWSTR name);
+__declspec(dllimport) BOOL   WINAPI InitializeSecurityDescriptor(void *descriptor, DWORD revision);        /* advapi32 */
+__declspec(dllimport) BOOL   WINAPI SetSecurityDescriptorDacl(void *descriptor, BOOL present, void *list, BOOL defaulted);
 __declspec(dllimport) BOOL   WINAPI GetExitCodeProcess(HANDLE h, DWORD *code);
 __declspec(dllimport) VOID   WINAPI Sleep(DWORD ms);
 __declspec(dllimport) VOID   WINAPI ExitProcess(UINT code);
@@ -649,6 +661,7 @@ static HWND  g_dlg;              /* the main dialog (0 in silent mode)         *
 static HANDLE g_inst;            /* this module's instance handle              */
 static BOOL  g_uninstall;        /* TRUE when invoked with /uninstall          */
 static BOOL  g_silent;           /* TRUE with /silent: no UI, exit code result  */
+static BOOL  g_follow;           /* TRUE with /follow: system DLLs that Windows has replaced (Section 10r) */
 static BOOL  g_serialTranscript; /* TRUE with /serial: silent transcript to COM1 */
 static HANDLE g_com = 0;         /* COM1 handle (silent mode with /serial only) */
 static HANDLE g_setupLog = INVALID_HANDLE_VALUE; /* ExWrapperSetup.log, see OpenSetupLog */
@@ -783,7 +796,8 @@ static void OpenSetupLog(void)
        and an ISO date, the same in every language. */
     GetLocalTime(&now);
     g_line[0] = 0;
-    WAppendAscii(g_line, &pos, g_uninstall ? "==== ExWrapper setup: uninstall, "
+    WAppendAscii(g_line, &pos, g_uninstall ? "==== ExWrapper setup: uninstall, " :
+                               g_follow    ? "==== ExWrapper setup: Windows has replaced system files, "
                                            : "==== ExWrapper setup: install, ");
     WAppendDecimal(g_line, &pos, now.wYear, 4);   WAppendAscii(g_line, &pos, "-");
     WAppendDecimal(g_line, &pos, now.wMonth, 2);  WAppendAscii(g_line, &pos, "-");
@@ -1428,7 +1442,7 @@ static BOOL FindPendingRename(PENDING_RENAME_VISITOR visit)
     return found;
 }
 
-static const WCHAR *g_pendingSourceWanted;      /* PendingRenameQueuedFrom's comparand */
+static const WCHAR *g_pendingSourceWanted;      /* the comparand of the two functions below */
 
 static BOOL VisitSourceIsWanted(const WCHAR *source, const WCHAR *target)
 {
@@ -1440,6 +1454,18 @@ static BOOL PendingRenameQueuedFrom(const WCHAR *source)
 {
     g_pendingSourceWanted = source;
     return FindPendingRename(VisitSourceIsWanted);
+}
+
+static BOOL VisitWantedIsDeleted(const WCHAR *source, const WCHAR *target)
+{
+    return target[0] == 0 && WSameFileName(source, g_pendingSourceWanted);
+}
+
+/* Will the restart delete this file? */
+static BOOL PendingDeletionQueued(const WCHAR *path)
+{
+    g_pendingSourceWanted = path;
+    return FindPendingRename(VisitWantedIsDeleted);
 }
 
 /* Does `path` lie in `directory` (directly) and end in `suffix`? */
@@ -4487,8 +4513,11 @@ static void RemoveXpSystemFiles(void)
        PrepareSystemFile / CommitSystemFile, Section 5). A file that cannot
        be prepared leaves Windows' own files in place, all of them.
   The staged copies stay in <install dir>\sysaug: they are what was installed
-  on this machine (the acceptance test compares system32 with them).
+  on this machine (the acceptance test compares system32 with them). The recipe
+  stays with them: when Windows puts another version of one of the files into
+  system32, all this is done once more from there (Section 10r).
 ===========================================================================*/
+#define SYSAUG_RECIPE_NAME    L"sysdlls.recipe"
 #define SYSAUG_MAX_DLLS       40u             /* the recipe names 23 today           */
 #define SYSAUG_MAX_FILE_BYTES (32u << 20)     /* shell32, the largest, is ~2.3 MB    */
 #define SYSAUG_OUTPUT_SLACK   (1u << 20)      /* room for the appended .exfwd section */
@@ -4504,6 +4533,8 @@ typedef struct _SYSAUG_DLL {
     WCHAR source[520];       /* what goes into system32: the staged augmentation,
                                 or Windows' original back from the backups        */
     BOOL  prepared;          /* backed up and staged beside its target (step 3a)  */
+    BOOL  inPlace;           /* system32 has this very file already: nothing to do */
+    BOOL  isAugmented;       /* at the end: system32 holds the augmentation        */
 } SYSAUG_DLL;
 
 /* Step 1b: the preferred ranges of the system directory's DLL images. */
@@ -4529,6 +4560,7 @@ typedef struct _SYSAUG_IMAGE {
 } SYSAUG_IMAGE;
 
 static SYSAUG_DLL g_sysAugDlls[SYSAUG_MAX_DLLS];
+static unsigned int g_sysAugDllCount;        /* those the recipe names */
 static SYSAUG_IMAGE g_systemImages[SYSAUG_MAX_SYSTEM_IMAGES];
 static EXA_RANGE    g_systemImageRanges[SYSAUG_MAX_SYSTEM_IMAGES + 1];   /* + ExWrapper's block */
 static BOOL       g_sysAugComplete;   /* every recipe DLL augmented and trusted (verify line) */
@@ -4591,6 +4623,28 @@ static void ScheduleWindowsInstallerRegistration(void)
     WAppend(command, &p, g_sysDir);
     WAppendAscii(command, &p, "\\msiexec.exe /regserver");
     ScheduleRunOnceCommand(kMsiRegistration, command);
+}
+
+/* Until 2026-12-31 setup gave msiexec.exe Windows XP SP3, and with it every
+   package of every program, those made for Windows 2000 too. Now Windows
+   Installer tells each package the Windows its own program sees, or one that it
+   takes (modules/exmsi/exmsi_private.h), so that entry of ExCompat's goes. An
+   entry with any other version is somebody's own choice, and stays. */
+static void WithdrawInstallerVersion(void)
+{
+    static const WCHAR settingsKey[] = L"SOFTWARE\\ExWrapper\\AppCompat";
+    static const WCHAR program[] = L"msiexec.exe", formerVersion[] = L"5.1.2600.3";
+    WCHAR version[64];
+    DWORD type = 0, bytes = sizeof(version) - sizeof(WCHAR);
+    HKEY  settings;
+
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, settingsKey, 0, KEY_READ | KEY_WRITE, &settings) != ERROR_SUCCESS) return;
+    if (RegQueryValueExW(settings, program, 0, &type, (BYTE *)version, &bytes) == ERROR_SUCCESS && type == REG_SZ) {
+        version[bytes / sizeof(WCHAR)] = 0;
+        if (WSameText(version, formerVersion) && RegDeleteValueW(settings, program) == ERROR_SUCCESS)
+            LogAppend(L"   - HKLM\\SOFTWARE\\ExWrapper\\AppCompat: msiexec.exe = 5.1.2600.3");    /* taken out; for every language */
+    }
+    RegCloseKey(settings);
 }
 
 static BOOL SameBytes(const BYTE *first, const BYTE *second, DWORD count)
@@ -4846,6 +4900,10 @@ static unsigned int CollectSystemImageRanges(unsigned int dllCount)
             if (count >= SYSAUG_MAX_SYSTEM_IMAGES) break;
             PathJoin(path, g_sysDir, found.cFileName);
             if (!ReadDllImageRange(path, &g_systemImageRanges[count])) continue;
+            /* A file in use that was renamed aside for its successor -- by
+               Windows' own copy queue as OLD<number>.tmp, for one -- goes with
+               the restart, and leaves its place to it. */
+            if (PendingDeletionQueued(path)) continue;
             for (k = 0; found.cFileName[k] && k + 1 < SYSAUG_IMAGE_NAME_CHARS; k++)
                 g_systemImages[count].name[k] = found.cFileName[k];
             g_systemImages[count].name[k] = 0;
@@ -5001,7 +5059,10 @@ static void PlaceAugmentedDlls(const WCHAR *stageDir, unsigned int dllCount)
 
 /* Step 2: what this installation's catalog lists -- each file once as it will be
    in system32 and, on an upgrade, once as it is there now. */
-#define CATALOG_MAX_MEMBERS (2 * (SYSAUG_MAX_DLLS + XP_PROTECTED_REPLACEMENT_COUNT + MSI45_BINARY_COUNT))
+#define CATALOG_MAX_MEMBERS (2 * (SYSAUG_MAX_DLLS + XP_PROTECTED_REPLACEMENT_COUNT + MSI45_BINARY_COUNT + 1))
+
+/* The co-installer that starts Section 10r for another type of computer. */
+#define COMPUTER_TYPE_CO_INSTALLER_FILE L"ExSetup.dll"
 
 typedef struct _CATALOG_MEMBER {
     const WCHAR *Name;       /* the protected file's name */
@@ -5067,6 +5128,14 @@ static void CollectCatalogMembers(const WCHAR *stageDir, unsigned int dllCount)
         AddPresentCatalogMember(kXpProtectedReplacementFiles[i], HoldsRecordedReplacement(kXpProtectedReplacementFiles[i]));
     for (i = 0; i < MSI45_BINARY_COUNT; i++)
         AddPresentCatalogMember(kMsiBins[i], HoldsRecordedReplacement(kMsiBins[i]));
+
+    /* And ExSetup.dll, which is no protected file but a co-installer (Section 10r): Windows asks for
+       the signature of a co-installer before it loads it, and its settings may refuse one without. */
+    PathJoin(path, g_mediaDir, L"modules");
+    PathJoin(path, path, COMPUTER_TYPE_CO_INSTALLER_FILE);
+    if (FileExists(path)) AddCatalogMember(COMPUTER_TYPE_CO_INSTALLER_FILE, path);
+    PathJoin(path, g_sysDir, COMPUTER_TYPE_CO_INSTALLER_FILE);
+    if (FileExists(path)) AddCatalogMember(COMPUTER_TYPE_CO_INSTALLER_FILE, path);
 }
 
 /* This installation's root and catalog, made and installed. Replaces (after the
@@ -5120,10 +5189,32 @@ static BOOL WindowsFileProtectionAcceptsAll(void)
     return acceptsAll;
 }
 
+/* The recipe of this package, or, when Windows is followed (Section 10r), the
+   one the installation has kept: this program runs from ExWrapper's folder
+   then, so it is the same place beside it. */
+static BOOL ReadRecipe(BYTE **recipe, DWORD *recipeSize)
+{
+    static WCHAR recipePath[520];
+    PathJoin(recipePath, g_mediaDir, L"sysaug");
+    PathJoin(recipePath, recipePath, SYSAUG_RECIPE_NAME);
+    return ReadFileData(recipePath, recipe, recipeSize);
+}
+
+/* Does system32, and Windows File Protection's cache where it has a copy, hold
+   the very file that is to go there? */
+static BOOL SystemFileIsInPlace(const WCHAR *source, const WCHAR *sysName)
+{
+    static WCHAR path[520];
+    PathJoin(path, g_sysDir, sysName);
+    if (!SameFileContents(source, path)) return FALSE;
+    WfpCachePath(path, sysName);
+    return !FileExists(path) || SameFileContents(source, path);
+}
+
 /* Steps 1-3 (see the section header). Problems are counted, never hidden. */
 static void AugmentSystemDlls(HKEY record)
 {
-    static WCHAR recipePath[520], stageDir[520], backupPath[520];
+    static WCHAR stageDir[520], backupPath[520];
     static char recipeName[64];
     BYTE *recipe = 0;
     DWORD recipeSize = 0;
@@ -5132,9 +5223,8 @@ static void AugmentSystemDlls(HKEY record)
 
     g_sysAugComplete = FALSE;
     g_catalogTrusted = FALSE;
-    PathJoin(recipePath, g_mediaDir, L"sysaug");
-    PathJoin(recipePath, recipePath, L"sysdlls.recipe");
-    if (!ReadFileData(recipePath, &recipe, &recipeSize)) {
+    g_sysAugDllCount = 0;
+    if (!ReadRecipe(&recipe, &recipeSize)) {
         SysAugLog(0, "the package has no sysaug\\sysdlls.recipe", 0);
         LogResult(EX_STR_V_SYSDLL, FALSE);
         g_problems++;
@@ -5142,6 +5232,13 @@ static void AugmentSystemDlls(HKEY record)
     }
     PathJoin(stageDir, g_installDir, L"sysaug");
     CreateDirectoryW(stageDir, 0);
+    if (!g_follow) {
+        PathJoin(backupPath, stageDir, SYSAUG_RECIPE_NAME);
+        if (!WriteWholeFile(backupPath, recipe, recipeSize)) {
+            SysAugLog(0, "the recipe cannot be kept for later", 0);
+            g_problems++;
+        }
+    }
 
     /* 1. Augment each DLL the recipe names. */
     for (index = 0; dllCount < SYSAUG_MAX_DLLS &&
@@ -5150,12 +5247,13 @@ static void AugmentSystemDlls(HKEY record)
         SYSAUG_DLL *dll = &g_sysAugDlls[dllCount++];
         for (i = 0; recipeName[i] && i < 63; i++) dll->name[i] = (WCHAR)(BYTE)recipeName[i];
         dll->name[i] = 0;
-        dll->staged = dll->wasAugmented = FALSE;
+        dll->staged = dll->wasAugmented = dll->inPlace = dll->isAugmented = FALSE;
         dll->base = dll->size = 0;
         dll->staged = StageAugmentedDll(dll, recipeName, recipe, recipeSize, stageDir);
         Pump();                                   /* keep the window responsive */
     }
     FreeFileData(recipe);
+    g_sysAugDllCount = dllCount;
 
     /* 1b. Keep each of them out of the other system DLLs' way. */
     PlaceAugmentedDlls(stageDir, dllCount);
@@ -5172,6 +5270,12 @@ static void AugmentSystemDlls(HKEY record)
         BOOL accepted = trusted && WindowsFileProtectionAcceptsAll();
         LogResult(EX_STR_V_WFPTRUST, accepted);
         if (!accepted) g_problems++;
+    }
+    if (g_follow && !trusted) {
+        /* The installation's catalog and root are still there, and the files it
+           has put in place stay with them. */
+        SysAugLog(0, "Windows' files stay as they are", 0);
+        return;
     }
 
     /* 3. Put them in place (the ordinary replacement) -- only with WFP's trust:
@@ -5194,7 +5298,9 @@ static void AugmentSystemDlls(HKEY record)
         dll->prepared = FALSE;
         if (dll->staged && trusted) {
             PathJoin(dll->source, stageDir, dll->name);
-        } else if (dll->wasAugmented) {
+            dll->inPlace = SystemFileIsInPlace(dll->source, dll->name);
+            if (dll->inPlace) continue;
+        } else if (dll->wasAugmented && !g_follow) {
             PathJoin(backupPath, g_backupDir, dll->name);
             if (FileIsExecutableImage(backupPath)) WCopy(dll->source, backupPath);
         }
@@ -5231,18 +5337,21 @@ static void AugmentSystemDlls(HKEY record)
     /* 3c. Commit the set: WFP's cache copy, then the live rename-aside. */
     for (i = 0; i < dllCount; i++) {
         SYSAUG_DLL *dll = &g_sysAugDlls[i];
-        BOOL ok = FALSE;
+        BOOL ok = dll->inPlace;
         ULONG p = 0;
         if (dll->prepared) {
             ok = CommitSystemFile(dll->source, dll->name);
             if (ok && !(dll->staged && trusted)) {
                 SysAugLog(dll->name, "Windows' own original restored", 0);
                 ok = FALSE;                         /* restored, not augmented: still a problem */
-            } else if (ok) {
-                if (record) RegRecordItem(record, "Replaced", (int)replacedCount, dll->name);
-                replacedCount++;
             }
         }
+        dll->isAugmented = ok;
+        if (ok) {
+            if (record && !g_follow) RegRecordItem(record, "Replaced", (int)replacedCount, dll->name);
+            replacedCount++;
+        }
+        if (g_follow && dll->inPlace) continue;     /* nothing to tell of */
         WAppendAscii(g_line, &p, "   ");
         WAppend(g_line, &p, dll->name);
         WAppendAscii(g_line, &p, " ... ");
@@ -5269,7 +5378,7 @@ static void AugmentSystemDlls(HKEY record)
         LogXpSystemFileLine(replacement->Name, replacement->Source, ok);
         if (!ok) g_problems++;
     }
-    if (record) RegSetDword(record, L"ReplacedCount", (DWORD)replacedCount);
+    if (record && !g_follow) RegSetDword(record, L"ReplacedCount", (DWORD)replacedCount);
 }
 
 /*===========================================================================
@@ -8978,6 +9087,210 @@ static void LogDiskSpace(void)
 }
 
 /*===========================================================================
+  Section 10r -- Windows puts system DLLs of its own in the place of the
+                 augmented ones, and ExWrapper follows.
+
+  WHEN WINDOWS DOES THAT
+    * Another type of computer. Device Manager changes "ACPI Uniprocessor PC" to
+      "ACPI Multiprocessor PC" for a second processor, or any other pair of
+      hal.inf's: MP.CopyFiles in there puts Windows' multiprocessor builds of
+      ntdll.dll, kernel32.dll, winsrv.dll and win32k.sys into system32.
+    * A hotfix with a newer version of one of the files.
+  Windows goes on working, but what the augmentation gave to that file is gone.
+  Until 2026-12-31 Setup had to be run again by hand.
+
+  WHAT HAPPENS NOW
+    "ExWrapperSetup.exe /follow" -- the copy of this program in ExWrapper's own
+    folder, without a window -- does what the installation does with system DLLs
+    (Section 10d), by the recipe the installation has left there: Windows' new
+    file becomes the backup, its augmentation goes into system32 and into
+    Windows File Protection's cache, and Windows File Protection learns of it.
+    What is augmented already stays as it is. It is started
+      - by a co-installer of the device class Computer: ExSetup.dll
+        (modules/exsetup/exsetup_computertype.c), registered below. Windows
+        calls it when the new type of computer has been installed: the files are
+        copied then, and the restart Windows asks for has not come. So already
+        the first start as the new type of computer has everything;
+      - by ExWrapper's service, some time after each start of Windows, when a
+        file in system32 is not the one ExWrapper has put there
+        (modules/exsvchost/exsvchost_systemdlls.c). That is for everything
+        else that replaces files; it takes one more restart, and "/tell" has
+        the user told so.
+
+  NOT AGAIN AND AGAIN
+    The recipe may not fit a file, or something may put Windows' own back each
+    time. So each file of Windows' is tried FOLLOW_ATTEMPTS times: the install
+    record keeps its fingerprint and a count ("Followed.<file name>"). Another
+    version of the file is another fingerprint, and begins at none; so does an
+    installation of ExWrapper.
+
+  The exit code: 0, there was nothing to do; ERROR_SUCCESS_REBOOT_REQUIRED, the
+  files are augmented and Windows uses them after its next start; 1, there is
+  one that could not be.
+===========================================================================*/
+#define FOLLOW_ATTEMPTS                 3u
+#define FOLLOW_NOTHING_TO_DO            0u
+#define FOLLOW_FAILED                   1u
+#define FOLLOW_NEEDS_RESTART            3010u         /* ERROR_SUCCESS_REBOOT_REQUIRED */
+
+/* Where Windows keeps the co-installers of the device classes: a value for
+   each class, a list of "DLL,entry". Computer is {4D36E966-...}. */
+#define CO_INSTALLERS_KEY               L"SYSTEM\\CurrentControlSet\\Control\\CoDeviceInstallers"
+#define COMPUTER_DEVICE_CLASS           L"{4D36E966-E325-11CE-BFC1-08002BE10318}"
+#define COMPUTER_TYPE_CO_INSTALLER      COMPUTER_TYPE_CO_INSTALLER_FILE L",ExSetupComputerTypeCoInstaller"
+
+/* A file of Windows' that was found in the place of an augmented one. */
+typedef struct {
+    BYTE  Fingerprint[EXCAT_SHA1_BYTES];
+    DWORD Attempts;
+} FOLLOWED_FILE;
+
+static void InstallComputerTypeFollower(void)
+{
+    TEXT_LIST list;
+    DWORD position;
+    HKEY  key;
+    BOOL  isListed = FALSE;
+
+    if (OpenHklmWrite(CO_INSTALLERS_KEY, &key)) RegCloseKey(key);           /* every Windows has it */
+    if (OpenTextList(&list, CO_INSTALLERS_KEY, COMPUTER_DEVICE_CLASS)) {
+        isListed = FindInTextList(&list, COMPUTER_TYPE_CO_INSTALLER, &position);
+        if (!isListed) {
+            InsertIntoTextList(&list, list.characters, COMPUTER_TYPE_CO_INSTALLER);
+            isListed = WriteTextList(&list);
+        }
+        CloseTextList(&list);
+    }
+    TrustLog(isListed ? "computer type: ExSetup.dll is a co-installer of the class Computer"
+                      : "computer type: the co-installer could not be registered");
+    if (!isListed) g_problems++;
+}
+
+static void RemoveComputerTypeFollower(void)
+{
+    TEXT_LIST list;
+    DWORD position;
+    if (!OpenTextList(&list, CO_INSTALLERS_KEY, COMPUTER_DEVICE_CLASS)) return;
+    if (FindInTextList(&list, COMPUTER_TYPE_CO_INSTALLER, &position)) {
+        RemoveFromTextList(&list, position);
+        WriteTextList(&list);
+    }
+    CloseTextList(&list);
+}
+
+static void FollowedValueName(WCHAR *valueName, const WCHAR *fileName)
+{
+    ULONG p = 0;
+    WAppendAscii(valueName, &p, "Followed.");
+    WAppend(valueName, &p, fileName);
+}
+
+/* An installation has just taken care of every file: nothing was tried yet. */
+static void ForgetFollowedFiles(HKEY record)
+{
+    static WCHAR valueName[80];
+    unsigned int i;
+    for (i = 0; record != 0 && i < g_sysAugDllCount; i++) {
+        FollowedValueName(valueName, g_sysAugDlls[i].name);
+        RegDeleteValueW(record, valueName);
+    }
+}
+
+/* Is the file in system32 Windows' own, and is it to be tried (once more)?
+   Then this attempt is counted. */
+static BOOL IsToBeFollowed(HKEY record, const WCHAR *fileName)
+{
+    static WCHAR path[520], valueName[80];
+    FOLLOWED_FILE found, noted;
+    BYTE *image = 0;
+    DWORD size = 0, type = 0, bytes = sizeof(noted), i;
+    BOOL isWindowsOwn;
+
+    PathJoin(path, g_sysDir, fileName);
+    if (!ReadFileData(path, &image, &size)) return FALSE;
+    isWindowsOwn = ExAugmentIsAugmented(image, size) == 0 && ExCatAuthenticodeSha1(image, size, found.Fingerprint);
+    FreeFileData(image);
+    if (!isWindowsOwn) return FALSE;
+
+    found.Attempts = 1;
+    FollowedValueName(valueName, fileName);
+    if (RegQueryValueExW(record, valueName, 0, &type, (BYTE *)&noted, &bytes) == ERROR_SUCCESS &&
+        type == REG_BINARY && bytes == sizeof(noted)) {
+        for (i = 0; i < EXCAT_SHA1_BYTES && noted.Fingerprint[i] == found.Fingerprint[i]; i++) { }
+        if (i == EXCAT_SHA1_BYTES) {
+            if (noted.Attempts >= FOLLOW_ATTEMPTS) return FALSE;
+            found.Attempts = noted.Attempts + 1;
+        }
+    }
+    RegSetValueExW(record, valueName, 0, REG_BINARY, (const BYTE *)&found, sizeof(found));
+    return TRUE;
+}
+
+/* The files to be followed now, by their numbers in the recipe. */
+static unsigned int CollectFollowedFiles(HKEY record, BOOL *isFollowed)
+{
+    static char  recipeName[64];
+    static WCHAR fileName[64];
+    BYTE *recipe = 0;
+    DWORD recipeSize = 0;
+    unsigned int index, i, count = 0;
+
+    if (!ReadRecipe(&recipe, &recipeSize)) return 0;
+    for (index = 0; index < SYSAUG_MAX_DLLS &&
+                    ExAugmentRecipeDll((const char *)recipe, recipeSize, index, recipeName, sizeof(recipeName)); index++) {
+        for (i = 0; recipeName[i] && i < 63; i++) fileName[i] = (WCHAR)(BYTE)recipeName[i];
+        fileName[i] = 0;
+        isFollowed[index] = IsToBeFollowed(record, fileName);
+        if (isFollowed[index]) count++;
+    }
+    FreeFileData(recipe);
+    return count;
+}
+
+/* The user is told on the desktop that is shown, whoever this program runs as. */
+static void TellWhatFollowed(BOOL allFollowed, const WCHAR *failedNames)
+{
+    static WCHAR message[2048];
+    ExpandPlaceholders(message, sizeof(message) / sizeof(message[0]),
+                       ExLangGet(allFollowed ? EX_STR_FOLLOWED_WINDOWS : EX_STR_NOT_FOLLOWED), &failedNames, 1);
+    MessageBoxW(0, message, ExLangGet(EX_STR_SETUP_TITLE),
+                MB_OK | (allFollowed ? MB_ICONINFORMATION : MB_ICONWARNING) | MB_SERVICE_NOTIFICATION | MB_TOPMOST);
+}
+
+static DWORD FollowWindows(BOOL tell)
+{
+    static BOOL  isFollowed[SYSAUG_MAX_DLLS];
+    static WCHAR failedNames[1024];
+    HKEY  record;
+    ULONG p = 0;
+    unsigned int i;
+    BOOL  allFollowed = TRUE;
+
+    if (RegGetExWrapperDword(L"ReplacedCount") == 0 || !OpenHklmWrite(kExWrapperKey, &record))
+        return FOLLOW_NOTHING_TO_DO;                       /* not installed */
+    if (CollectFollowedFiles(record, isFollowed) == 0) {
+        RegCloseKey(record);
+        return FOLLOW_NOTHING_TO_DO;
+    }
+    OpenSetupLog();
+    LogStr(EX_STR_STEP_SYSDLL);
+    AugmentSystemDlls(record);
+    RegCloseKey(record);
+
+    failedNames[0] = 0;
+    for (i = 0; i < SYSAUG_MAX_DLLS; i++) {
+        if (!isFollowed[i] || (i < g_sysAugDllCount && g_sysAugDlls[i].isAugmented)) continue;
+        if (!allFollowed) WAppendAscii(failedNames, &p, ", ");
+        if (i < g_sysAugDllCount) WAppend(failedNames, &p, g_sysAugDlls[i].name);
+        allFollowed = FALSE;
+    }
+    LogStr(allFollowed ? EX_STR_FINISH_REBOOT : EX_STR_FINISH_PROBLEMS);
+    CloseSetupLog();
+    if (tell) TellWhatFollowed(allFollowed, failedNames);
+    return allFollowed ? FOLLOW_NEEDS_RESTART : FOLLOW_FAILED;
+}
+
+/*===========================================================================
   Section 11 -- the install sequence.
 ===========================================================================*/
 /* The progress bar's steps: one ProgressStep() each in DoInstall. */
@@ -9073,6 +9386,10 @@ static void DoInstall(void)
     InstallLogonServiceOrder(rec);
     /* ... and the counters of the logical disks (Section 10q). */
     InstallVolumeCounters(rec);
+    /* ... and what has these DLLs follow when Windows replaces one, for another
+       type of computer for example (Section 10r). */
+    ForgetFollowedFiles(rec);
+    InstallComputerTypeFollower();
     ProgressStep();
 
     /* ---- Step 3: tools -> %ProgramFiles%\ExWrapper + a copy of ourselves ---- */
@@ -9189,10 +9506,11 @@ static void DoInstall(void)
         int  bi;
         BOOL anyMsi = FALSE;
 
-        /* Teach the resident to present msiexec as Windows XP SP3 and relax the
-           loader gate for it, so the 4.5 engine is accepted after the restart. */
-        RunTool(L"ExCompatCfg.exe", L"/set msiexec.exe xpsp3", 20000);
+        /* The loader takes the 4.5 engine's custom action servers, which are
+           marked for a later Windows, after the restart. Which Windows a package
+           is told is ExMsi's matter. */
         RunTool(L"ExCompatCfg.exe", L"/relax msiexec.exe", 20000);
+        WithdrawInstallerVersion();
 
         PathJoin(msiFolder, g_mediaDir, L"msi45");
 
@@ -9259,7 +9577,7 @@ static void DoInstall(void)
                (Section 10b): system32\MUI\<language id>\msimsg.dll.mui. */
             InstallMsiLanguageResources(rec, msiFolder);
             /* Register the 4.5 MSIServer after the restart that makes the engine
-               (and the system DLLs it needs) active; the resident spoofs msiexec.
+               (and the system DLLs it needs) active.
                ExWrapper's service does it, beside the desktop
                (exsvchost_installer.c says why); where that could not be
                installed, Explorer, which waits for it. */
@@ -9757,6 +10075,7 @@ static void DoUninstall(void)
     RemoveSessionNotifications();                          /* Section 10h */
     RemoveLogonServiceOrder();                             /* Section 10o */
     RemoveVolumeCounters();                                /* Section 10q */
+    RemoveComputerTypeFollower();                          /* Section 10r */
     RemoveCrashHandler();                                  /* Section 10i */
     /* The COM servers of Windows XP's files that go -- the Windows Media
        Format runtime -- and Windows XP's copies of the Windows Media DRM
@@ -9879,6 +10198,30 @@ static void DoUninstall(void)
 /*===========================================================================
   Section 13 -- the reboot, and who may do all this.
 ===========================================================================*/
+/* One Setup at a time: an installation, an uninstallation and what Section 10r
+   does in the background work on the same files. The name is for everybody on
+   the machine -- the service creates it as the system, an administrator opens
+   it -- so it has no access list. FALSE: another one is still at work after
+   `milliseconds`. The end of the program gives it back. */
+static BOOL IsTheOnlySetup(DWORD milliseconds)
+{
+    BYTE descriptor[64];                                   /* SECURITY_DESCRIPTOR: 20 bytes */
+    SECURITY_ATTRIBUTES forEverybody;
+    HANDLE mutex;
+    DWORD  result;
+
+    forEverybody.nLength = sizeof(forEverybody);
+    forEverybody.lpSecurityDescriptor = descriptor;
+    forEverybody.bInheritHandle = FALSE;
+    if (!InitializeSecurityDescriptor(descriptor, SECURITY_DESCRIPTOR_REVISION) ||
+        !SetSecurityDescriptorDacl(descriptor, TRUE, NULL, FALSE)) return TRUE;
+    mutex = CreateMutexW(&forEverybody, FALSE, L"Global\\ExWrapperSetup");
+    if (mutex == NULL) return TRUE;
+    result = WaitForSingleObject(mutex, milliseconds);
+    return result == WAIT_OBJECT_0 || result == WAIT_ABANDONED;
+}
+#define OTHER_SETUP_LIMIT_MS            600000u
+
 static void DoReboot(void)
 {
     CloseSetupLog();                    /* the record is complete before Windows restarts */
@@ -10003,6 +10346,7 @@ static void RunWork(HWND dlg)
     LogStr(g_uninstall ? EX_STR_UNINSTALLING : EX_STR_INSTALLING);
     UpdateWindow(dlg);
 
+    IsTheOnlySetup(OTHER_SETUP_LIMIT_MS);                  /* what is at work in the background takes a minute */
     if (g_uninstall) DoUninstall(); else DoInstall();
 
     LogAppend(L"");
@@ -10082,10 +10426,20 @@ void start(void)
     g_uninstall = HasOption(cmd, "/uninstall") || HasOption(cmd, "-uninstall");
     g_silent    = HasOption(cmd, "/silent")    || HasOption(cmd, "-silent");
     g_serialTranscript = HasOption(cmd, "/serial") || HasOption(cmd, "-serial");
+    g_follow    = HasOption(cmd, "/follow")    || HasOption(cmd, "-follow");
     g_inst = GetModuleHandleW(0);
 
     DiscoverSelf();                     /* where we are running from (the media) */
     DiscoverTargets();                  /* system32 + Program Files (locale-safe)*/
+
+    /* Windows has replaced system DLLs (Section 10r): no window, no questions,
+       and nothing at all while an installation or an uninstallation runs. */
+    if (g_follow) {
+        g_silent = TRUE;
+        OpenSerialTranscript();
+        ExitProcess(IsTheOnlySetup(0) ? FollowWindows(HasOption(cmd, "/tell") || HasOption(cmd, "-tell"))
+                                      : FOLLOW_NOTHING_TO_DO);
+    }
     OpenSetupLog();                     /* ExWrapperSetup.log, every mode        */
     WatchForHangingPrograms();          /* Section 2b: before Setup uses the shell */
 
@@ -10147,6 +10501,7 @@ void start(void)
         OpenSerialTranscript();
         if (!HaveAdmin()) { LogStr(EX_STR_NEED_ADMIN); CloseSetupLog(); ExitProcess(5); }
         if (!g_uninstall) LogDiskSpace();                 /* measured by the gate above */
+        IsTheOnlySetup(OTHER_SETUP_LIMIT_MS);
         if (g_uninstall) DoUninstall(); else DoInstall();
         if (g_com && g_com != INVALID_HANDLE_VALUE) CloseHandle(g_com);
         CloseSetupLog();

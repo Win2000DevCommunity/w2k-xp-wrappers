@@ -56,6 +56,10 @@
     MLANG <w2k|xp|->                a fresh synthetic mlang.dll is now loaded
                                     (Windows 2000's or XP's design), or none
     HEAPDESTROY                     mlang.dll's HeapDestroy, through its slot
+    INSTALLER <both|alone|->        msi.dll is now loaded, with ExMsi.dll to be
+                                    found or without, or is not loaded any more
+    PARTS                           how often ExMsi's part of msi.dll has been
+                                    started, and whether for msi.dll
     SHUTDOWN                        LdrShutdownProcess, through kernel32's slot
 ===========================================================================*/
 #include <stdio.h>
@@ -64,6 +68,7 @@
 
 #include "../../modules/exkernel/exsxs_loader.c"
 #include "../../modules/exkernel/exkernel_shutdown.c"
+#include "../../modules/exkernel/exkernel_moduleparts.c"
 
 /* host shim extension points (win32_hostshim.c, win32_fileshim.c) */
 typedef struct { const char *name; void *address; } HOST_EXPORT;
@@ -686,6 +691,32 @@ static void CommandHeapDestroy(void)
            result, g_genuineHeapDestroyCalls - callsBefore, (unsigned long)GetLastError());
 }
 
+/* ExMsi's part of Windows Installer's engine (ExMsiEngineStartup): counted. It
+   leaves another last error behind, as a part may. */
+static int     g_partStarts;
+static HMODULE g_partStartedFor;
+static void WINAPI RecordPartStart(HMODULE windowsModule)
+{
+    g_partStarts++;
+    g_partStartedFor = windowsModule;
+    SetLastError(99u);
+}
+
+static void CommandInstaller(char **f)
+{
+    static const HOST_EXPORT kMsiExports[]   = { { "MsiInstallProductW", (void *)CommandInstaller }, { NULL, NULL } };
+    static const HOST_EXPORT kExMsiExports[] = { { "ExMsiEngineStartup", (void *)RecordPartStart }, { NULL, NULL } };
+    HostRegisterModule("ExMsi.dll", strcmp(f[1], "both") == 0 ? kExMsiExports : NULL);
+    HostRegisterModule("msi.dll", strcmp(f[1], "-") == 0 ? NULL : kMsiExports);
+    puts("OK");
+}
+
+static void CommandParts(void)
+{
+    printf("OK starts=%d for=%s\n", g_partStarts, g_partStarts == 0 ? "-" :
+           g_partStartedFor == GetModuleHandleW(L"msi.dll") ? "msi.dll" : "other");
+}
+
 static void CommandShutdown(void)
 {
     EXKERNEL_PFN_LdrShutdownProcess shutdown = (EXKERNEL_PFN_LdrShutdownProcess)Slot(K32_NTDLL_SLOTS + 12);
@@ -742,6 +773,8 @@ int main(void)
         else if (!strcmp(fields[0], "CREATEPROC") && count == 3) CommandCreateProcess(fields);
         else if (!strcmp(fields[0], "MLANG")      && count == 2) CommandMlang(fields);
         else if (!strcmp(fields[0], "HEAPDESTROY"))              CommandHeapDestroy();
+        else if (!strcmp(fields[0], "INSTALLER")  && count == 2) CommandInstaller(fields);
+        else if (!strcmp(fields[0], "PARTS"))                    CommandParts();
         else if (!strcmp(fields[0], "SHUTDOWN"))                 CommandShutdown();
         else puts("ERR badcommand");
     }

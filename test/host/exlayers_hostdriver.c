@@ -16,8 +16,13 @@
                              -> "apply=<0|1> write=<0|1> remove=<0|1> layer=<name|->"
                                 (INHERITED / SAVED "-" = none)
     cmd PATH SYSDIR          -> "1" / "0"   (ExLayerPathIsCommandProcessor)
+    installer PATH SYSDIR    -> "1" / "0"   (ExLayerPathIsWindowsInstaller)
     removeenv BLOCKHEX LIMIT -> "removed=<0|1> block=<hex>": the Unicode block
                                 after ExLayerRemoveFromUnicodeBlock, whole
+    setenv BLOCKHEX LIMIT VALUE CAPACITY
+                             -> "needed=<n> copy=<hex|->": ExLayerSetInUnicodeBlock;
+                                block and copy in buffers of exactly their size,
+                                the copy filled with 0xAAAA before
     findenv UNICODE BLOCKHEX LIMIT CAPACITY
                              -> "found=<0|1> value=<hex|->"; the block's bytes
                                 are copied into a buffer exactly their size, so
@@ -123,6 +128,9 @@ int main(void)
         } else if (strcmp(command, "cmd") == 0) {
             printf("%d\n", ExLayerPathIsCommandProcessor(DecodeWide(a, g_wideA),
                                                           DecodeWide(b, g_wideB)) ? 1 : 0);
+        } else if (strcmp(command, "installer") == 0) {
+            printf("%d\n", ExLayerPathIsWindowsInstaller(DecodeWide(a, g_wideA),
+                                                          DecodeWide(b, g_wideB)) ? 1 : 0);
         } else if (strcmp(command, "findenv") == 0) {
             /* findenv UNICODE BLOCKHEX LIMIT CAPACITY: the block in a heap
                buffer of exactly its own size. */
@@ -155,6 +163,24 @@ int main(void)
             for (i = 0; i + 1 < length; i += 2) printf("%02x%02x", block[i / 2] & 0xFF, block[i / 2] >> 8);
             if (length == 0) printf("-");
             printf("\n");
+            free(block);
+        } else if (strcmp(command, "setenv") == 0) {
+            /* setenv BLOCKHEX LIMIT VALUE CAPACITY: a copy of a Unicode block
+               with the variable set to VALUE. */
+            static unsigned char bytes[LINE_CAPACITY];
+            size_t length = DecodeHex(a, bytes, sizeof(bytes));
+            unsigned long limit = strtoul(b, NULL, 10), capacity = strtoul(d, NULL, 10), needed, i;
+            unsigned short *block = malloc(length ? length : 2), *value = DecodeWide(c, g_wideC);
+            unsigned short *copy = malloc((capacity ? capacity : 1) * sizeof(unsigned short));
+            static const unsigned short kEmpty[] = { 0 };
+            memcpy(block, bytes, length);
+            memset(copy, 0xAA, (capacity ? capacity : 1) * sizeof(unsigned short));
+            needed = ExLayerSetInUnicodeBlock(length ? block : NULL, limit, value ? value : kEmpty, copy, capacity);
+            printf("needed=%lu copy=", needed);
+            for (i = 0; i < capacity; i++) printf("%02x%02x", copy[i] & 0xFF, copy[i] >> 8);
+            if (capacity == 0) printf("-");
+            printf("\n");
+            free(copy);
             free(block);
         } else {
             printf("ERR unknown %s\n", command);

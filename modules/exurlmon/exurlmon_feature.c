@@ -5,6 +5,7 @@
       CoInternetSetFeatureEnabled(feature, flags, enable)
       CoInternetIsFeatureEnabled(feature, flags)
       CoInternetIsFeatureEnabledForUrl(feature, flags, url, securityManager)
+      CoInternetIsFeatureZoneElevationEnabled(fromUrl, toUrl, securityManager, flags)
       CoInternetFeatureSettingsChanged()
 
   WHAT A "FEATURE" IS. Internet Explorer 6 SP2 introduced nineteen security
@@ -66,7 +67,7 @@
   Unknown flags are accepted and do nothing. Reverse engineered from XP SP3's
   urlmon.dll: CoInternetSetFeatureEnabled 0x7e20ff3d,
   CoInternetIsFeatureEnabled 0x7e1e27c0, CoInternetIsFeatureEnabledForUrl
-  0x7e1ebb5e, the loader 0x7e1e18d0 and its two registry readers 0x7e20d31d
+  0x7e1ebb5e, CoInternetIsFeatureZoneElevationEnabled 0x7e20fddf, the loader 0x7e1e18d0 and its two registry readers 0x7e20d31d
   (policy keys) and 0x7e1e6b17 (the others), the feature table 0x7e1e6c45.
 
   LOADING, as XP does it: the first call (from any entry point, or a thread
@@ -130,6 +131,8 @@ __declspec(dllimport) LONG  WINAPI SHRegGetValueW(HKEY key, const WCHAR *subKey,
 #define EXU_SET_FEATURE_ON_THREAD_RESTRICTED   0x00000080u
 
 #define EXU_URLPOLICY_ALLOW     0x00u
+#define EXU_URLPOLICY_QUERY     0x01u
+#define EXU_URLPOLICY_MASK      0x0Fu
 #define EXU_URLPOLICY_DISALLOW  0x03u
 #define EXU_PUAF_NOUI           0x00000001u
 
@@ -174,6 +177,7 @@ static const EXU_FEATURE kFeatures[] = {
     { L"FEATURE_GET_URL_DOM_FILEPATH_UNENCODED", 1, 1, 0 },
 };
 #define EXU_FEATURE_COUNT ((DWORD)(sizeof(kFeatures) / sizeof(kFeatures[0])))   /* 19 */
+#define EXU_FEATURE_ZONE_ELEVATION    1u
 #define EXU_FEATURE_PROTOCOL_LOCKDOWN 14u
 
 /* The per-thread word: bits 0..18 the features, bits 31..27 the zone
@@ -504,9 +508,10 @@ static EXU_SECURITY_MANAGER *DefaultSecurityManager(void)
    no URL was given, URLPOLICY_DISALLOW; otherwise the security manager
    decides. The result is E_FAIL when the security manager fails (or none can
    be made), else XP's own 0 / 1 (1: the policy is not URLPOLICY_ALLOW) --
-   which the caller does not distinguish; only *policy counts. */
+   which the caller does not distinguish; only *policy counts. Without a
+   security manager the default one is used, and *securityManager says so. */
 static HRESULT FeaturePolicyForUrl(DWORD feature, DWORD flags, const WCHAR *url,
-                                   EXU_SECURITY_MANAGER *securityManager, DWORD *policy)
+                                   EXU_SECURITY_MANAGER **securityManager, DWORD *policy)
 {
     HRESULT enabled;
     DWORD action;
@@ -521,10 +526,10 @@ static HRESULT FeaturePolicyForUrl(DWORD feature, DWORD flags, const WCHAR *url,
     action = kFeatures[feature].urlAction;
     if (action == 0 || url == NULL) return EXU_S_FALSE;
 
-    if (securityManager == NULL) securityManager = DefaultSecurityManager();
-    if (securityManager == NULL ||
-        EXU_FAILED(securityManager->lpVtbl->ProcessUrlAction(securityManager, url, action, (BYTE *)policy,
-                                                             sizeof(*policy), NULL, 0, EXU_PUAF_NOUI, 0))) {
+    if (*securityManager == NULL) *securityManager = DefaultSecurityManager();
+    if (*securityManager == NULL ||
+        EXU_FAILED((*securityManager)->lpVtbl->ProcessUrlAction(*securityManager, url, action, (BYTE *)policy,
+                                                                sizeof(*policy), NULL, 0, EXU_PUAF_NOUI, 0))) {
         *policy = EXU_URLPOLICY_DISALLOW;
         return EXU_E_FAIL;
     }
@@ -544,9 +549,53 @@ HRESULT WINAPI ExUrlmonCoInternetIsFeatureEnabledForUrl(DWORD feature, DWORD fla
 {
     DWORD policy = EXU_URLPOLICY_DISALLOW;
     if (!IsKnownFeature(feature)) return EXU_E_FAIL;
-    if (EXU_FAILED(FeaturePolicyForUrl(feature, flags, url, securityManager, &policy)))
+    if (EXU_FAILED(FeaturePolicyForUrl(feature, flags, url, &securityManager, &policy)))
         return kFeatures[feature].internetExplorerDefault ? EXU_S_OK : EXU_S_FALSE;
-    return (policy & 0x0F) != EXU_URLPOLICY_ALLOW ? EXU_S_OK : EXU_S_FALSE;
+    return (policy & EXU_URLPOLICY_MASK) != EXU_URLPOLICY_ALLOW ? EXU_S_OK : EXU_S_FALSE;
+}
+
+/*===========================================================================
+  CoInternetIsFeatureZoneElevationEnabled -- a page wants to open one from a
+  zone with fewer restrictions: S_OK when that is blocked, S_FALSE when it may.
+  FEATURE_ZONE_ELEVATION's policy for the page to be opened decides, as in
+  CoInternetIsFeatureEnabledForUrl; when it is "ask", the user does -- over the
+  window of the security manager's site, which can forbid it with the window
+  -1: then it is blocked. Without both addresses "ask" blocks, too.
+===========================================================================*/
+#define EXU_NO_USER_INTERFACE ((HWND)(LONG_PTR)-1)
+
+static BOOL AskOverTheSitesWindow(EXU_SECURITY_MANAGER *securityManager, const WCHAR *fromUrl, const WCHAR *toUrl)
+{
+    EXU_SECURITY_SITE *site = NULL;
+    HWND    owner = NULL;
+    HRESULT result;
+    BOOL    mayAsk = TRUE, isAllowed;
+
+    securityManager->lpVtbl->GetSecuritySite(securityManager, &site);
+    if (site != NULL) {
+        result = site->lpVtbl->GetWindow(site, &owner);
+        if (result == EXU_S_FALSE && owner == EXU_NO_USER_INTERFACE) mayAsk = FALSE;
+        if (EXU_FAILED(result)) owner = NULL;
+        site->lpVtbl->EnableModeless(site, FALSE);
+    }
+    isAllowed = mayAsk && ExUrlmonUserAllowsElevation(owner, fromUrl, toUrl);
+    if (site != NULL) {
+        site->lpVtbl->EnableModeless(site, TRUE);
+        site->lpVtbl->Release(site);
+    }
+    return isAllowed;
+}
+
+HRESULT WINAPI ExUrlmonCoInternetIsFeatureZoneElevationEnabled(const WCHAR *fromUrl, const WCHAR *toUrl,
+                                                                EXU_SECURITY_MANAGER *securityManager, DWORD flags)
+{
+    DWORD policy = EXU_URLPOLICY_DISALLOW;
+    if (EXU_FAILED(FeaturePolicyForUrl(EXU_FEATURE_ZONE_ELEVATION, flags, toUrl, &securityManager, &policy)))
+        return kFeatures[EXU_FEATURE_ZONE_ELEVATION].internetExplorerDefault ? EXU_S_OK : EXU_S_FALSE;
+    policy &= EXU_URLPOLICY_MASK;
+    if (policy == EXU_URLPOLICY_QUERY && fromUrl != NULL && toUrl != NULL && AskOverTheSitesWindow(securityManager, fromUrl, toUrl))
+        policy = EXU_URLPOLICY_ALLOW;
+    return policy != EXU_URLPOLICY_ALLOW ? EXU_S_OK : EXU_S_FALSE;
 }
 
 /*===========================================================================

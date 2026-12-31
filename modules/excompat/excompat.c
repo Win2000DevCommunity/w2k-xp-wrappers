@@ -589,19 +589,32 @@ static BOOL ExcDeriveStemName(const WCHAR *name, WCHAR *stemOut, ULONG stemChars
     return TRUE;
 }
 
+/* Whether an entry is a choice of the user's for a program -- "remember this
+   program", in ExSpoofGui -- and not one of ExWrapper's own for a product:
+   those name the product (ExCompatCfg's presets). */
+static BOOL ExcEntryIsUsersChoice(const WCHAR *entry)
+{
+    EXC_PRODUCT_LIST products;
+    ExcEntryProducts(entry, &products);
+    return products.count == 0;
+}
+
 /*
  * Decide the version ExWrapper's explicit per-program store names for the
  * current process, if any: the store keyed by image base name (or by the
  * stem of a numbered self-copy). Returns TRUE when an entry that applies to
- * this image was found and decoded into *ver. The layers -- the Layers store
- * keyed by full image path, and the inherited __COMPAT_LAYER -- are decided
- * separately, by Windows XP's rules (ExcDecideLayers); this store's version,
- * the more specific choice, is the one presented when both name one.
+ * this image was found and decoded into *ver; *isUsersChoice then says
+ * whether the programs this one starts get the version, too (ExcDecideLayers).
+ * The layers -- the Layers store keyed by full image path, and the inherited
+ * __COMPAT_LAYER -- are decided separately, by Windows XP's rules; this
+ * store's version, the more specific choice, is the one presented when both
+ * name one.
  */
-static BOOL ExcDecideVersion(const EXC_IMAGE_CONTEXT *ctx, EXC_VERSION *ver)
+static BOOL ExcDecideVersion(const EXC_IMAGE_CONTEXT *ctx, EXC_VERSION *ver, BOOL *isUsersChoice)
 {
     WCHAR value[128];
     WCHAR stem[MAX_PATH];
+    *isUsersChoice = FALSE;
     if (!ctx->valid) return FALSE;
 
     /* (1) ExWrapper's explicit store, keyed by base name (e.g. "setup.exe").
@@ -609,8 +622,10 @@ static BOOL ExcDecideVersion(const EXC_IMAGE_CONTEXT *ctx, EXC_VERSION *ver)
        only when this image is of that product; otherwise the search goes on. */
     if (ExcReadStringValue(ctx->ntOpenKey, ctx->ntQueryValueKey, ctx->ntClose,
                            kExcAppCompatKey, ctx->baseName, value, 128) &&
-        ExcEntryVersion(value, ver) && ExcEntryAppliesToThisImage(value))
+        ExcEntryVersion(value, ver) && ExcEntryAppliesToThisImage(value)) {
+        *isUsersChoice = ExcEntryIsUsersChoice(value);
         return TRUE;
+    }
 
     /* (1b) The same store keyed by the stem of a numbered self-copy, so an
        Office Source Engine worker "oseNNNNN.exe" inherits "ose.exe"'s saved
@@ -618,8 +633,10 @@ static BOOL ExcDecideVersion(const EXC_IMAGE_CONTEXT *ctx, EXC_VERSION *ver)
     if (ExcDeriveStemName(ctx->baseName, stem, MAX_PATH) &&
         ExcReadStringValue(ctx->ntOpenKey, ctx->ntQueryValueKey, ctx->ntClose,
                            kExcAppCompatKey, stem, value, 128) &&
-        ExcEntryVersion(value, ver) && ExcEntryAppliesToThisImage(value))
+        ExcEntryVersion(value, ver) && ExcEntryAppliesToThisImage(value)) {
+        *isUsersChoice = ExcEntryIsUsersChoice(value);
         return TRUE;
+    }
 
     return FALSE;
 }
@@ -680,12 +697,22 @@ static BOOL ExcHasLoaderRelax(const EXC_IMAGE_CONTEXT *ctx)
     of a process that carries the CreateProcessW hook, the hook applies the
     same rules from the parent (ExcCreateProcessW).
 
+  THE PROGRAMS THE USER REMEMBERED
+    The explicit per-program store (HKLM\SOFTWARE\ExWrapper\AppCompat) holds
+    two kinds of entries:
+      * the user's choice for a program ("setup.exe", ExSpoofGui's "Remembering
+        it for next time") -- what the Compatibility tab is on Windows XP. The
+        programs it starts get the version as well, as a layer: a setup is
+        seldom one program (the part it unpacks, msiexec.exe for its packages);
+      * ExWrapper's own fixes for the programs of a product (they name it,
+        "5.1.2600.3 product=14") -- its counterpart of Windows XP's database
+        of fixes: not passed on, as on Windows XP.
+    A program of Windows itself hands nothing on because of its entry: what
+    somebody starts from Explorer is not part of Explorer. When a program has
+    both an entry and a layer, the entry's version is the one it sees, and the
+    layer the one it passes on.
+
   WHERE IT DIFFERS
-    * The explicit per-program store (HKLM\SOFTWARE\ExWrapper\AppCompat) is
-      ExWrapper's counterpart of Windows XP's per-program database fixes, not
-      a layer: as on Windows XP, it is not passed on to children. When it names
-      a version for a program that also has a layer, its version is the one
-      presented; the layer is still passed on.
     * Only HKLM's Layers store is read (Windows XP reads HKCU's as well).
     * An inherited value longer than Windows XP's 260 characters is treated as
       no variable at all.
@@ -770,12 +797,28 @@ static BOOL ExcReadSavedLayer(const EXC_IMAGE_CONTEXT *ctx, const WCHAR *imagePa
                               kExcLayersKey, lookupPath, value, EX_LAYER_STRING_CAPACITY);
 }
 
+/* Whether a program's image is one of Windows' own: in the system directory,
+   or directly in the Windows directory (Windows XP's shim engine asks the
+   same). Windows Installer's is not counted: what it does is done for the
+   program that started it. */
+static BOOL ExcImageIsWindowsOwn(const WCHAR *imagePath)
+{
+    ExcLearnSystemDirectories();
+    return !ExLayerPathIsWindowsInstaller(imagePath, g_systemDirectory) &&
+           (ExLayerPathIsInDirectory(imagePath, g_systemDirectory, 0) ||
+            ExLayerPathIsInDirectory(imagePath, g_windowsDirectory, 1));
+}
+
 /*
  * Decide this process's layers by Windows XP's rules: the __COMPAT_LAYER it
  * inherited, the layer saved for its full path, and where its image lies.
+ * `rememberedVersion` is the version the user remembered for this program, or
+ * NULL: it counts as a saved layer when the Layers store has none.
  */
-static void ExcDecideLayers(const EXC_IMAGE_CONTEXT *ctx, EXC_LAYER_DECISION *decision)
+static void ExcDecideLayers(const EXC_IMAGE_CONTEXT *ctx, const EXC_VERSION *rememberedVersion,
+                            EXC_LAYER_DECISION *decision)
 {
+    const EX_VERSION_LAYER *rememberedLayer;
     WCHAR savedValue[EX_LAYER_STRING_CAPACITY];
     BOOL  saved;
     DWORD length;
@@ -790,6 +833,12 @@ static void ExcDecideLayers(const EXC_IMAGE_CONTEXT *ctx, EXC_LAYER_DECISION *de
     else decision->inheritedValue[0] = 0;
 
     saved = ExcReadSavedLayer(ctx, ctx->imagePath, savedValue);
+    if (!saved && rememberedVersion != NULL && !ExcImageIsWindowsOwn(ctx->imagePath)) {
+        rememberedLayer = ExLayerForVersion(rememberedVersion->major, rememberedVersion->minor,
+                                            rememberedVersion->build, rememberedVersion->servicePack);
+        saved = rememberedLayer != NULL &&
+                ExLayerBuildPropagatedValue(NULL, rememberedLayer, savedValue, EX_LAYER_STRING_CAPACITY) != 0;
+    }
     if (!decision->inherited && !saved) return;          /* the common case: no layers */
 
     ExcLearnSystemDirectories();
@@ -2385,7 +2434,7 @@ BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
     (void)reserved;
     if (reason == DLL_PROCESS_ATTACH) {
         EXC_VERSION ver;
-        BOOL        spoof, relax, passesLayers;
+        BOOL        spoof, relax, passesLayers, isUsersChoice;
 
         ExcGatherImageContext(&g_ctx);
 
@@ -2403,8 +2452,8 @@ BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
            which also say what this process passes on to the programs it
            starts (the variable is written or removed right here, before the
            program's own code runs). */
-        spoof = ExcDecideVersion(&g_ctx, &ver);
-        ExcDecideLayers(&g_ctx, &g_layers);
+        spoof = ExcDecideVersion(&g_ctx, &ver, &isUsersChoice);
+        ExcDecideLayers(&g_ctx, spoof && isUsersChoice ? &ver : NULL, &g_layers);
         if (!spoof && g_layers.outcome.applyVersion && g_layers.outcome.layer != NULL) {
             ExcLayerToVersion(g_layers.outcome.layer, &ver);
             spoof = TRUE;

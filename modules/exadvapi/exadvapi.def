@@ -304,3 +304,6 @@ EXPORTS
     ; Windows Installer 4.5 starts every EXE custom action with it)
     SaferComputeTokenFromLevel=ExAdvapiSaferComputeTokenFromLevel
     ComputeAccessTokenFromCodeAuthzLevel=ExAdvapiSaferComputeTokenFromLevel
+    ; Windows XP's LSA name lookup that answers whole SIDs (exadvapi_lookupnames.c;
+    ; .NET programs that see Windows XP translate account names with it)
+    LsaLookupNames2=ExAdvapiLsaLookupNames2

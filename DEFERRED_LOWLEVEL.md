@@ -419,9 +419,8 @@ the files in use are renamed aside and replaced at once, WFP told beforehand; WF
 what it had. Booted with two processors, the machine runs Windows' plain ntdll, kernel32 and
 winsrv: FASTCALL 0 of 1 (no exports), and nothing of the rest of ExWrapper fails to load -- no
 module of the package and none of the 24 other augmented DLLs imports anything that only the
-augmented ntdll or kernel32 exports. Running ExWrapper's setup again (as after any update that
-replaces those files; a step the user must take for now -- making it automatic is B18, open)
-augments the multiprocessor builds and keeps them as the originals; after
+augmented ntdll or kernel32 exports. ExWrapper's setup, run again (until 2026-12-31 a step for the user; now ExWrapper follows
+such a change by itself, B18), augments the multiprocessor builds and keeps them as the originals; after
 its restart FASTCALL 22 of 22 on two processors: each processor's calls through every entry with
 the thread pinned there (initial APIC IDs 0 and 1), four threads spread over both, the debugger
 stepping its child through SYSENTER and through `int 2Eh` on each processor (shared 1,994 /
@@ -2755,9 +2754,18 @@ DdEntry0 (NtGdiDxgGenericThunk, a Windows XP kernel service Windows 2000 does no
 have; no one imports it) and GdiDrawStream (what XP's visual-style engine draws
 with: ExUxTheme never loads a visual style).
 
-### B9. LSA policy extensions
-`advapi32`: LsaLookupNames2, LsaQueryForestTrustInformation,
-LsaSetForestTrustInformation, LsaIC* — depend on newer LSA RPC interfaces.
+### B9. LSA policy extensions -- LsaLookupNames2 DONE (ExAdvapi, 2026-12-31)
+`advapi32`: LsaQueryForestTrustInformation,
+LsaSetForestTrustInformation, LsaIC* — depend on newer LSA RPC interfaces (of domain controllers with
+Windows Server 2003 and later).
+- **LsaLookupNames2** (`exadvapi_lookupnames.c`), account names to whole SIDs, as Windows XP's client does it: it asks the
+  server of the policy handle with the newer procedure (LsarLookupNames3, 68) and, when the server does not know it, with the
+  older one (LsarLookupNames2, 58), and puts the SIDs together from the domains' SIDs and the relative identifiers. Windows 2000's LSA is such an
+  older server; a newer one on the network is asked as by Windows XP. LocalService and NetworkService are filled in as in
+  LsaLookupNames. The .NET Framework's `NTAccount.Translate` calls it on every Windows above 5.0, so every .NET program that
+  sees Windows XP needs it (B53). `test/acctnametest.c`: 74 checks, the same on Windows XP SP3;
+  `test/host/exadvapi_lookupnames_hosttest.py` with a scripted server. Over a cable: Windows 2000 asked a Windows XP SP3 with
+  procedure 68 and got its accounts' SIDs; Windows XP asked Windows 2000, got the fault C002002Eh, and went on with procedure 58.
 
 ### B10. C runtime formatted-I/O engine — PRINTF AND SCANF SIDES DONE
 The **printf** engine is now built and lives in `core/exformat.c`
@@ -3210,34 +3218,51 @@ RemoteLogoff -> WM_LOGONNOTIFY(8, EWX_FORCE) to winlogon's SAS window; with bWai
 timeout answers ERROR_GEN_FAILURE). Windows 2000's winlogon (5.0.2195.6997) handles that same
 request -- its WM_LOGONNOTIFY case 8 is XP's -- so the function can be built on it.
 
-### B18. After a change of the computer type, the augmentation must follow by itself -- OPEN (a later stage)
-**Today.** Switching the computer type in Device Manager -- "ACPI Uniprocessor PC" to "ACPI
+### B18. After a change of the computer type, the augmentation follows by itself -- DONE (ExSetup's co-installer, setup's /follow, ExSvcHost), 2026-12-31
+**What was.** Switching the computer type in Device Manager -- "ACPI Uniprocessor PC" to "ACPI
 Multiprocessor PC" for a second processor, or any other pair (Standard PC, MPS Uniprocessor /
 Multiprocessor PC, Advanced Configuration and Power Interface (ACPI) PC) -- makes hal.inf copy
 Windows' builds of `ntdll.dll`, `kernel32.dll`, `winsrv.dll` and `win32k.sys` for that type over
-the augmented ones (A10, "Several processors"). Windows keeps working, ExWrapper's other modules
-keep loading, but the Windows XP functions that live in the augmented ntdll, kernel32 and winsrv
-are gone until the user restarts and **runs ExWrapper's setup again**, which augments the new
-builds and keeps them as the originals (README: "Several processors"). The uninstaller already
-handles the switch (a file Windows put in system32 since the install stays, whatever its
-version). Running setup by hand is a step a user can miss: a program that needs those functions
-then fails to start with no hint why.
+the augmented ones (A10, "Several processors"). Windows went on working, but the Windows XP
+functions in those three were gone until the user ran ExWrapper's setup again, and nothing said so.
 
-**Wanted: no step for the user.** The augmentation should follow the switch within the same
-restart. Directions to weigh, all on Windows 2000's own mechanisms (no patch of hal.inf or of any
-Windows file):
-- *A class co-installer for the Computer device class* (`{4D36E966-E325-11CE-BFC1-08002BE10318}`,
-  registered under `HKLM\SYSTEM\CurrentControlSet\Control\CoDeviceInstallers`): setupapi calls it
-  around DIF_INSTALLDEVICE for the HAL change, after hal.inf's copy queue has put the new builds in
-  place. Its post-processing would augment those builds from the recipe (the setup's own engine,
-  `exaugment.c`), keep them as the new originals in the backups folder and in WFP's cache, and
-  stage the augmented files for the restart the HAL change asks for anyway.
-- *A check at every start* (ExNtos.sys's early setup turn, or a service): finding Windows' own
-  ntdll / kernel32 / winsrv where the install left augmentations, augment them and replace them
-  at the next restart -- simpler, but it needs a second restart, so only as a safety net under the
-  co-installer (it also catches a file a hotfix replaced).
-- The reverse switch, a hotfix that replaces the same files, and a HAL change made without
-  Device Manager (boot.ini /KERNEL= /HAL=) must leave a machine that starts in every case.
+**Now nobody has to do anything.** Two ways lead to the same routine:
+- *In Device Manager.* Setup registers a co-installer for the device class Computer
+  (`{4D36E966-E325-11CE-BFC1-08002BE10318}` under `HKLM\SYSTEM\CurrentControlSet\Control\
+  CoDeviceInstallers`: "ExSetup.dll,ExSetupComputerTypeCoInstaller"; `exsetup_computertype.c`), as Windows
+  has its own for disks and ports. Windows' device installer calls it around every step. In the wizard of
+  Device Manager the files are in system32 after DIF_INSTALLDEVICEFILES; the co-installer waits for the end of
+  DIF_INSTALLDEVICE, then runs `ExWrapperSetup.exe /follow` from ExWrapper's folder. The wizard's last page
+  comes some seconds later and asks for a restart, as always; there is no window of ExWrapper's.
+- *At every start of Windows* the service ExSvcHost (`exsvchost_systemdlls.c`), one minute after everything else, compares
+  size and head (4096 bytes: checksum, sizes, sections) of each augmented DLL in system32 with setup's copy of it, some
+  thirty small reads. When one is another file, it runs `ExWrapperSetup.exe /follow /tell`: that is
+  for a hotfix that brings a newer kernel32.dll, and for a computer type that was changed in another way. Then the user
+  gets a message, in the language of Windows: Windows has replaced some of its system files, ExWrapper has extended the
+  new ones as well, please restart.
+
+**`/follow`** (`exwrapsetup.c`, Section 10r) is setup's own augmentation with the recipe that the install has kept
+(`sysaug\sysdlls.recipe`). A DLL that is still the augmented one is not touched. Of the others, the file Windows has put there
+is augmented, kept as the original for the uninstall, listed in the computer's catalog, put into Windows File
+Protection's cache, and moved into place at the restart. Nothing else of the installation is changed; without Windows File
+Protection's trust nothing is. The exit codes are Windows Installer's: 0 nothing to do, 3010 a restart is due, 1 it did not work.
+A file that somebody puts back again and again is followed three times and then left alone ("Followed.<file>" beside setup's record:
+the file's fingerprint and how often). Two setups never run at the same time (a mutex for all sessions). While Windows itself
+is being set up, the co-installer keeps out.
+
+**Found on the way.** Windows' copy queue renames a DLL that is in use to `OLD<number>.tmp` and deletes it at the restart.
+Setup's search for free addresses took such files for DLLs that stay: winsrv.dll was moved away from its own former self. Files
+that the restart deletes do not count any more.
+
+**Tested** on a machine with Office 2010 and the package of the day before, two processors, uniprocessor Windows: the upgrade;
+"ACPI Multiprocessor PC" in Device Manager with the mouse -- setup's log names the three files, the wizard's restart, two processors;
+FASTCALL 22 of 22, PROCFEAT 6, XPNTD3 26, XPK32 161, XPNAMES 185, PKGVER 296 of 296; all 1499 protected files accepted
+(FILETRST 109); the kept originals are Windows' multiprocessor builds (five LOCK prefixes in kernel32.dll, seven in ntdll.dll). Windows' own
+kernel32.dll put into system32 and its cache from outside: OneNote's icon could not start ("The procedure entry point
+IsWow64Process could not be located"), one minute after the start the file had been followed, the message came, and after the restart
+OneNote was back.  The way back, "ACPI Uniprocessor PC" from the list of all computers: hal.inf replaces only
+the kernels then, there is nothing to follow, and the tests pass on one processor. An upgrade of ExWrapper after the change;
+the uninstall after all of it: Windows' own files in system32 and in its cache, the co-installer and every key of ExWrapper's gone.
 
 ---
 
@@ -3945,8 +3970,8 @@ Foundation" performance counter category was never registered. WF_3.0_x86.msi re
 EXE custom action (InstallPerfCounters, type 1634: `PerformanceCounterInstaller.exe install`), and its log said why it
 had not run: "SaferComputeTokenFromLevel failed with last error = 1", then "Info 1721 ... A program required for this
 install to complete could not be run" (type 1634 continues on failure, so the product still installed).
-* **Windows Installer 4.5 starts every EXE custom action with a token from Safer.** msiexec runs as Windows XP SP3
-  (ExCompatCfg's `msiexec.exe xpsp3`, Section 10 of the installer), so msi.dll (4.5, read with capstone) takes its
+* **Windows Installer 4.5 starts every EXE custom action with a token from Safer.** msiexec ran as Windows XP SP3 then
+  (ExCompatCfg's `msiexec.exe xpsp3`; since B53 only for who still has that entry), so msi.dll (4.5, read with capstone) takes its
   Windows XP path: SaferCreateLevel(SAFER_SCOPEID_MACHINE, SAFER_LEVELID_FULLYTRUSTED, SAFER_LEVEL_OPEN),
   SaferComputeTokenFromLevel(level, token, &new, SAFER_TOKEN_MAKE_INERT), CreateProcessAsUser with the new token. It
   looks the function up by name; Windows 2000's advapi32 has none, so every EXE custom action -- immediate,
@@ -5421,16 +5446,77 @@ installed, and what of it. So an entry for msiexec.exe said nothing any more. Of
 (recognised by the name in its export directory, like the Direct3D runtime) sees what the program sees. A program without an entry
 installs as Windows 2000 does, as before.
 
-**How to give Windows XP to such a package.** `msiexec.exe` gets an entry like the setup program (`ExCompatCfg /set msiexec.exe xpsp3`,
-`/relax msiexec.exe`, or "Remember it" in ExSpoofGui): the service installs, not the program that was started, and does not descend
-from it. It reads its entry when it starts, and stays for ten minutes after its last work; so the entry comes first, and when something
-has just been installed, a restart (or `net stop msiserver`) between.
+**How to give Windows XP to such a package.** Until 2026-12-31 `msiexec.exe` needed an entry like the setup program
+(`ExCompatCfg /set msiexec.exe xpsp3`): the service installs, not the program that was started, and does not descend
+from it. Now the packages follow the program by themselves (B53), and no entry is needed.
 
 **Tests.** `test/versiontest.c`, package-*: what a package reads in VersionNT, WindowsBuild and ServicePackLevel is what the
 program sees, 500 / 2195 / 4 without an entry and 501 / 2600 / 3 with one. `test/host/exversion_hosttest.py` (109908 checks) holds the module to
 it, and its neighbours in the system directory to the version that runs. The .NET Framework 3.0 ends with 0 again. Office 2010 uses the
 same engine, so all of it once more, with an entry for msiexec.exe and without: the installation on a new Windows 2000 (0), fourteen components
 taken away (3010: a restart is due), added again (0), the whole repaired (3010).
+
+### B53. Windows XP for a setup program was not enough, its packages needed an entry for msiexec.exe -- DONE: Windows Installer follows the program (ExMsi, `test/packageversiontest.c`), 2026-12-31
+
+**What a user had to know.** He gave a setup Windows XP in ExSpoofGui; the setup handed its packages to Windows Installer, whose service
+saw Windows 2000, and they refused (1603). So `msiexec.exe` needed Windows XP, too (B52) -- by hand, before the service had started, and
+then every package of every other program was told Windows XP, those made for Windows 2000 as well. Setup had even done so by itself.
+Choosing the program has to be enough.
+
+**Whom a package belongs to** (msi.dll 4.5, read with Microsoft's symbols). `MsiInstallProduct` or `msiexec /i` ends in a local call of the service
+(IMsiServer::DoInstall), which runs the engine in a new thread (MainEngineThread). The thread that answers the call knows the caller's
+process (ExRpcrt4), and that process' environment block says which Windows it sees, whoever put it there: ExCompat for a remembered
+program or a compatibility layer, ExSpoof for one run once. ExMsi stands in for CreateThread in msi.dll, so every thread of an installation
+knows whom it works for, and two installations never mix (`exmsi_following.c`).
+
+**How a package is told.** The way Windows XP mends a package: the engine asks the database of application compatibility (SDBAPIU.DLL)
+about each package, and applies a transform it finds there. ExMsi answers with one more entry, whose transform sets VersionNT, WindowsBuild and
+ServicePackLevel at the beginning of each sequence (`exmsi_compatibility.c`, `exmsi_transform.c`). The engine itself goes on seeing Windows
+2000, Windows' own database is asked as before. What the installation starts -- custom action servers, EXE custom actions, setups within the
+setup -- gets the version as a compatibility layer in its environment (`exmsi_process.c`), as programs hand it on since B45.
+
+**A product keeps its Windows.** Repaired, changed or removed by somebody else -- Add/Remove Programs, Windows Explorer for a shortcut whose
+program is missing --, a package is told what it was told at its installation: `HKLM\SOFTWARE\ExWrapper\PackageVersions`, "{product code}" =
+"5.1.2600.3". Else a package with a strict condition could not even be removed. A program that sees another Windows has the last word. An older
+version that is removed by an upgrade is told its own Windows. The note of a product that is gone counts for nothing; a package that restarts
+Windows in the middle (ForceReboot) is recognised by the command with which Windows Installer goes on.
+
+**Nobody has chosen, and the package refuses.** A package for Windows XP that is opened in Windows Explorer is asked beforehand: its launch conditions
+are evaluated for the Windows that runs and, when one of them is false, for those ExSpoofGui offers, from Windows 2000 to Windows 7; the first that none of
+them refuses is told (`exmsi_analysis.c`). Properties that nobody can know yet, like the result of a search, are "unknown", and unknown spreads as in
+logic (`exmsi_condition.c`): only what is false whatever they will be counts. The evaluator is a transcript of Windows Installer's rules (CMsiParser::Lex
+and ::Evaluate) -- 64-bit numbers, a text in quotation marks never a number, texts compared by lstrcmpW -- and says the same as
+`MsiEvaluateCondition` about 20094 conditions.
+
+**ExSpoof and ExSpoofGui take a package, too**: `ExSpoof.exe setup.msi`, or a `.msi` in the window, which shows what Windows the package asks for. `msiexec.exe` then
+installs it for the Windows that was chosen.
+
+**Where.** ExKernel starts ExMsi's part in every program that loads msi.dll (`exkernel_moduleparts.c`): the service, msiexec.exe, setup programs, Add/Remove
+Programs -- which runs the dialogs of "Change" in its own process. Four imports of msi.dll are redirected in memory, its file is not
+touched. Setup takes back the entry `msiexec.exe` = 5.1.2600.3 it used to make; an entry with another version is somebody's choice and stays.
+
+**What .NET programs in such an installation need.** The .NET Framework 3.0 stopped with 1603 at first: ServiceModelReg.exe, an EXE custom action, saw Windows XP now
+like its package, and called LsaLookupNames2, which only Windows XP has (B9). All assemblies of the .NET Framework were then searched for functions that
+Windows XP SP3 exports and Windows 2000 with ExWrapper does not. One more was within reach of ordinary programs: CoInternetIsFeatureZoneElevationEnabled of urlmon.dll,
+which Windows Presentation Foundation asks before a page in the browser follows a link (ExUrlmon, `exurlmon_feature.c`,
+`exurlmon_zonequestion.c`; 4368 cases beside Windows XP SP3's urlmon.dll in one emulator, the question to the user included).
+What is left concerns domain controllers and directory servers (System.DirectoryServices: LsaQueryForestTrustInformation,
+LsaSetForestTrustInformation, DsGetDcOpenW, DsGetDcNextW, DsGetDcCloseW, ldap_start_tls_sW, ldap_stop_tls_s), COM+
+(System.Transactions: CoGetDefaultContext; System.ServiceModel: CoCreateActivity) and the security log
+(System.ServiceModel: authz.dll's AuthzRegisterSecurityEventSource, AuthzReportSecurityEventFromParams, AuthzUnregisterSecurityEventSource) -- OPEN;
+and Message Queuing, a component of Windows of its own.
+
+**Known limits.** The DLL custom actions of an older version that an upgrade removes run in the upgrade's custom action server and see its Windows (what the
+package is told is right). A setup program that is a COM server (InstallShield's IDriver.exe) is started by Windows' own service and does not
+descend from the setup, on Windows XP as well; its packages are recognised by their conditions. A package that asks for Windows XP
+in a DLL of its own, not in a condition, is told Windows 2000 unless Windows XP is chosen for it.
+
+**Tested.** `test/packageversiontest.c` (PKGVER, 296 checks) with seven packages made for this: installed, repaired, changed with dialogs in msiexec.exe and in the
+program itself, upgraded, removed; by programs with a layer, a remembered one, ExSpoof.exe, two at the same time, and by nobody in particular; a
+package that restarts Windows in the middle (9 checks). The same on two processors. On the build host `exmsi_transform_hosttest.py` (978), `exmsi_condition_hosttest.py`
+(192). Real setups on machines that had got nothing but ExWrapper, with Windows XP for the setup program alone
+(ExSpoof.exe): the .NET Framework 2.0 SP1 (that one without) and 3.0, both 0; Office 2010 Professional Plus, 0 after twelve minutes,
+each of its 18 packages noted as 5.1.2600.3.
 
 ## C. Implementable, but data- or UI-heavy (scheduled after the pure functions)
 
@@ -6269,7 +6355,8 @@ Framework 3.0 SP1 is installed so that the .NET 3.5 package agrees to run -- is 
   **setupapi's Windows XP names** (below); with them and the catalog removal (B23) the WIC package installs (exit
   0, run of 2026-12-22).
 - **.NET Framework 3.0: installs (run of 2026-12-22, with the kernel image's version presentation below; again on
-  2026-12-30 on a machine without Office, where `msiexec.exe` needs an entry of its own: B52).**
+  2026-12-30 on a machine without Office, with an entry for `msiexec.exe`: B52; and on 2026-12-31 with nothing but
+  ExSpoof for its setup program: B53).**
   `dotnetfx3.exe /q /norestart` through ExSpoof exits 0: RGB Rast, MSXML 6, WIC and the XPS pack (now its Windows XP
   payload: "FileVersion of ...\ntoskrnl.exe is Greater or Equal To 5.1.0.0", prntvpt.dll, PrintFilterPipelineSvc.exe and
   FilterPipelinePrintProc.dll copied, `regsvr32 prntvpt.dll` 0), then Windows Communication Foundation, Windows

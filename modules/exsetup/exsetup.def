@@ -6,7 +6,8 @@
 ; Windows XP only renamed -- pSetupStringTable*, pSetupMalloc, pSetupFree,
 ; pSetupGetFileTitle, ... -- are second names of Windows 2000's own setupapi
 ; functions, exported by setupapi itself: tools/augment_sysrepl_office.py,
-; SYNONYMS.) Each name maps to its ExSetup-prefixed implementation.
+; SYNONYMS.) Each name maps to its ExSetup-prefixed implementation. The last
+; one is no function of setupapi's: Windows calls it by its name.
 ;============================================================================
 LIBRARY ExSetup.dll
 EXPORTS
@@ -35,3 +36,6 @@ EXPORTS
     ;     Kaspersky Anti-Virus 2019's driver installer) ---
     SetupInstallFromInfSectionW=ExSetupSetupInstallFromInfSectionW
     SetupInstallFromInfSectionA=ExSetupSetupInstallFromInfSectionA
+    ; --- a co-installer of the device class Computer (exsetup_computertype.c):
+    ;     ExWrapper follows a change of the computer type in Device Manager ---
+    ExSetupComputerTypeCoInstaller

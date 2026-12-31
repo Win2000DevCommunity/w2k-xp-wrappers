@@ -95,11 +95,11 @@
  *       Establish a clean default: unregister the resident AND clear every
  *       saved entry. Run this before an install to start from a known state.
  *
- * A typical Office install sequence:
+ * A typical Office install sequence (Windows Installer needs no entry: it tells
+ * each package the Windows its program sees, modules/exmsi):
  *     ExCompatCfg /baseline
  *     ExCompatCfg /set setup.exe   xpsp3
  *     ExCompatCfg /set setupe.exe  xpsp3
- *     ExCompatCfg /set msiexec.exe xpsp3
  *     ExCompatCfg /set ose.exe     xpsp3
  *     ExCompatCfg /enable
  *     ... run setup from the hard disk ...

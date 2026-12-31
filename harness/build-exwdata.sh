@@ -339,6 +339,10 @@
 #                      (immediate, deferred, LocalSystem: each started with a
 #                      token from SaferComputeTokenFromLevel); its three
 #                      packages beside it
+#   PKGVER.EXE         on-target test of Windows Installer following the program:
+#   PKG*.MSI           a package is told the Windows its program sees (ExMsi),
+#                      installed, repaired, changed, upgraded and removed; its
+#                      packages beside it (test/packageversion/build_packages.py)
 #   PRNDRV.EXE         on-target test of Windows XP SP2's AddPrinterDriverEx flag
 #                      APD_COPY_FROM_DIRECTORY (winspool -> ExSpool): an
 #                      installed driver's files installed from their own folder
@@ -703,6 +707,12 @@ MSI_UI_TEST_PACKAGE2="$REPO_DIR/build/msiui2.msi"
 [ -f "$MSI_UI_TEST_PACKAGE2" ] || fail "missing $MSI_UI_TEST_PACKAGE2 (run build/build.sh)"
 MSI_UI_TEST_PACKAGE3="$REPO_DIR/build/msiui3.msi"
 [ -f "$MSI_UI_TEST_PACKAGE3" ] || fail "missing $MSI_UI_TEST_PACKAGE3 (run build/build.sh)"
+PACKAGE_VERSION_TEST_BINARY="$REPO_DIR/build/packageversiontest.exe"
+[ -f "$PACKAGE_VERSION_TEST_BINARY" ] || fail "missing $PACKAGE_VERSION_TEST_BINARY (run build/build.sh)"
+PACKAGE_VERSION_TEST_PACKAGES="pkgany pkgxp pkgnew pkgask pkgold pkgx64 pkgrst"
+for package in $PACKAGE_VERSION_TEST_PACKAGES; do
+    [ -f "$REPO_DIR/build/$package.msi" ] || fail "missing $REPO_DIR/build/$package.msi (run build/build.sh)"
+done
 PRINT_DRIVER_TEST_BINARY="$REPO_DIR/build/printdrivertest.exe"
 [ -f "$PRINT_DRIVER_TEST_BINARY" ] || fail "missing $PRINT_DRIVER_TEST_BINARY (run build/build.sh)"
 SSE2_MATH_TEST_BINARY="$REPO_DIR/build/sse2mathtest.exe"
@@ -947,6 +957,10 @@ mcopy -o -i "$FAT_TARGET" "$MSI_UI_TEST_BINARY"              "::/MSIUI.EXE"
 mcopy -o -i "$FAT_TARGET" "$MSI_UI_TEST_PACKAGE1"            "::/MSIUI1.MSI"
 mcopy -o -i "$FAT_TARGET" "$MSI_UI_TEST_PACKAGE2"            "::/MSIUI2.MSI"
 mcopy -o -i "$FAT_TARGET" "$MSI_UI_TEST_PACKAGE3"            "::/MSIUI3.MSI"
+mcopy -o -i "$FAT_TARGET" "$PACKAGE_VERSION_TEST_BINARY"     "::/PKGVER.EXE"
+for package in $PACKAGE_VERSION_TEST_PACKAGES; do
+    mcopy -o -i "$FAT_TARGET" "$REPO_DIR/build/$package.msi" "::/$(echo "$package" | tr a-z A-Z).MSI"
+done
 mcopy -o -i "$FAT_TARGET" "$PRINT_DRIVER_TEST_BINARY"        "::/PRNDRV.EXE"
 mcopy -o -i "$FAT_TARGET" "$SSE2_MATH_TEST_BINARY"           "::/SSE2MATH.EXE"
 mcopy -o -i "$FAT_TARGET" "$ACCOUNT_NAME_TEST_BINARY"        "::/ACCTNAME.EXE"

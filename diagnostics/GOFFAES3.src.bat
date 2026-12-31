@@ -517,6 +517,11 @@ rem     LocalSystem, each started with a token from SaferComputeTokenFromLevel
 rem     (MSIUI3.MSI); Windows Installer's verbose log goes to MSIUI.LOG
 if exist %SRC%\MSIUI.EXE %SRC%\MSIUI.EXE
 if exist %SRC%\MSIUI.EXE echo GAES3-MSIUI-RC=%errorlevel% >COM1
+rem     Windows Installer follows the program (ExMsi): packages are told the
+rem     Windows their program sees, whoever installs, repairs, changes, upgrades
+rem     or removes them; a package for Windows XP is recognised by itself
+if exist %SRC%\PKGVER.EXE %SRC%\PKGVER.EXE
+if exist %SRC%\PKGVER.EXE echo GAES3-PKGVER-RC=%errorlevel% >COM1
 rem     winspool's Windows XP SP2 APD_COPY_FROM_DIRECTORY (-> ExSpool): the files
 rem     of Windows' own "Generic / Text Only" driver (installed first from
 rem     ntprint.inf) installed under a test name from a folder of their own

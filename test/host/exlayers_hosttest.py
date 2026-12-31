@@ -23,6 +23,8 @@ SeiLayersCheck) and kernel32.dll (BaseCheckAppcompatCache):
     depth, the Windows directory directly), on Windows directories of any
     name and drive, and the system directory's cmd.exe, which keeps the
     variable;
+  * ExWrapper's own rule for the system directory's msiexec.exe, which gets,
+    sees and passes on a layer like a setup program;
   * finding the variable in a Unicode or ANSI environment block -- never
     reading past the block (AddressSanitizer) -- including double-byte code
     page text in other entries.
@@ -191,6 +193,11 @@ def main():
         (windows_program, "#WIN2000", None,            "apply=1 write=1 remove=0 layer=WIN2000"),   # '#': applies
         ("C:\\WINNT\\LAYERDIR\\LAYERSUB.EXE", "WIN2000", None, "apply=1 write=1 remove=0 layer=WIN2000"),
     ]
+    # Windows Installer's program is part of the setup that started it: like
+    # `program`, with an inherited layer and with a saved one.
+    windows_installer = "C:\\WINNT\\system32\\msiexec.exe"
+    decisions += [(windows_installer, inherited, saved, expected)
+                  for path, inherited, saved, expected in decisions if path == program]
     for path, inherited, saved, expected in decisions:
         answer = decide(path, inherited, saved)
         check(answer == expected, "decide %r inherited=%r saved=%r" % (path, inherited, saved),
@@ -208,6 +215,17 @@ def main():
         for system_dir in ("C:\\WINNT\\system32", "C:\\WINNT\\system32\\"):
             answer = command_processor(path, system_dir)
             check(answer == expected, "cmd %r (%s)" % (path, system_dir), "got %r expected %r" % (answer, expected))
+
+    for path, expected in [("C:\\WINNT\\system32\\msiexec.exe", "1"), ("c:\\winnt\\SYSTEM32\\MsiExec.EXE", "1"),
+                           ("C:\\WINNT\\system32\\msiexec.exe.bak", "0"), ("C:\\WINNT\\msiexec.exe", "0"),
+                           ("C:\\WINNT\\system32\\dllcache\\msiexec.exe", "0"), ("E:\\setup\\msiexec.exe", "0"),
+                           ("C:\\WINNT\\system32\\msiexe", "0"), ("C:\\WINNT\\system32\\", "0"), ("C:\\WINNT", "0")]:
+        for system_dir in ("C:\\WINNT\\system32", "C:\\WINNT\\system32\\"):
+            answer = driver.call("installer", wide(path), wide(system_dir))
+            check(answer == expected, "installer %r (%s)" % (path, system_dir), "got %r expected %r" % (answer, expected))
+    check(driver.call("installer", wide(windows_installer), "-") == "0", "installer: unknown system directory")
+    check(decide("D:\\Fenster\\System32\\MSIEXEC.EXE", "WINXPSP3", None, "D:\\Fenster\\system32", "D:\\Fenster")
+          == "apply=1 write=1 remove=0 layer=WINXPSP3", "decide: msiexec.exe in another Windows folder")
 
     # ---- the variable in an environment block --------------------------------
     def find_env(entries, unicode=True, limit=None, capacity=261, terminate=True):
@@ -277,6 +295,44 @@ def main():
     check(not removed, "removeenv: no block end within the limit -> unchanged")
     removed, after = remove_env([], terminate=True)
     check(not removed, "removeenv: empty block")
+
+    # ---- a copy of a Unicode block with the variable set ---------------------
+    def set_env(entries, value, capacity=None, limit=None, terminate=True):
+        """(the characters it needs, the copy's bytes); as much room as it needs when no capacity is given."""
+        data = b"".join(e.encode("utf-16-le") + b"\0\0" for e in entries) + (b"\0\0" if terminate else b"")
+        if limit is None:
+            limit = len(data) // 2
+        call = lambda room: driver.call("setenv", data.hex() if data else "-", str(limit), wide(value), str(room))  # noqa: E731
+        if capacity is None:
+            capacity = int(call(0).split(" ")[0].split("=")[1])
+        needed, copy = call(capacity).split(" ")
+        copy = copy.split("=", 1)[1]
+        return int(needed.split("=")[1]), b"" if copy == "-" else bytes.fromhex(copy)
+
+    layer = "__COMPAT_LAYER=WINXPSP3"
+    set_cases = [
+        (["ALLUSERSPROFILE=C:\\D", "windir=C:\\WINNT"], ["ALLUSERSPROFILE=C:\\D", "windir=C:\\WINNT", layer],
+         "behind the letters, which the underscore follows"),
+        (["=C:=C:\\", "=ExitCode=00000001", "A=1"], ["=C:=C:\\", "=ExitCode=00000001", "A=1", layer],
+         "the entries that start with '=' stay in front"),
+        (["A=1", "__A=1", "__D=2", "~X=3"], ["A=1", "__A=1", layer, "__D=2", "~X=3"], "in its place in the alphabet"),
+        (["A=1", "__compat_layer=WIN2000 ", "~X=3"], ["A=1", layer, "~X=3"], "in the place of one it has, any case"),
+        (["__COMPAT_LAYER=WIN2000", "A=1", "__COMPAT_LAYER=NT4SP5"], ["A=1", layer], "one of two"),
+        (["__COMPAT=1", "__COMPAT_LAYERS=2"], ["__COMPAT=1", layer, "__COMPAT_LAYERS=2"], "between a shorter and a longer name"),
+        (["PATH=C:\\テスト", "ÄÖ=1"], ["PATH=C:\\テスト", layer, "ÄÖ=1"], "with text beyond ASCII"),
+        ([], [layer], "in an empty block"),
+    ]
+    for entries, expected, what in set_cases:
+        needed, copy = set_env(entries, "WINXPSP3")
+        check(copy == unicode_block(expected) and needed * 2 == len(copy), "setenv: " + what, copy.hex())
+        # Too little room by one character: the same number, and nothing past the room (ASan watches).
+        check(set_env(entries, "WINXPSP3", capacity=needed - 1)[0] == needed, "setenv: %s, one character short" % what)
+        # What it writes is what the readers find.
+        check(find_env(copy.decode("utf-16-le").split("\0")[:-2] if entries else [layer]) == (True, "WINXPSP3"),
+              "setenv: %s, found again" % what)
+    check(set_env(["A=1"], "WINXPSP3", capacity=100, terminate=False)[0] == 0, "setenv: no block end within the limit")
+    check(set_env(["A=1", "B=2"], "WINXPSP3", capacity=100, limit=5)[0] == 0, "setenv: a limit inside the block")
+    check(driver.call("setenv", "-", "10", wide("WINXPSP3"), "10").startswith("needed=0 "), "setenv: no block at all")
 
     return report()
 

@@ -9,3 +9,6 @@ LIBRARY ExMsi.dll
 EXPORTS
     MsiSourceListEnumSourcesW=ExMsiSourceListEnumSourcesW
     MsiMessageBoxExW=ExMsiMessageBoxExW
+    ; For ExKernel, in every program that has loaded Windows 2000's msi.dll: a
+    ; package is told the Windows version its program sees (exmsi_private.h)
+    ExMsiEngineStartup

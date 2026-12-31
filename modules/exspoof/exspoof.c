@@ -53,6 +53,16 @@
  *   running Windows' own, ExSpoof removes the variable instead, so the target
  *   sees exactly the version it was given and nothing it inherited.
  *
+ *   The packages a program installs follow it as well: Windows Installer's
+ *   service, which installs them, tells each package the version that the
+ *   program sees that asked for it (modules/exmsi/exmsi_private.h).
+ *
+ * A PACKAGE INSTEAD OF A PROGRAM
+ *   A Windows Installer package (.msi) or patch (.msp) is no program; opening
+ *   one starts Windows Installer's with it. ExSpoof does the same: the target
+ *   is then the system directory's msiexec.exe with the option /i or /p, the
+ *   file, and whatever follows it on the command line.
+ *
  * SIDE-BY-SIDE FOR THE TARGET
  *   A process every other program creates gets Windows XP's Side-by-Side at
  *   creation from ExKernel (modules/exkernel/exsxs_loader.c): the assemblies
@@ -83,12 +93,15 @@
  *     /platform:ID               platform id (2 == Win32/NT) (default 2)
  *     /quiet                     suppress ExSpoof's own diagnostics
  *   Everything from the first non-option token onward is the command line of
- *   the program to launch, passed through untouched. ExSpoof's diagnostics go
+ *   the program to launch, passed through untouched (or, for a package, given
+ *   to msiexec.exe). ExSpoof's diagnostics go
  *   to stderr (unless /quiet) and always to ExSpoof.log in the user's
  *   temporary folder (%TEMP%), which each launch rewrites.
  *
  *   Example (drive the Office 2010 installer as Windows XP SP3):
  *     ExSpoof E:\OFF\setup.exe /config C:\OIC.XML
+ *   and a package by itself, with a log:
+ *     ExSpoof "D:\Reader\Reader.msi" /l*v C:\READER.LOG
  *
  * This program is a thin, self-contained launcher: it needs no import library
  * beyond kernel32 and resolves ntdll!NtQueryInformationProcess at run time, so
@@ -348,6 +361,43 @@ static WCHAR *ExsSkipSpaces(WCHAR *cursor)
 }
 
 /*
+ * The option Windows Installer's program takes the target with, when the
+ * target (the first token of `commandLine`) is a package or a patch; NULL for
+ * a program. Windows decides by the file name's extension, too.
+ */
+static const char *ExsInstallerOption(WCHAR *commandLine)
+{
+    static const struct { const char *extension, *option; } kFiles[] = { { ".msi", "/i" }, { ".msp", "/p" } };
+    WCHAR *end = ExsSkipToken(commandLine);
+    ULONG  i;
+
+    if (end != commandLine && end[-1] == '"') end--;
+    for (i = 0; i < sizeof(kFiles) / sizeof(kFiles[0]); i++)
+        if (end - commandLine > 4 && ExsMatchPrefix(end - 4, kFiles[i].extension) == 4) return kFiles[i].option;
+    return NULL;
+}
+
+/*
+ * Write '"<system directory>\msiexec.exe" <option> ' to `text` and return the
+ * number of characters; 0 when it does not fit.
+ */
+static ULONG ExsInstallerCommand(const char *option, WCHAR *text, ULONG capacity)
+{
+    static const char kProgram[] = "\\msiexec.exe\" ";
+    WCHAR directory[EXS_SYSTEM_PATH_CAPACITY];
+    UINT  directoryLength = GetSystemDirectoryW(directory, EXS_SYSTEM_PATH_CAPACITY), i;
+    ULONG length = 0;
+
+    if (directoryLength == 0 || directoryLength + sizeof(kProgram) + 8 > capacity) return 0;
+    text[length++] = '"';
+    for (i = 0; i < directoryLength; i++) text[length++] = directory[i];
+    for (i = 0; kProgram[i] != '\0'; i++) text[length++] = (WCHAR)kProgram[i];
+    for (i = 0; option[i] != '\0'; i++) text[length++] = (WCHAR)option[i];
+    text[length++] = ' ';
+    return length;
+}
+
+/*
  * Parse one "/option" token at *cursor into the version structure. Returns TRUE
  * and advances *cursor past the token when it recognised an option; returns
  * FALSE (leaving *cursor unmoved) when the token is not an ExSpoof option, which
@@ -602,7 +652,8 @@ void start(void)
        path), so the target command line must live in writable memory of our own,
        not in the read-only tail of GetCommandLineW's buffer. */
     static WCHAR targetCommandLine[2048];
-    ULONG  targetLength;
+    const char *installerOption;
+    ULONG  targetLength, prefixLength = 0;
     EXS_STARTUPINFOW        startupInfo;
     EXS_PROCESS_INFORMATION processInfo;
     PROCESS_BASIC_INFORMATION basicInfo;
@@ -621,20 +672,24 @@ void start(void)
     cursor = ExsSkipToken(commandLine);         /* skip "ExSpoof.exe"           */
     while (ExsParseOption(&cursor, &version)) { /* consume leading /options     */ }
     cursor = ExsSkipSpaces(cursor);
-
-    targetLength = 0;
-    while (cursor[targetLength] != 0 && targetLength < 2047) {
-        targetCommandLine[targetLength] = cursor[targetLength];
-        targetLength++;
-    }
-    targetCommandLine[targetLength] = 0;
-
-    if (targetCommandLine[0] == 0) {
+    if (*cursor == 0) {
         ExsPrint("ExSpoof: no program specified.\r\n"
                  "Usage: ExSpoof [/osver:5.1.2600] [/sp:3] [/platform:2] [/quiet] "
-                 "<program> [args...]\r\n");
+                 "<program or .msi> [args...]\r\n");
         ExitProcess(2);
     }
+
+    installerOption = ExsInstallerOption(cursor);
+    if (installerOption != NULL) {
+        prefixLength = ExsInstallerCommand(installerOption, targetCommandLine, 2047);
+        ExsPrint("ExSpoof: a Windows Installer file -- msiexec.exe installs it.\r\n");
+    }
+    targetLength = 0;
+    while (cursor[targetLength] != 0 && prefixLength + targetLength < 2047) {
+        targetCommandLine[prefixLength + targetLength] = cursor[targetLength];
+        targetLength++;
+    }
+    targetCommandLine[prefixLength + targetLength] = 0;
 
     ExsPrint("ExSpoof: launching target as Windows ");
     ExsPrintUnsigned(version.majorVersion); ExsPrint(".");

@@ -14,7 +14,8 @@
   tool. Its own, added value is the *intelligence* -- it reads the program the
   user picked, works out which Windows it was built for, and pre-selects the
   right spoof so that, for a typical XP-era program, the user only has to press
-  "Go". The friendly-name <-> version-number table lives in the shared header
+  "Go". A Windows Installer package can be picked, too: it is asked for its
+  launch conditions (exspoofgui_package.c). The friendly-name <-> version-number table lives in the shared header
   exverpresets.h, so the GUI and ExCompatCfg can never disagree.
 
   Design notes honouring the project rules:
@@ -34,6 +35,7 @@
 #include "excore.h"          /* basic Win32 scalar/handle types, WINAPI, ...   */
 #include "exlang.h"          /* OS-language-aware UI strings (all W2K locales)  */
 #include "exverpresets.h"    /* the shared version-preset table                */
+#include "exspoofgui_package.h" /* which Windows a package asks for            */
 #include "resource.h"        /* dialog + control identifiers                   */
 
 /*---------------------------------------------------------------------------
@@ -97,6 +99,7 @@ typedef struct {
 #define WM_INITDIALOG        0x0110u
 #define WM_COMMAND           0x0111u
 #define WM_CLOSE             0x0010u
+#define WM_ANALYZE_PATH      0x8001u    /* the dialog's own (WM_APP + 1): look at the program in the path box */
 #define BN_CLICKED           0u
 #define EN_KILLFOCUS         0x0200u
 #define LBN_DBLCLK           2u
@@ -145,6 +148,7 @@ __declspec(dllimport) BOOL    WINAPI SetDlgItemTextW(HWND dlg, int id, LPCWSTR s
 __declspec(dllimport) BOOL    WINAPI SetWindowTextW(HWND wnd, LPCWSTR str);
 __declspec(dllimport) LRESULT WINAPI SendDlgItemMessageW(HWND dlg, int id, UINT msg, WPARAM wp, LPARAM lp);
 __declspec(dllimport) LRESULT WINAPI SendMessageW(HWND wnd, UINT msg, WPARAM wp, LPARAM lp);
+__declspec(dllimport) BOOL    WINAPI PostMessageW(HWND wnd, UINT msg, WPARAM wp, LPARAM lp);
 __declspec(dllimport) BOOL    WINAPI CheckDlgButton(HWND dlg, int id, UINT check);
 __declspec(dllimport) UINT    WINAPI IsDlgButtonChecked(HWND dlg, int id);
 __declspec(dllimport) BOOL    WINAPI CheckRadioButton(HWND dlg, int first, int last, int check);
@@ -399,59 +403,118 @@ static int PresetIndexByToken(const char *tok)
     return EX_VER_PRESET_DEFAULT;
 }
 
-/*
- * Re-run the analysis for whatever program is currently in the path box and
- * update the recommendation text + pre-select the matching preset/options.
- */
-static void RefreshAnalysis(HWND dlg)
+/* A package runs in Windows Installer's program, not in one of its own that
+   could be remembered -- and its product keeps the Windows it was installed
+   for by itself. So it is always "running it now". */
+static void OfferRemembering(HWND dlg, BOOL offer)
 {
-    WCHAR        path[600], msg[600];
-    PROGRAM_INFO info;
-    ULONG        pos = 0;
+    EnableWindow(GetDlgItem(dlg, IDC_RAD_SAVE), offer);
+    if (!offer) CheckRadioButton(dlg, IDC_RAD_RUN, IDC_RAD_SAVE, IDC_RAD_RUN);
+}
 
-    GetDlgItemTextW(dlg, IDC_EDIT_PATH, path, 600);
-    if (path[0] == 0) {
-        SetDlgItemTextW(dlg, IDC_TXT_ANALYSIS, ExLangGet(EX_STR_GUI_ANALYZE_PROMPT));
-        return;
-    }
-
-    AnalyzeProgram(path, &info);
-
-    if (!info.readable) {
-        SetDlgItemTextW(dlg, IDC_TXT_ANALYSIS, ExLangGet(EX_STR_GUI_A_UNREADABLE));
-        return;
-    }
-    if (!info.isI386) {
-        SetDlgItemTextW(dlg, IDC_TXT_ANALYSIS, ExLangGet(EX_STR_GUI_A_NOT_X86));
-        return;
-    }
+/*
+ * Say what a program or package needs, and choose it: `major`.`minor` is the
+ * Windows it was made for, `presetIndex` what to present to it, or -1 when it
+ * takes the Windows that runs.
+ */
+static void ShowNeeds(HWND dlg, unsigned major, unsigned minor, int presetIndex)
+{
+    WCHAR message[600];
+    ULONG position = 0;
 
     /* Neutral first line: the Windows name it was built for and the numeric
        version. Windows product names are the same in every locale, so this line
        needs no translation. */
-    WAppendAscii(msg, &pos, WindowsNameFor(info.subMajor, info.subMinor));
-    WAppendAscii(msg, &pos, " (");
-    WAppendUInt(msg, &pos, info.subMajor); msg[pos++] = '.';
-    WAppendUInt(msg, &pos, info.subMinor);
-    WAppendAscii(msg, &pos, ")\r\n");
+    WAppendAscii(message, &position, WindowsNameFor(major, minor));
+    WAppendAscii(message, &position, " (");
+    WAppendUInt(message, &position, major); message[position++] = '.';
+    WAppendUInt(message, &position, minor);
+    WAppendAscii(message, &position, ")\r\n");
 
-    if (info.subMajor * 100 + info.subMinor > 500) {
-        /* Needs a spoof: Windows 2000 is 5.0, this program wants newer. The
-           localized verdict ends with "...pretend to be ", then the preset's
-           (brand) name, which is the same in every language. */
-        int idx = ExVerRecommendIndex(info.subMajor, info.subMinor);
-        SelectPreset(dlg, idx);
+    if (presetIndex >= 0) {
+        /* The localized verdict ends with "...pretend to be ", then the
+           preset's (brand) name, which is the same in every language. */
+        SelectPreset(dlg, presetIndex);
         CheckDlgButton(dlg, IDC_CHK_RELAX, BST_CHECKED);
-        WAppend(msg, &pos, ExLangGet(EX_STR_GUI_A_NEEDS_SPOOF));
-        WAppendAscii(msg, &pos, kExVerPresets[idx].displayName);
-        msg[pos++] = '.'; msg[pos] = 0;
+        WAppend(message, &position, ExLangGet(EX_STR_GUI_A_NEEDS_SPOOF));
+        WAppendAscii(message, &position, kExVerPresets[presetIndex].displayName);
+        message[position++] = '.'; message[position] = 0;
     } else {
-        /* Native Windows 2000 (or older): no spoof needed. */
         SelectPreset(dlg, PresetIndexByToken("2000"));
         CheckDlgButton(dlg, IDC_CHK_RELAX, BST_UNCHECKED);
-        WAppend(msg, &pos, ExLangGet(EX_STR_GUI_A_NATIVE));
+        WAppend(message, &position, ExLangGet(EX_STR_GUI_A_NATIVE));
     }
-    SetDlgItemTextW(dlg, IDC_TXT_ANALYSIS, msg);
+    SetDlgItemTextW(dlg, IDC_TXT_ANALYSIS, message);
+}
+
+/* The same for a package, by its launch conditions. */
+static void RefreshPackageAnalysis(HWND dlg, const WCHAR *path)
+{
+    int presetIndex = -1;
+
+    switch (ExgAnalyzePackage(path, &presetIndex)) {
+    case ExgPackageUnreadable:
+        SetDlgItemTextW(dlg, IDC_TXT_ANALYSIS, ExLangGet(EX_STR_GUI_A_UNREADABLE));
+        break;
+    case ExgPackageForOtherProcessor:
+        SetDlgItemTextW(dlg, IDC_TXT_ANALYSIS, ExLangGet(EX_STR_GUI_A_NOT_X86));
+        break;
+    case ExgPackageTakesWindows2000:
+        ShowNeeds(dlg, 5, 0, -1);
+        break;
+    case ExgPackageAsksForNewer:
+        ShowNeeds(dlg, kExVerPresets[presetIndex].major, kExVerPresets[presetIndex].minor, presetIndex);
+        break;
+    }
+}
+
+/* The program that was looked at last. What the user has chosen for it since
+   then is not changed again until there is another one in the path box. */
+static WCHAR g_analyzedPath[600];
+static BOOL  g_isAnalyzed;
+
+/*
+ * Run the analysis for the program that is in the path box, unless it has been
+ * run for it, and update the recommendation text + pre-select the matching
+ * preset/options.
+ *
+ * Windows Installer dispatches window messages while it reads a package. So
+ * this must not run inside another message -- a click on "Go" that takes the
+ * focus from the path box would be lost: leaving the box posts WM_ANALYZE_PATH.
+ */
+static void RefreshAnalysis(HWND dlg)
+{
+    WCHAR        path[600];
+    PROGRAM_INFO info;
+    ULONG        i;
+
+    GetDlgItemTextW(dlg, IDC_EDIT_PATH, path, 600);
+    for (i = 0; path[i] != 0 && path[i] == g_analyzedPath[i]; i++) { }
+    if (g_isAnalyzed && path[i] == g_analyzedPath[i]) return;
+    for (i = 0; path[i] != 0; i++) g_analyzedPath[i] = path[i];
+    g_analyzedPath[i] = 0;
+    g_isAnalyzed = TRUE;
+
+    OfferRemembering(dlg, !ExgPathIsPackage(path));
+    if (path[0] == 0) {
+        SetDlgItemTextW(dlg, IDC_TXT_ANALYSIS, ExLangGet(EX_STR_GUI_ANALYZE_PROMPT));
+        return;
+    }
+    if (ExgPathIsPackage(path)) {
+        RefreshPackageAnalysis(dlg, path);
+        return;
+    }
+
+    AnalyzeProgram(path, &info);
+    if (!info.readable) {
+        SetDlgItemTextW(dlg, IDC_TXT_ANALYSIS, ExLangGet(EX_STR_GUI_A_UNREADABLE));
+    } else if (!info.isI386) {
+        SetDlgItemTextW(dlg, IDC_TXT_ANALYSIS, ExLangGet(EX_STR_GUI_A_NOT_X86));
+    } else {
+        /* Windows 2000 is 5.0; a program that wants a newer one needs a spoof. */
+        ShowNeeds(dlg, info.subMajor, info.subMinor,
+                  info.subMajor * 100 + info.subMinor > 500 ? ExVerRecommendIndex(info.subMajor, info.subMinor) : -1);
+    }
 }
 
 /*===========================================================================
@@ -613,12 +676,7 @@ static void ActionRemember(HWND dlg, const WCHAR *path, int presetIdx)
 
     RefreshState(dlg);
 
-    /* Remembering is what an installer that hands its second part to another
-       process needs: Adobe Creative Suite 4's disc Setup.exe has the Windows
-       Installer service start the copy it makes, so no environment of the
-       first program reaches the copy (as on Windows XP, where a compatibility
-       layer would not reach it either), but the copy's name is remembered.
-       So after remembering, offer to start the program right away. */
+    /* Who remembers a program mostly wants to use it: offer to start it. */
     {
         WCHAR question[600];
         ULONG pos = 0;
@@ -634,7 +692,9 @@ static void ActionRemember(HWND dlg, const WCHAR *path, int presetIdx)
 static void ActionGo(HWND dlg)
 {
     WCHAR path[600];
-    int   presetIdx = CurrentPresetIndex(dlg);
+    int   presetIdx;
+    RefreshAnalysis(dlg);                  /* of a path that was typed just now */
+    presetIdx = CurrentPresetIndex(dlg);
     GetDlgItemTextW(dlg, IDC_EDIT_PATH, path, 600);
     if (path[0] == 0) {
         MessageBoxW(dlg, ExLangGet(EX_STR_GUI_MSG_PICKFIRST), L"ExSpoof", MB_OK | MB_ICONWARNING);
@@ -677,7 +737,7 @@ static void ActionBrowse(HWND dlg)
     /* The common-dialog filter is a packed, double-NUL-terminated list of
        (label, pattern) pairs. Build it at run time from the localized labels so
        the picker is in the running Windows' language; the patterns stay literal. */
-    static const WCHAR kPatExe[] = { '*','.','e','x','e', 0 };
+    static const WCHAR kPatExe[] = { '*','.','e','x','e',';','*','.','m','s','i', 0 };
     static const WCHAR kPatAll[] = { '*','.','*', 0 };
     WCHAR          filter[256];
     WCHAR          file[600];
@@ -703,6 +763,7 @@ static void ActionBrowse(HWND dlg)
 
     if (GetOpenFileNameW(&ofn)) {
         SetDlgItemTextW(dlg, IDC_EDIT_PATH, file);
+        g_isAnalyzed = FALSE;              /* picked again: perhaps another disc */
         RefreshAnalysis(dlg);
     }
 }
@@ -776,7 +837,7 @@ static INT_PTR CALLBACK DlgProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         int  code = (int)((wp >> 16) & 0xFFFF);
         switch (id) {
         case IDC_BTN_BROWSE:  if (code == BN_CLICKED) ActionBrowse(dlg);  return TRUE;
-        case IDC_EDIT_PATH:   if (code == EN_KILLFOCUS) RefreshAnalysis(dlg); return TRUE;
+        case IDC_EDIT_PATH:   if (code == EN_KILLFOCUS) PostMessageW(dlg, WM_ANALYZE_PATH, 0, 0); return TRUE;
         case IDC_CHK_ENABLE:
             if (code == BN_CLICKED) {
                 static const WCHAR kEnable[]  = { '/','e','n','a','b','l','e', 0 };
@@ -792,6 +853,10 @@ static INT_PTR CALLBACK DlgProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         }
         return FALSE;
     }
+
+    case WM_ANALYZE_PATH:
+        RefreshAnalysis(dlg);
+        return TRUE;
 
     case WM_CLOSE:
         EndDialog(dlg, 0);

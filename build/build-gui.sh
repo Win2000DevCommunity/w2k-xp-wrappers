@@ -34,14 +34,17 @@ lld-link /machine:x86 /subsystem:console,5.00 /osversion:5.00 /entry:start /node
 python3 ../tools/fix_w2k_bss.py    ExSpoof.exe
 python3 ../tools/fix_forwarders.py ExSpoof.exe
 
-echo "== compile exspoofgui.c =="
+echo "== compile exspoofgui.c, exspoofgui_package.c =="
 clang $CFLAGS "$GUIDIR/exspoofgui.c" -o exspoofgui.obj
+# exspoofgui_package.c asks a Windows Installer package which Windows it is for
+# (test/packageversiontest.c, PKGVER.EXE, asks the same unit).
+clang $CFLAGS "$GUIDIR/exspoofgui_package.c" -o exspoofgui_package.obj
 
 echo "== compile dialog resources (llvm-rc) =="
 llvm-rc /I "$GUIDIR" /FO exspoofgui.res "$GUIDIR/exspoofgui.rc"
 
 echo "== link ExSpoofGui.exe =="
-lld-link $LDEXE exspoofgui.obj exspoofgui.res \
+lld-link $LDEXE exspoofgui.obj exspoofgui_package.obj exspoofgui.res \
          user32.lib comdlg32.lib kernel32.lib advapi32.lib /out:ExSpoofGui.exe
 
 echo "== apply Windows 2000 loader fix-ups =="

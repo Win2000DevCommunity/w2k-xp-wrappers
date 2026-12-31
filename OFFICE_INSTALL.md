@@ -335,6 +335,18 @@ in place, and why each matters:
 `cmd` fails with `ERROR_BAD_EXE_FORMAT (193)` because the launcher's own version gate rejects
 the 5.1 child, and ExCompat then never gets to touch it.
 
+**With ExWrapper installed by its setup, that is one step:** choose `<SRC>\OFF\setup.exe` in ExSpoofGui
+and press Go, or
+
+```bat
+"%ProgramFiles%\ExWrapper\ExSpoof.exe" <SRC>\OFF\setup.exe
+```
+
+Everything else is there: the entries for `ose.exe` and `osppsvc.exe`, the resident, and Windows
+Installer, which tells every package what setup.exe sees. Checked on 2026-12-31 on a new Windows 2000 with
+nothing but ExWrapper (with `/config OIC.XML`): 0, all 18 packages installed for Windows XP SP3. The
+block below is what a machine needs whose files were put there by hand, and does no harm on others.
+
 ```bat
 C:\EXCCFG.EXE /set setup.exe xpsp3     :: ExCompat will spoof setup.exe -> XP SP3
 C:\EXCCFG.EXE /relax setup.exe         :: relax setup's own loader gate (for its 5.1 children)
@@ -352,9 +364,10 @@ Since the layer-inheritance work (DEFERRED_LOWLEVEL.md B45) ExSpoof also hands W
 `WINXPSP3` layer down in the `__COMPAT_LAYER` variable setup inherits, as Windows XP hands
 down a compatibility mode: every program setup starts itself sees Windows XP SP3 as well, by
 Windows XP's rules -- the system directory's programs (msiexec, rundll32, mofcomp) excepted, as
-on XP. What the Windows Installer *service* runs for setup (the component MSIs' custom actions)
-does not descend from setup and keeps the entries above (`msiexec.exe`, `ose.exe`, osppsvc), as
-before; the `/set` + `/relax` block is still needed.
+on XP. What the Windows Installer *service* runs for setup (the component MSIs and their custom actions)
+does not descend from setup, but gets the same version since 2026-12-31: Windows Installer follows the program
+it works for (B53), and `msiexec.exe` needs no entry. `ose.exe` and osppsvc are services and keep theirs, which
+ExWrapper's setup makes itself (`/preset office2010`).
 
 > **GOTCHA — `ose.exe` (Office Source Engine) needs its OWN spoof entry.** Early in the install
 > (`Job::DoCacheWork`) setup starts `ose.exe` to cache the source to MSOCache. `ose.exe` is a

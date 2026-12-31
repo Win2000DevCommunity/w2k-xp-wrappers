@@ -12,7 +12,13 @@
     2. LookupAccountSidW / LookupAccountSidA -- S-1-5-19 and S-1-5-20 back to
        their names;
     3. LsaLookupNames / LsaLookupSids -- the LSA policy interface;
-    4. the RPC runtime's own use of it: a client that asks for mutual
+    4. LsaLookupNames2, which Windows XP added: whole SIDs (ExAdvapi's
+       exadvapi_lookupnames.c). For the system's own accounts of several kinds --
+       built-in groups, well-known groups, the computer's administrator, the
+       computer itself --, whose names the system gives in its language: each
+       name gives the SID it came from, alone and in one batch with an unknown
+       one; .NET programs that see Windows XP call it;
+    5. the RPC runtime's own use of it: a client that asks for mutual
        authentication of a local (ncalrpc) server names the server's account
        in RpcBindingSetAuthInfoEx, and the runtime turns that name into the
        SID the kernel must find in the server's token (LookupAccountNameW,
@@ -29,6 +35,10 @@
   spelling of "NT AUTHORITY" (the domain of S-1-5-18, which every Windows
   2000 language resolves), so the test holds on every language edition.
 
+      ACCTNAME.EXE /server \\COMPUTER NAME ...
+  only shows what LsaLookupNames2 says about names on another computer: with a
+  Windows XP there, Windows 2000 asks it with Windows XP's own procedure.
+
   One "ACCTNAME: PASS|FAIL|INFO <check> <value>" line per check (console and
   COM1) and "ACCTNAME: RESULT pass=<n> fail=<m>" at the end; the exit code is
   the number of failures.
@@ -42,6 +52,8 @@ __declspec(dllimport) HANDLE  WINAPI GetStdHandle(DWORD);
 __declspec(dllimport) VOID    WINAPI ExitProcess(UINT);
 __declspec(dllimport) VOID    WINAPI Sleep(DWORD);
 __declspec(dllimport) DWORD   WINAPI GetLastError(void);
+__declspec(dllimport) BOOL    WINAPI GetComputerNameW(LPWSTR, DWORD *);
+__declspec(dllimport) LPWSTR  WINAPI GetCommandLineW(void);
 __declspec(dllimport) VOID    WINAPI SetLastError(DWORD);
 __declspec(dllimport) HMODULE WINAPI LoadLibraryW(LPCWSTR);
 __declspec(dllimport) FARPROC WINAPI GetProcAddress(HMODULE, LPCSTR);
@@ -74,6 +86,7 @@ typedef struct { TEST_LSA_STRING Name; PVOID Sid; } TEST_LSA_TRUST_INFORMATION;
 typedef struct { ULONG Entries; TEST_LSA_TRUST_INFORMATION *Domains; } TEST_LSA_REFERENCED_DOMAIN_LIST;
 typedef struct { ULONG Use; ULONG RelativeId; LONG DomainIndex; } TEST_LSA_TRANSLATED_SID;
 typedef struct { ULONG Use; TEST_LSA_STRING Name; LONG DomainIndex; } TEST_LSA_TRANSLATED_NAME;
+typedef struct { ULONG Use; PVOID Sid; LONG DomainIndex; ULONG Flags; } TEST_LSA_TRANSLATED_SID2;
 typedef struct { ULONG Version, Capabilities, IdentityTracking, ImpersonationType; } TEST_RPC_SECURITY_QOS;
 
 typedef BOOL (WINAPI *PFN_LookupAccountNameW)(LPCWSTR, LPCWSTR, PVOID, DWORD *, LPWSTR, DWORD *, DWORD *);
@@ -83,6 +96,8 @@ typedef BOOL (WINAPI *PFN_LookupAccountSidA)(LPCSTR, PVOID, LPSTR, DWORD *, LPST
 typedef NTSTATUS (WINAPI *PFN_LsaOpenPolicy)(TEST_LSA_STRING *, TEST_LSA_OBJECT_ATTRIBUTES *, DWORD, HANDLE *);
 typedef NTSTATUS (WINAPI *PFN_LsaLookupNames)(HANDLE, ULONG, TEST_LSA_STRING *, TEST_LSA_REFERENCED_DOMAIN_LIST **,
                                               TEST_LSA_TRANSLATED_SID **);
+typedef NTSTATUS (WINAPI *PFN_LsaLookupNames2)(HANDLE, ULONG, ULONG, TEST_LSA_STRING *, TEST_LSA_REFERENCED_DOMAIN_LIST **,
+                                               TEST_LSA_TRANSLATED_SID2 **);
 typedef NTSTATUS (WINAPI *PFN_LsaLookupSids)(HANDLE, ULONG, PVOID *, TEST_LSA_REFERENCED_DOMAIN_LIST **,
                                              TEST_LSA_TRANSLATED_NAME **);
 typedef NTSTATUS (WINAPI *PFN_LsaFreeMemory)(PVOID);
@@ -101,6 +116,7 @@ static PFN_LookupAccountSidW  pLookupAccountSidW;
 static PFN_LookupAccountSidA  pLookupAccountSidA;
 static PFN_LsaOpenPolicy      pLsaOpenPolicy;
 static PFN_LsaLookupNames     pLsaLookupNames;
+static PFN_LsaLookupNames2    pLsaLookupNames2;
 static PFN_LsaLookupSids      pLsaLookupSids;
 static PFN_LsaFreeMemory      pLsaFreeMemory;
 static PFN_LsaClose           pLsaClose;
@@ -518,6 +534,215 @@ static void TestLsaMixedBatches(HANDLE policy)
     if (translatedNames != NULL) pLsaFreeMemory(translatedNames);
 }
 
+/*---------------------------------------------------------------------------
+  4. LsaLookupNames2.
+---------------------------------------------------------------------------*/
+#define STATUS_NONE_MAPPED_         ((NTSTATUS)0xC0000073L)
+#define STATUS_INVALID_PARAMETER_   ((NTSTATUS)0xC000000DL)
+#define STATUS_TOO_MANY_NAMES_      ((NTSTATUS)0xC00000CDL)
+#define ISOLATED_AS_LOCAL_          0x80000000UL      /* LSA_LOOKUP_ISOLATED_AS_LOCAL */
+#define ADMINISTRATOR_RID_          500UL
+#define SID_ROOM_                   68u
+#define KNOWN_ACCOUNTS_             10u
+
+typedef struct {
+    BYTE  Sid[SID_ROOM_];
+    DWORD Use;
+    WCHAR Name[160];                                  /* "DOMAIN\\name" */
+} KNOWN_ACCOUNT;
+static KNOWN_ACCOUNT g_known[KNOWN_ACCOUNTS_];
+static DWORD         g_knownCount;
+
+static BOOL SidsAreEqual(const BYTE *left, const BYTE *right)
+{
+    DWORD i, bytes;
+    if (left == NULL || right == NULL) return left == right;
+    bytes = 8 + 4u * left[1];
+    for (i = 0; i < bytes; i++) if (left[i] != right[i]) return FALSE;
+    return TRUE;
+}
+
+static void SetString(TEST_LSA_STRING *string, WCHAR *text)
+{
+    string->Buffer = text;
+    string->Length = (USHORT)(WideLength(text) * sizeof(WCHAR));
+    string->MaximumLength = (USHORT)(string->Length + sizeof(WCHAR));
+}
+
+/* One more account for the test, by its SID: the system says its name, its domain and what it is. */
+static void LearnAccount(const BYTE *sid)
+{
+    KNOWN_ACCOUNT *account = &g_known[g_knownCount];
+    WCHAR name[80], domain[80];
+    DWORD nameLength = 80, domainLength = 80, i, length = 0;
+
+    for (i = 0; i < 8 + 4u * sid[1]; i++) account->Sid[i] = sid[i];
+    if (!pLookupAccountSidW(NULL, account->Sid, name, &nameLength, domain, &domainLength, &account->Use)) return;
+    for (i = 0; domain[i] != 0; i++) account->Name[length++] = domain[i];
+    if (length != 0) account->Name[length++] = '\\';
+    for (i = 0; name[i] != 0; i++) account->Name[length++] = name[i];
+    account->Name[length] = 0;
+    g_knownCount++;
+}
+
+static void LearnAccounts(void)
+{
+    static const BYTE kSids[][16] = {
+        { 1, 1, 0, 0, 0, 0, 0, 1,  0, 0, 0, 0 },                       /* everyone */
+        { 1, 1, 0, 0, 0, 0, 0, 5, 18, 0, 0, 0 },                       /* the system */
+        { 1, 1, 0, 0, 0, 0, 0, 5, 19, 0, 0, 0 },                       /* LocalService */
+        { 1, 1, 0, 0, 0, 0, 0, 5, 20, 0, 0, 0 },                       /* NetworkService */
+        { 1, 1, 0, 0, 0, 0, 0, 5,  4, 0, 0, 0 },                       /* interactive */
+        { 1, 2, 0, 0, 0, 0, 0, 5, 32, 0, 0, 0, 0x20, 0x02, 0, 0 },     /* the administrators */
+        { 1, 2, 0, 0, 0, 0, 0, 5, 32, 0, 0, 0, 0x21, 0x02, 0, 0 }      /* the users */
+    };
+    KNOWN_ACCOUNT *computer;
+    BYTE  administrator[SID_ROOM_];
+    WCHAR domain[80];
+    DWORD sidLength = SID_ROOM_, domainLength = 80, computerLength = 80, i;
+
+    for (i = 0; i < sizeof(kSids) / sizeof(kSids[0]); i++) LearnAccount(kSids[i]);
+    computer = &g_known[g_knownCount];
+    if (!GetComputerNameW(computer->Name, &computerLength) ||
+        !pLookupAccountNameW(NULL, computer->Name, computer->Sid, &sidLength, domain, &domainLength, &computer->Use)) return;
+    g_knownCount++;
+    for (i = 0; i < 8 + 4u * computer->Sid[1]; i++) administrator[i] = computer->Sid[i];
+    *(DWORD *)(administrator + i) = ADMINISTRATOR_RID_;
+    administrator[1]++;
+    LearnAccount(administrator);
+}
+
+static void ShowLookup(const char *what, NTSTATUS status, ULONG count, const TEST_LSA_STRING *names,
+                       const TEST_LSA_REFERENCED_DOMAIN_LIST *domains, const TEST_LSA_TRANSLATED_SID2 *sids)
+{
+    ULONG i;
+    Emit(g_prefix); Emit("INFO "); Emit(what); Emit(" status="); EmitHex((DWORD)status);
+    Emit(" domains="); EmitUnsigned(domains != NULL ? domains->Entries : 0); Emit("\n");
+    for (i = 0; sids != NULL && i < count; i++) {
+        Emit(g_prefix); Emit("INFO "); Emit(what); Emit(" ["); EmitWide(names[i].Buffer); Emit("] use="); EmitUnsigned(sids[i].Use);
+        Emit(" sid="); if (sids[i].Sid != NULL) EmitSid((const BYTE *)sids[i].Sid); else Emit("none");
+        Emit(" index="); EmitHex((DWORD)sids[i].DomainIndex); Emit(" flags="); EmitUnsigned(sids[i].Flags); Emit("\n");
+    }
+}
+
+/* Is the SID that of its domain, or the domain's with one number more? */
+static BOOL BelongsToItsDomain(const TEST_LSA_TRANSLATED_SID2 *account, const TEST_LSA_REFERENCED_DOMAIN_LIST *domains)
+{
+    const BYTE *sid = (const BYTE *)account->Sid, *domain;
+    DWORD i;
+    if (domains == NULL || account->DomainIndex < 0 || (ULONG)account->DomainIndex >= domains->Entries) return FALSE;
+    domain = (const BYTE *)domains->Domains[account->DomainIndex].Sid;
+    if (domain == NULL || (sid[1] != domain[1] && sid[1] != domain[1] + 1)) return FALSE;
+    for (i = 2; i < 8 + 4u * domain[1]; i++) if (sid[i] != domain[i]) return FALSE;
+    return TRUE;
+}
+
+static void TestLookupNames2(HANDLE policy)
+{
+    static WCHAR unknown[] = L"ExNoSuchServiceAccount";
+    TEST_LSA_STRING names[KNOWN_ACCOUNTS_ + 1];
+    TEST_LSA_REFERENCED_DOMAIN_LIST *domains;
+    TEST_LSA_TRANSLATED_SID2 *sids;
+    TEST_LSA_TRANSLATED_SID  *olderSids;
+    NTSTATUS status, olderStatus;
+    DWORD i, flags;
+    BOOL  good;
+
+    LearnAccounts();
+    Check(g_knownCount == 9, "names2-accounts", NULL, g_knownCount);
+    for (i = 0; i < g_knownCount; i++) SetString(&names[i], g_known[i].Name);
+    SetString(&names[g_knownCount], unknown);
+
+    for (i = 0; i < g_knownCount; i++) {              /* each alone */
+        char subject[2] = { (char)('a' + i), 0 };
+        domains = NULL; sids = NULL;
+        flags = (i & 1) ? ISOLATED_AS_LOCAL_ : 0;
+        status = pLsaLookupNames2(policy, flags, 1, &names[i], &domains, &sids);
+        ShowLookup("names2", status, 1, &names[i], domains, sids);
+        Check(status == STATUS_SUCCESS_ && sids != NULL && sids[0].Use == g_known[i].Use && SidsAreEqual((const BYTE *)sids[0].Sid, g_known[i].Sid) &&
+              BelongsToItsDomain(&sids[0], domains) && sids[0].Flags == 0, "names2-one", subject, (DWORD)status);
+        if (domains != NULL) pLsaFreeMemory(domains);
+        if (sids != NULL) pLsaFreeMemory(sids);
+    }
+
+    domains = NULL; sids = NULL;                      /* all of them */
+    status = pLsaLookupNames2(policy, 0, g_knownCount, names, &domains, &sids);
+    good = status == STATUS_SUCCESS_ && sids != NULL;
+    for (i = 0; good && i < g_knownCount; i++)
+        good = sids[i].Use == g_known[i].Use && SidsAreEqual((const BYTE *)sids[i].Sid, g_known[i].Sid) && BelongsToItsDomain(&sids[i], domains);
+    Check(good, "names2-all", NULL, (DWORD)status);
+    if (domains != NULL) pLsaFreeMemory(domains);
+    if (sids != NULL) pLsaFreeMemory(sids);
+
+    domains = NULL; sids = NULL;                      /* and one that nobody knows */
+    status = pLsaLookupNames2(policy, 0, g_knownCount + 1, names, &domains, &sids);
+    good = status == STATUS_SOME_NOT_MAPPED_ && sids != NULL && sids[g_knownCount].Use == SID_TYPE_UNKNOWN_ && sids[g_knownCount].Sid == NULL &&
+           sids[g_knownCount].DomainIndex == -1;
+    for (i = 0; good && i < g_knownCount; i++) good = SidsAreEqual((const BYTE *)sids[i].Sid, g_known[i].Sid);
+    Check(good, "names2-one-unknown", NULL, (DWORD)status);
+    if (domains != NULL) pLsaFreeMemory(domains);
+    if (sids != NULL) pLsaFreeMemory(sids);
+
+    domains = NULL; sids = NULL;
+    status = pLsaLookupNames2(policy, 0, 1, &names[g_knownCount], &domains, &sids);
+    ShowLookup("names2-unknown", status, 1, &names[g_knownCount], domains, sids);
+    Check(status == STATUS_NONE_MAPPED_ && sids != NULL && sids[0].Use == SID_TYPE_UNKNOWN_ && sids[0].Sid == NULL && sids[0].DomainIndex == -1,
+          "names2-unknown", NULL, (DWORD)status);
+    if (domains != NULL) pLsaFreeMemory(domains);
+    if (sids != NULL) pLsaFreeMemory(sids);
+
+    domains = NULL; sids = NULL;
+    status = pLsaLookupNames2(policy, 0, 0, names, &domains, &sids);
+    Check(status == STATUS_SUCCESS_ && sids == NULL, "names2-none-asked", NULL, (DWORD)status);
+    if (domains != NULL) pLsaFreeMemory(domains);
+    if (sids != NULL) pLsaFreeMemory(sids);
+
+    status = pLsaLookupNames2(policy, 0, 1, names, &domains, NULL);
+    Check(status == STATUS_INVALID_PARAMETER_, "names2-no-sids", NULL, (DWORD)status);
+    status = pLsaLookupNames2(policy, 0, 1, names, NULL, &sids);
+    Check(status == STATUS_INVALID_PARAMETER_, "names2-no-domains", NULL, (DWORD)status);
+    status = pLsaLookupNames2(policy, 0, 0x5001, names, &domains, &sids);
+    Check(status == STATUS_TOO_MANY_NAMES_ && domains == NULL && sids == NULL, "names2-too-many", NULL, (DWORD)status);
+
+    domains = NULL; sids = NULL; olderSids = NULL;    /* no policy: as LsaLookupNames */
+    status = pLsaLookupNames2(NULL, 0, 1, names, &domains, &sids);
+    olderStatus = pLsaLookupNames(NULL, 1, names, &domains, &olderSids);
+    Emit(g_prefix); Emit("INFO names2-no-policy status="); EmitHex((DWORD)status); Emit(" LsaLookupNames="); EmitHex((DWORD)olderStatus); Emit("\n");
+    Check(status < 0 && status == olderStatus && sids == NULL, "names2-no-policy", NULL, (DWORD)status);
+}
+
+/* "/server \\COMPUTER NAME ...": `rest` begins with the computer. */
+static void ShowServersAnswer(WCHAR *rest)
+{
+    TEST_LSA_OBJECT_ATTRIBUTES attributes;
+    TEST_LSA_STRING server, names[16];
+    TEST_LSA_REFERENCED_DOMAIN_LIST *domains = NULL;
+    TEST_LSA_TRANSLATED_SID2 *sids = NULL;
+    HANDLE policy = NULL;
+    NTSTATUS status;
+    DWORD i, count = 0;
+    WCHAR *word[17];
+
+    while (count < 17 && *rest != 0) {
+        while (*rest == ' ') *rest++ = 0;
+        if (*rest != 0) word[count++] = rest;
+        while (*rest != 0 && *rest != ' ') rest++;
+    }
+    if (count < 2) return;
+    for (i = 0; i < sizeof(attributes); i++) ((BYTE *)&attributes)[i] = 0;
+    attributes.Length = sizeof(attributes);
+    SetString(&server, word[0]);
+    for (i = 1; i < count; i++) SetString(&names[i - 1], word[i]);
+    status = pLsaOpenPolicy(&server, &attributes, POLICY_LOOKUP_NAMES_, &policy);
+    Emit(g_prefix); Emit("INFO server ["); EmitWide(word[0]); Emit("] policy="); EmitHex((DWORD)status); Emit("\n");
+    if (status != STATUS_SUCCESS_) return;
+    status = pLsaLookupNames2(policy, 0, count - 1, names, &domains, &sids);
+    ShowLookup("server", status, count - 1, names, domains, sids);
+    if (domains != NULL) pLsaFreeMemory(domains);
+    if (sids != NULL) pLsaFreeMemory(sids);
+    pLsaClose(policy);
+}
+
 static void TestLsaLookups(void)
 {
     static const WCHAR *names[] = { L"LocalService", L"NetworkService", L"NT AUTHORITY\\LOCAL SERVICE" };
@@ -589,11 +814,12 @@ static void TestLsaLookups(void)
         if (translated != NULL) pLsaFreeMemory(translated);
     }
     TestLsaMixedBatches(policy);
+    TestLookupNames2(policy);
     pLsaClose(policy);
 }
 
 /*---------------------------------------------------------------------------
-  4. The RPC runtime resolving a server account for mutual authentication.
+  5. The RPC runtime resolving a server account for mutual authentication.
   A local binding to an endpoint nobody listens on, set up exactly as WPF 4's
   font cache client sets up its binding: the call must get as far as the
   connection attempt -- Windows XP answers RPC_S_NOT_LISTENING for the
@@ -632,8 +858,21 @@ static void TestRpcServerPrincipal(const WCHAR *principal, DWORD expected)
 /*---------------------------------------------------------------------------
   Entry point.
 ---------------------------------------------------------------------------*/
+/* What follows "/server " on the command line, or NULL. */
+static WCHAR *AfterServerOption(WCHAR *commandLine)
+{
+    static const WCHAR option[] = L" /server ";
+    DWORD i;
+    for (; *commandLine != 0; commandLine++) {
+        for (i = 0; option[i] != 0 && commandLine[i] == option[i]; i++) { }
+        if (option[i] == 0) return commandLine + i;
+    }
+    return NULL;
+}
+
 void start(void)
 {
+    WCHAR *serverName;
     static const WCHAR advapiName[] = L"advapi32.dll";
     static const WCHAR rpcName[]    = L"rpcrt4.dll";
     HMODULE advapi = LoadLibraryW(advapiName);
@@ -645,6 +884,7 @@ void start(void)
     pLookupAccountSidA  = (PFN_LookupAccountSidA)GetProcAddress(advapi, "LookupAccountSidA");
     pLsaOpenPolicy      = (PFN_LsaOpenPolicy)GetProcAddress(advapi, "LsaOpenPolicy");
     pLsaLookupNames     = (PFN_LsaLookupNames)GetProcAddress(advapi, "LsaLookupNames");
+    pLsaLookupNames2    = (PFN_LsaLookupNames2)GetProcAddress(advapi, "LsaLookupNames2");
     pLsaLookupSids      = (PFN_LsaLookupSids)GetProcAddress(advapi, "LsaLookupSids");
     pLsaFreeMemory      = (PFN_LsaFreeMemory)GetProcAddress(advapi, "LsaFreeMemory");
     pLsaClose           = (PFN_LsaClose)GetProcAddress(advapi, "LsaClose");
@@ -657,11 +897,13 @@ void start(void)
 
     if (pLookupAccountNameW == NULL || pLookupAccountNameA == NULL || pLookupAccountSidW == NULL ||
         pLookupAccountSidA == NULL || pLsaOpenPolicy == NULL || pLsaLookupNames == NULL ||
-        pLsaLookupSids == NULL || pLsaFreeMemory == NULL || pLsaClose == NULL ||
+        pLsaLookupNames2 == NULL || pLsaLookupSids == NULL || pLsaFreeMemory == NULL || pLsaClose == NULL ||
         pRpcStringBindingComposeW == NULL || pRpcBindingFromStringBindingW == NULL ||
         pRpcBindingSetAuthInfoExW == NULL || pRpcMgmtIsServerListening == NULL ||
         pRpcBindingFree == NULL || pRpcStringFreeW == NULL) {
         Check(FALSE, "imports", NULL, 0);
+    } else if ((serverName = AfterServerOption(GetCommandLineW())) != NULL) {
+        ShowServersAnswer(serverName);
     } else {
         LearnAuthorityName();
         TestLookupAccountName();

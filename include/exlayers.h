@@ -77,6 +77,12 @@
       so the two are the same layer.
     * Windows XP also leaves modules under the Windows directory's WinSxS
       folder unhooked; no program is started from there.
+    * Windows Installer's program, the system directory's msiexec.exe, gets
+      the layer it inherits, sees its version and passes it on, like a program
+      that is no part of Windows: it is started to install the package of the
+      program that started it, and the package asks which Windows it is to be
+      installed on (modules/exmsi). On Windows XP the question hardly arises:
+      no package asks for a newer Windows than the one it is installed on.
 
   The table and the functions are plain data and arithmetic with no Win32 and
   no C runtime, so the same definitions serve ExCompat.dll, ExSpoof.exe and
@@ -296,25 +302,39 @@ static inline int ExLayerPathIsInDirectory(const unsigned short *path, const uns
 }
 
 /*
- * Whether a program's full path is the system directory's cmd.exe, the one
- * system program that keeps an inherited __COMPAT_LAYER for its children.
+ * Whether a program's full path is the program `name` (lower case) in the
+ * system directory itself.
  */
-static inline int ExLayerPathIsCommandProcessor(const unsigned short *path,
-                                                const unsigned short *systemDirectory)
+static inline int ExLayerPathIsSystemProgram(const unsigned short *path, const unsigned short *systemDirectory,
+                                             const char *name)
 {
-    static const char kCommandProcessor[] = "cmd.exe";
     unsigned long i = 0, j;
-    if (systemDirectory == 0 || systemDirectory[0] == 0) return 0;
+    if (path == 0 || systemDirectory == 0 || systemDirectory[0] == 0) return 0;
     while (systemDirectory[i] != 0 && ExLayerUpper(path[i]) == ExLayerUpper(systemDirectory[i])) i++;
     if (systemDirectory[i] != 0) return 0;
     if (systemDirectory[i - 1] != '\\') {
         if (path[i] != '\\') return 0;
         i++;
     }
-    for (j = 0; kCommandProcessor[j] != 0; j++)
-        if (ExLayerUpper(path[i + j]) != ExLayerUpper((unsigned short)(unsigned char)kCommandProcessor[j]))
-            return 0;
+    for (j = 0; name[j] != 0; j++)
+        if (ExLayerUpper(path[i + j]) != ExLayerUpper((unsigned short)(unsigned char)name[j])) return 0;
     return path[i + j] == 0;
+}
+
+/* The command processor: the one system program that keeps an inherited
+   __COMPAT_LAYER for the programs it starts, without a layer of its own. */
+static inline int ExLayerPathIsCommandProcessor(const unsigned short *path,
+                                                const unsigned short *systemDirectory)
+{
+    return ExLayerPathIsSystemProgram(path, systemDirectory, "cmd.exe");
+}
+
+/* Windows Installer's program: a layer reaches it like any setup program
+   (WHERE EXWRAPPER DIFFERS). */
+static inline int ExLayerPathIsWindowsInstaller(const unsigned short *path,
+                                                const unsigned short *systemDirectory)
+{
+    return ExLayerPathIsSystemProgram(path, systemDirectory, "msiexec.exe");
 }
 
 /*
@@ -347,8 +367,9 @@ static inline void ExLayerDecide(const unsigned short *imagePath,
                                  EX_LAYER_OUTCOME *outcome)
 {
     EX_LAYER_REQUEST saved;
-    int inSystemDirectory = ExLayerPathIsInDirectory(imagePath, systemDirectory, 0);
-    int directlyInWindows = ExLayerPathIsInDirectory(imagePath, windowsDirectory, 1);
+    int isWindowsInstaller = ExLayerPathIsWindowsInstaller(imagePath, systemDirectory);
+    int inSystemDirectory  = !isWindowsInstaller && ExLayerPathIsInDirectory(imagePath, systemDirectory, 0);
+    int directlyInWindows  = !isWindowsInstaller && ExLayerPathIsInDirectory(imagePath, windowsDirectory, 1);
 
     outcome->applyVersion   = 0;
     outcome->writeVariable  = 0;
@@ -475,6 +496,71 @@ static inline int ExLayerRemoveFromUnicodeBlock(unsigned short *block, unsigned 
     for (i = 0; entryEnd + i < blockEnd; i++) block[entryStart + i] = block[entryEnd + i];
     for (i = entryStart + (blockEnd - entryEnd); i < blockEnd; i++) block[i] = 0;
     return 1;
+}
+
+/*
+ * Copy a Unicode environment block with __COMPAT_LAYER set to `value`: the
+ * other entries as they are, the variable in its place in the alphabet (a
+ * block is kept sorted by name, without regard to case, and Windows inserts
+ * by that order), an entry it has already left out. Entries of the form
+ * "=C:=C:\folder" -- a drive's current folder -- come first and stay first.
+ *
+ * Writes at most `capacity` characters to `copy` and returns the number the
+ * whole block needs, its two closing NULs included: a result above `capacity`
+ * says that nothing useful was written. 0 when `block` is no block (NULL, or
+ * no end within `limitCharacters`).
+ */
+static inline unsigned long ExLayerSetInUnicodeBlock(const unsigned short *block, unsigned long limitCharacters,
+                                                     const unsigned short *value,
+                                                     unsigned short *copy, unsigned long capacity)
+{
+    static const unsigned short kVariable[] = EX_LAYER_VARIABLE_INITIALIZER;
+    unsigned long position = 0, needed = 0, i;
+    int written = 0;
+
+    if (block == 0 || value == 0) return 0;
+    for (;;) {
+        int isEnd, isVariable = 0, comesAfter = 0;
+
+        if (position >= limitCharacters) return 0;                /* no end seen */
+        isEnd = block[position] == 0;
+        if (!isEnd && block[position] != '=') {
+            /* Compare this entry's name with the variable's. */
+            for (i = 0; position + i < limitCharacters; i++) {
+                unsigned short nameCharacter = ExLayerUpper(block[position + i]);
+                if (nameCharacter == '=' || nameCharacter == 0) {
+                    isVariable = kVariable[i] == 0;
+                    break;                                        /* a shorter name comes before */
+                }
+                if (nameCharacter != kVariable[i]) {
+                    comesAfter = kVariable[i] == 0 || nameCharacter > kVariable[i];
+                    break;
+                }
+            }
+        }
+        if (!written && (isEnd || comesAfter)) {
+            for (i = 0; kVariable[i] != 0; i++, needed++) if (needed < capacity) copy[needed] = kVariable[i];
+            if (needed < capacity) copy[needed] = '=';
+            needed++;
+            for (i = 0; value[i] != 0; i++, needed++) if (needed < capacity) copy[needed] = value[i];
+            if (needed < capacity) copy[needed] = 0;
+            needed++;
+            written = 1;
+        }
+        if (isEnd) {
+            if (needed < capacity) copy[needed] = 0;
+            return needed + 1;
+        }
+        for (; position < limitCharacters; position++) {
+            unsigned short character = block[position];
+            if (!isVariable) {
+                if (needed < capacity) copy[needed] = character;
+                needed++;
+            }
+            if (character == 0) break;
+        }
+        position++;                                               /* past the entry's NUL */
+    }
 }
 
 #endif /* EXWRAPPER_EXLAYERS_H */

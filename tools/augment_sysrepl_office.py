@@ -654,7 +654,11 @@ FORWARDERS = {
         # Windows XP's Safer token computation, under both of XP's names
         # (exadvapi_safertoken.c): Windows Installer 4.5 computes the token of
         # every EXE custom action with it before it starts the program.
-        "SaferComputeTokenFromLevel", "ComputeAccessTokenFromCodeAuthzLevel")],
+        "SaferComputeTokenFromLevel", "ComputeAccessTokenFromCodeAuthzLevel",
+        # Windows XP's LSA name lookup that answers whole SIDs
+        # (exadvapi_lookupnames.c): .NET programs turn account names into SIDs
+        # with it when they see Windows XP, as in an installation for it.
+        "LsaLookupNames2")],
     "OLE32.DLL": [(name, "ExOle." + name) for name in (
         "CoRegisterInitializeSpy", "CoRevokeInitializeSpy", "CoGetProcessIdentifier")],
     # shlwapi: only functions the machine's shlwapi lacks. Those it has at
@@ -812,7 +816,10 @@ FORWARDERS = {
         ("SHCreateFileExtractIconW", "ExShell.SHCreateFileExtractIconW", 743)],   # XP's ordinal
     "URLMON.DLL": [(name, "ExUrlmon." + name) for name in (
         "CoInternetSetFeatureEnabled", "CoInternetIsFeatureEnabled", "CoInternetIsFeatureEnabledForUrl",
-        "CoInternetFeatureSettingsChanged")],
+        "CoInternetFeatureSettingsChanged",
+        # Windows Presentation Foundation (.NET Framework 3.0) asks this before
+        # a page in the browser follows a link to a page of another zone.
+        "CoInternetIsFeatureZoneElevationEnabled")],
     # The first four were added before this table named ntdll; their order (and
     # so their ordinals in the reference set) is kept.
     # bsearch and RtlGetNtVersionNumbers: Git for Windows 2.10 (the last release

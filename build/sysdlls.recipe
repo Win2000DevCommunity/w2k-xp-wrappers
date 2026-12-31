@@ -74,6 +74,7 @@ forward 628 any LogonUserExW ExAdvapi.LogonUserExW
 forward 629 any LogonUserExA ExAdvapi.LogonUserExA
 forward 630 any SaferComputeTokenFromLevel ExAdvapi.SaferComputeTokenFromLevel
 forward 631 any ComputeAccessTokenFromCodeAuthzLevel ExAdvapi.ComputeAccessTokenFromCodeAuthzLevel
+forward 632 any LsaLookupNames2 ExAdvapi.LsaLookupNames2
 alias 1000 LsaLookupNames
 alias 1001 GetTokenInformation
 forward 1002 pin CredReadA ExAdvapi.CredReadA
@@ -1196,6 +1197,7 @@ forward 78 any CoInternetSetFeatureEnabled ExUrlmon.CoInternetSetFeatureEnabled
 forward 79 any CoInternetIsFeatureEnabled ExUrlmon.CoInternetIsFeatureEnabled
 forward 80 any CoInternetIsFeatureEnabledForUrl ExUrlmon.CoInternetIsFeatureEnabledForUrl
 forward 81 any CoInternetFeatureSettingsChanged ExUrlmon.CoInternetFeatureSettingsChanged
+forward 82 any CoInternetIsFeatureZoneElevationEnabled ExUrlmon.CoInternetIsFeatureZoneElevationEnabled
 end
 dll USER32.DLL 5.0.2195.7032
 forward 696 any IsWinEventHookInstalled ExUser.IsWinEventHookInstalled

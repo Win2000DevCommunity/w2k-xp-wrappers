@@ -18,6 +18,9 @@
  *                        corrections to Windows 2000 system DLLs whose
  *                        DLL_PROCESS_DETACH would break XP programs (applied to
  *                        each such DLL as it loads).
+ *   exkernel_moduleparts.c  the parts of ExWrapper that belong to a Windows DLL
+ *                        (Windows Installer's engine), started in the programs
+ *                        that load it.
  *==========================================================================*/
 #ifndef EXKERNEL_LOADER_H
 #define EXKERNEL_LOADER_H
@@ -42,5 +45,11 @@ void ExKernelInitializeShutdownSemantics(HMODULE kernel32);
    LoadLibrary; cheap when there is nothing to do, idempotent, and it leaves
    the caller's last-error value unchanged. (exkernel_shutdown.c) */
 void ExKernelApplyModuleFixups(void);
+
+/* Start ExWrapper's part of the Windows DLLs that are in the process now (see
+   exkernel_moduleparts.c for the list). Called when the process starts and
+   after every successful LoadLibrary, with the same properties as
+   ExKernelApplyModuleFixups. (exkernel_moduleparts.c) */
+void ExKernelStartModuleParts(void);
 
 #endif /* EXKERNEL_LOADER_H */

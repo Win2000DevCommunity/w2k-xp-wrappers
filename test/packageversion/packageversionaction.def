@@ -1,0 +1,31 @@
+;============================================================================
+; packageversionaction.def -- the custom actions in the packages of PKGVER.EXE
+; (packageversionaction.c), six for each package. Windows Installer looks them
+; up by these undecorated names.
+;============================================================================
+LIBRARY packageversionaction.dll
+EXPORTS
+    XpDllImmediate
+    XpDllDeferred
+    XpDllSystem
+    XpDialogs
+    XpRemoval
+    XpAfterRestart
+    AnyDllImmediate
+    AnyDllDeferred
+    AnyDllSystem
+    AnyDialogs
+    AnyRemoval
+    AnyAfterRestart
+    NewDllImmediate
+    NewDllDeferred
+    NewDllSystem
+    NewDialogs
+    NewRemoval
+    NewAfterRestart
+    RestartDllImmediate
+    RestartDllDeferred
+    RestartDllSystem
+    RestartDialogs
+    RestartRemoval
+    RestartAfterRestart

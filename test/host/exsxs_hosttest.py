@@ -115,7 +115,7 @@ def build():
                  + HOSTED_EXCORE_SOURCES,
                  include_dirs=[EXKERNEL_DIR, os.path.join(ROOT, "modules", "exadvapi")],
                  warning_flags=("-Wall", "-Werror", "-Wno-unused-parameter"),
-                 extra_flags=HOSTED_EXCORE_FLAGS, target_32bit=True)
+                 extra_flags=HOSTED_EXCORE_FLAGS + ("-fshort-wchar",), target_32bit=True)
 
 
 # ---------------------------------------------------------------------------
@@ -874,6 +874,56 @@ def test_integration(tree, crt, mfc, system):
     driver.process.wait()
 
 
+def test_module_parts(tree, system):
+    """ExWrapper's part of a Windows DLL (exkernel_moduleparts.c) is started in
+    the programs that load that DLL: ExMsi's, with Windows Installer's engine."""
+    search = "%s;%s;%s" % (APP, system, tree.windows)
+    loaded = " lasterror_in=4321 lasterror_out=1234"          # the loader's own last error, kept
+
+    # msi.dll comes while the program runs.
+    driver = start(tree)
+    check(driver.call("IMAGEPATH", APP + "\\PLAIN.EXE") == "OK", "parts: process image")
+    check(driver.call("INIT").startswith("OK init=1"), "parts: a program without msi.dll")
+    driver.call("LOADLIB", "version.dll", search, "0")
+    check(driver.call("PARTS") == "OK starts=0 for=-", "parts: without msi.dll nothing is started")
+    check(driver.call("INSTALLER", "both") == "OK", "parts: msi.dll loaded")
+    driver.call("LOADLIB", "msi.dll", search, "%x" % DONT_RESOLVE_DLL_REFERENCES)
+    check(driver.call("PARTS") == "OK starts=0 for=-", "parts: a DONT_RESOLVE_DLL_REFERENCES load starts nothing")
+    reply = driver.call("LOADLIB", "msi.dll", search, "0")
+    check(reply.endswith(loaded), "parts: the start keeps the loader's last error", reply)
+    reply = driver.call("PARTS")
+    check(reply == "OK starts=1 for=msi.dll", "parts: started with msi.dll", reply)
+    driver.call("LOADLIB", "version.dll", search, "0")
+    reply = driver.call("PARTS")
+    check(reply == "OK starts=2 for=msi.dll", "parts: asked again after each load (it sees by itself what is left)", reply)
+    check(driver.call("INSTALLER", "-") == "OK", "parts: msi.dll unloaded")
+    driver.call("LOADLIB", "version.dll", search, "0")
+    check(driver.call("PARTS").startswith("OK starts=2 "), "parts: not started for a DLL that is gone")
+    driver.process.stdin.close()
+    driver.process.wait()
+
+    # The program is linked with msi.dll.
+    driver = start(tree)
+    check(driver.call("IMAGEPATH", APP + "\\PLAIN.EXE") == "OK", "parts: process image")
+    driver.call("INSTALLER", "both")
+    check(driver.call("INIT").startswith("OK init=1"), "parts: a program that is linked with msi.dll")
+    reply = driver.call("PARTS")
+    check(reply == "OK starts=1 for=msi.dll", "parts: started before the program's first instruction", reply)
+    driver.process.stdin.close()
+    driver.process.wait()
+
+    # ExMsi.dll is not there: Windows Installer as Windows 2000 has it.
+    driver = start(tree)
+    check(driver.call("IMAGEPATH", APP + "\\PLAIN.EXE") == "OK", "parts: process image")
+    check(driver.call("INIT").startswith("OK init=1"), "parts: a program without msi.dll")
+    driver.call("INSTALLER", "alone")
+    reply = driver.call("LOADLIB", "msi.dll", search, "0")
+    check(reply.startswith("OK status=0 calls=1 ") and reply.endswith(loaded), "parts: msi.dll loads without ExMsi.dll", reply)
+    check(driver.call("PARTS") == "OK starts=0 for=-", "parts: nothing to start then")
+    driver.process.stdin.close()
+    driver.process.wait()
+
+
 def test_process_default(tree, crt):
     """Built on first need: the Visual C++ runtime's DllMain lookup works before
     anything else touched SxS; SET_PROCESS_DEFAULT follows XP's rules."""
@@ -1153,6 +1203,7 @@ def main():
         driver.process.stdin.close()
         check(driver.process.wait() == 0, "driver exits cleanly (no sanitizer report)")
         test_integration(tree, crt, mfc, system)
+        test_module_parts(tree, system)
         test_process_default(tree, crt)
         test_system_default(tempfile.mkdtemp(dir=root))
         test_windows_directory_elsewhere(tempfile.mkdtemp(dir=root))

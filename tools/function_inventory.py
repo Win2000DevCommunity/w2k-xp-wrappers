@@ -94,6 +94,13 @@ MODULE_HOSTS = {
     'exw2ksvc.dll': ('msv1_0.dll',),
 }
 
+# System DLLs the package brings in a newer version (their file in the package,
+# what it is): what the newer one exports, a module supplies only where the
+# older one is still in place.
+PACKAGED_SYSTEM_DLLS = {
+    'msi.dll': (os.path.join('msi45', 'msi.dll'), 'Windows Installer 4.5, which the package installs,'),
+}
+
 # Exports a module implements that its host DLL deliberately does not publish
 # (the reason is in the tool that augments the DLL).
 DELIBERATELY_UNPUBLISHED = {
@@ -118,6 +125,7 @@ SYSTEM_ENTRY_POINTS = {
     'LsaApCallPackage': 'LSA authentication package entry point (lsass calls it)',
     'LsaApLogonTerminated': 'LSA authentication package entry point (lsass calls it)',
     'NSPStartup': "Winsock name space provider entry point (the NS_NLA provider the installer registers)",
+    'ExSetupComputerTypeCoInstaller': "co-installer of the device class Computer (Windows' device installer calls it)",
 }
 
 # FUNCTIONS.md section key (the module's source folder) -> its DLL in the
@@ -181,6 +189,7 @@ TABLE_ROW_MODULES = {
     'ExNls': 'ExNls.dll', 'ExDbghelp': 'ExDbghelp.dll', 'ExSpool': 'ExSpool.dll',
     'ExAds': 'ExAds.dll', 'ExHid': 'ExHid.dll', 'ExVersion': 'ExVersion.dll',
     'ExW2kSvc': 'ExW2kSvc.dll', 'ExTrust': 'ExTrust.dll', 'ExRpcrt4': 'ExRpcrt4.dll',
+    'ExMsi': 'ExMsi.dll',
 }
 
 MARKER_BEGIN = '<!-- function-inventory:%s:begin (written by tools/function_inventory.py) -->'
@@ -361,6 +370,11 @@ def pristine_exports(folder):
 def build_inventory(package_dir, recipe, windows2000_exports=None):
     """{module file name lower: ModuleInventory} for every module DLL."""
     windows2000_exports = windows2000_exports or {}
+    packaged_exports = {}                # the package's newer system DLL lower -> its export names
+    for system_dll, (path_in_package, _) in PACKAGED_SYSTEM_DLLS.items():
+        path = os.path.join(package_dir, path_in_package)
+        if os.path.isfile(path):
+            packaged_exports[system_dll] = set(PortableExecutable(path).exports()[0])
     modules = {}
     importers = {}                       # (module lower, name) -> set of importing binaries
     binaries = []
@@ -401,6 +415,7 @@ def build_inventory(package_dir, recipe, windows2000_exports=None):
                 named_by_host = [h for h in hosts if name in recipe.named_functions.get(h, set())]
                 routine_in_host = [h for h in hosts if name in recipe.routine_entries.get(h, set())]
                 own_export = [h for h in hosts if name in windows2000_exports.get(h, set())]
+                newer_export = [h for h in hosts if name in packaged_exports.get(h, set())]
                 if users:
                     module.reach[name] = 'ExWrapper interface (imported by %s)' % ', '.join(users)
                     module.internal_count += 1
@@ -413,6 +428,9 @@ def build_inventory(package_dir, recipe, windows2000_exports=None):
                     module.superseded_count += 1
                 elif own_export:
                     module.reach[name] = "superseded: Windows 2000's own %s exports it" % own_export[0]
+                    module.superseded_count += 1
+                elif newer_export:
+                    module.reach[name] = 'superseded: %s exports it' % PACKAGED_SYSTEM_DLLS[newer_export[0]][1]
                     module.superseded_count += 1
                 elif (key, name) in DELIBERATELY_UNPUBLISHED:
                     module.reach[name] = DELIBERATELY_UNPUBLISHED[(key, name)]
@@ -465,7 +483,7 @@ def summary_text(modules, recipe, numbers):
         "%(repointed)d existing exports repointed to Windows XP's behaviour, and the %(dll)d exports of "
         "the new DLLs (uxtheme.dll, bcrypt.dll, ncobjapi.dll) -- across %(sysdlls)d system DLLs. The %(modules)d module "
         "DLLs export %(exports)d functions in all: %(reached)d reached by programs, %(internal)d ExWrapper's "
-        "own interfaces between its parts, %(com)d entry points Windows calls (COM, LSA, Winsock), %(superseded)d superseded (the "
+        "own interfaces between its parts, %(com)d entry points Windows calls (COM, LSA, Winsock, a co-installer), %(superseded)d superseded (the "
         "system DLL now serves the function itself: Windows XP's name on its own export, or a routine "
         "inside it) and %(unpublished)d implemented but not exported by their system DLL." % {
             'total': numbers['new_functions'] + numbers['ordinal_names'] + numbers['repointed'] + numbers['new_dll_exports'],

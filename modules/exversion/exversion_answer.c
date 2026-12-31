@@ -38,9 +38,11 @@
      Windows 2000 ("This setup is only supported on Windows XP and Windows
      Server 2003", error 1603). In a program that was given another version it
      sees that version, as the program does: whoever gives Windows XP to a
-     setup program, or to msiexec.exe, whose service does the installing,
-     gives it to the packages. (On Windows XP the question does not arise: no
-     package asks for less than Windows has.)
+     setup program gives it to the packages. The service that does the
+     installing is another program, which sees Windows 2000; there each package
+     is told what the program sees that asked for it
+     (modules/exmsi/exmsi_following.c). (On Windows XP the question does not
+     arise: no package asks for less than Windows has.)
 
   2. The program sees Windows 2000, and the module the call comes from is
      one the module policy names (exversion_policy.c): the module sees the

@@ -40,3 +40,4 @@ CoGetMarshalSizeMax@24
 CoQueryProxyBlanket@32
 CoMarshalInterThreadInterfaceInStream@12
 CoGetInterfaceAndReleaseStream@12
+StgCreateDocfile@16

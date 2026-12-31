@@ -566,6 +566,7 @@ static NTSTATUS WINAPI ExSxsLdrLoadDll(PWSTR dllPath, PULONG dllCharacteristics,
             SetLastError(savedError);
         }
         ExKernelApplyModuleFixups();
+        ExKernelStartModuleParts();
     }
     return status;
 }
@@ -930,5 +931,9 @@ BOOL WINAPI ExKernelSxsInitializeProcess(void)
     /* Process termination: XP's "shutdown in progress" and the corrections to
        Windows 2000 system DLLs that depend on it (exkernel_shutdown.c). */
     ExKernelInitializeShutdownSemantics(kernel32);
+
+    /* ExWrapper's part of the DLLs the program was linked with
+       (exkernel_moduleparts.c). */
+    ExKernelStartModuleParts();
     return TRUE;
 }

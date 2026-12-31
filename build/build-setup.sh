@@ -87,6 +87,7 @@ EXPORTS
     GetVolumePathNameW@12
     GetDriveTypeW@4
     ExpandEnvironmentStringsW@12
+    CreateMutexW@12
 EOF
 
 cat > "$DEFDIR/user32.def" <<'EOF'
@@ -156,6 +157,8 @@ EXPORTS
     ChangeServiceConfigW@44
     QueryServiceConfigW@16
     CloseServiceHandle@4
+    InitializeSecurityDescriptor@8
+    SetSecurityDescriptorDacl@16
 EOF
 
 cat > "$DEFDIR/ole32.def" <<'EOF'

@@ -12,3 +12,4 @@ EXPORTS
     CoInternetIsFeatureEnabled=ExUrlmonCoInternetIsFeatureEnabled
     CoInternetIsFeatureEnabledForUrl=ExUrlmonCoInternetIsFeatureEnabledForUrl
     CoInternetFeatureSettingsChanged=ExUrlmonCoInternetFeatureSettingsChanged
+    CoInternetIsFeatureZoneElevationEnabled=ExUrlmonCoInternetIsFeatureZoneElevationEnabled

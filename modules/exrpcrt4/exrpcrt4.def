@@ -36,3 +36,5 @@ EXPORTS
     ; (Kaspersky Anti-Virus 2019's prremote.dll, setup custom actions,
     ; ztuu_utility.exe)
     RpcServerInqCallAttributesA=ExRpcrt4_RpcServerInqCallAttributesA
+    ; ExWrapper's own: whose local call the calling thread is answering (ExMsi)
+    ExRpcrt4CallingProcess
