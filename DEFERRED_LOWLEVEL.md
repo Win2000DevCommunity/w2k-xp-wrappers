@@ -5609,11 +5609,13 @@ the HAL and most libraries have INIT, a discardable .rsrc and .reloc in this ord
 works from the restart on.
 
 **Tested.** On a copy of the user's own disk, on a lab machine with VirtualBox's display and guest device (QEMU with these two written from VirtualBox's published protocol; not in this repository): the failure as on his machine, with VirtualBox's own messages; after setup's upgrade and the restart VBoxGuest, VBoxSF, VBoxMouse, VBoxVideo, VBoxService and VBoxTray run;
-the screen follows two changes of its size, a shared folder is listed, read, written (1.7 MB, compared), renamed and deleted in, the clipboard goes both ways (Cyrillic among it), the mouse is absolute. XPKTEST.EXE reads the kernel's and the HAL's tables by hand as VirtualBox does and
+the screen follows two changes of its size, a shared folder is listed, read, written (1.7 MB, compared), renamed and deleted in, the clipboard goes both ways (Cyrillic among it), the mouse is absolute, in the seamless mode the region reported follows the windows as they open, move and close.
+The same on two clean machines: ExWrapper installed after the Guest Additions, and the Guest Additions 7.2.20 installed, by their own setup, on a Windows 2000 that has ExWrapper already. Beside them one without ExWrapper: the shared folder's answers are the same to the letter, and VBoxTray can do less there:
+it looks for two functions of Windows XP's, WTSRegisterSessionNotification for the session's state and uxtheme's EnableTheming for its VRDP service, which ExWrapper brings. XPKTEST.EXE reads the kernel's and the HAL's tables by hand as VirtualBox does and
 compares what it finds with the loader and MmGetSystemRoutineAddress (`exporttable-*`): 335 of 335 on that disk, and on a clean machine with 512 MB, with 96 MB and with the PAE kernel; the other driver tests there too (XPHIDT 121, XPTRACE 358, XPBOOTT, XPPNPT, XPDRVST, XPWMIT, and XPDVT 35 + 273 for videoprt.sys's table);
 the first installation before its restart; uninstall. On the build host `exntos_exporttable_hosttest.py` (31356 checks): modules made by chance, a loader that looks after every single store, a reader as strict as VirtualBox's, Windows 2000's way of freeing sections, and 39 kernels, HALs and libraries of
 Windows 2000 (SP4, Rollup 1 and later ones).
-**Not tested**: drag and drop and seamless windows, and a real VirtualBox (the lab machine is QEMU).
+**Not tested**: drag and drop, and a real VirtualBox (the lab machine is QEMU). VirtualBox's own programs of that version need a processor with SSE2: their setup ends with "has generated errors" on a Pentium III, with ExWrapper and without.
 
 ## C. Implementable, but data- or UI-heavy (scheduled after the pure functions)
 
