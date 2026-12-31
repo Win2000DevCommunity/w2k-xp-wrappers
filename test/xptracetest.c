@@ -73,6 +73,8 @@ __declspec(dllimport) DWORD   WINAPI GetFullPathNameW(LPCWSTR, DWORD, LPWSTR, LP
 __declspec(dllimport) BOOL    WINAPI SetCurrentDirectoryW(LPCWSTR);
 __declspec(dllimport) DWORD   WINAPI GetCurrentProcessId(void);
 __declspec(dllimport) DWORD   WINAPI GetCurrentThreadId(void);
+__declspec(dllimport) HANDLE  WINAPI GetCurrentThread(void);
+__declspec(dllimport) ULONG_PTR WINAPI SetThreadAffinityMask(HANDLE, ULONG_PTR);
 __declspec(dllimport) DWORD   WINAPI GetModuleFileNameW(HMODULE, LPWSTR, DWORD);
 __declspec(dllimport) UINT    WINAPI GetSystemDirectoryW(LPWSTR, UINT);
 __declspec(dllimport) BOOL    WINAPI CopyFileW(LPCWSTR, LPCWSTR, BOOL);
@@ -2126,7 +2128,9 @@ static void TestKernelsName(void)
 /* A session with several files of a megabyte each. Windows XP SP3 makes them, but its own
    ProcessTrace reads none that is full: its kernel leaves the number of buffers in their
    headers at 0, and in the first buffer's header of each but the first file what stood in
-   the memory before. On Windows 2000 they are complete, and every event is in them. */
+   the memory before. On Windows 2000 they are complete, and every event is in them.
+   The thread that writes stays on one processor: every processor fills a buffer of its own,
+   and one that a moving thread left half full is written later, into a later file. */
 #define PIECE_BYTES         4000u
 #define PIECES              900u
 #define PIECES_AT_ONCE      30u
@@ -2166,6 +2170,7 @@ static void TestSeveralFiles(void)
     WCHAR path[PATH_CHARACTERS];
     TRACE_HANDLE session;
     ULONG number, files, failures = 0, lost;
+    ULONG_PTR processorsBefore;
     BOOL canBeRead = (GetVersion() & 0xFFFF) != 0x0105;     /* not Windows XP */
     for (number = 1; number <= FILES_AT_MOST; number++) { SeveralFilesName(path, number); DeleteFileW(path); }
     TemporaryFile(path, L"XPTRACE9-%02d.ETL");
@@ -2182,6 +2187,7 @@ static void TestSeveralFiles(void)
     g_enabled = 0;
     Same("switched-on-for-them", EnableTrace(TRUE, ENABLE_FLAGS, ENABLE_LEVEL, &kProvider, session), 0);
     for (number = 0; number < 100 && g_enabled == 0; number++) Sleep(50);
+    processorsBefore = SetThreadAffinityMask(GetCurrentThread(), 1);
     for (number = 0; number < PIECES; number++) {
         Clear(&piece.Header, sizeof(piece.Header));
         piece.Header.Size = sizeof(piece);
@@ -2191,6 +2197,7 @@ static void TestSeveralFiles(void)
         if (TraceEvent(session, &piece.Header) != 0) failures++;
         if (number % PIECES_AT_ONCE == PIECES_AT_ONCE - 1) Sleep(60);
     }
+    if (processorsBefore != 0) SetThreadAffinityMask(GetCurrentThread(), processorsBefore);
     Same("written", failures, 0);
     Sleep(1000);
     Same("found", QuerySession(kBeginning, &properties), 0);

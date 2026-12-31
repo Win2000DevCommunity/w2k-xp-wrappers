@@ -1077,10 +1077,13 @@ BOOLEAN  ExnFileImageDirectory(const EXN_FILE_IMAGE *image, ULONG index, ULONG *
 #define IMAGE_DIRECTORY_ENTRY_EXPORT_INDEX  0
 #define IMAGE_DIRECTORY_ENTRY_IMPORT_INDEX  1
 
-/* exntos_exports.c: one aligned 32-bit store into kernel memory that may be
-   mapped read-only (an image's header or its tables), with interrupts off on
-   this processor and CR0.WP lifted for the store alone. */
+/* exntos_exports.c: writing into kernel memory that may be mapped read-only
+   (an image's header, its tables, one of its sections) and is never paged out,
+   with interrupts off on this processor and CR0.WP lifted for the store alone:
+   one aligned 32-bit word, or a piece of any length (not at once: nobody else
+   may be reading it yet). */
 void    ExnStoreIntoReadOnlyKernelWord(volatile ULONG *word, ULONG value);
+void    ExnCopyIntoReadOnlyKernelMemory(PVOID destination, const void *source, ULONG bytes);
 
 /* The loaded modules (ZwQuerySystemInformation class 11,
    SystemModuleInformation): the kernel first, the HAL second -- the order in

@@ -37,50 +37,26 @@
  * HOW
  * ---
  * The loader reads a module's export directory through the module's own PE
- * header each time it binds a driver to it (RtlImageDirectoryEntryToData,
- * DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT]), and so does
+ * header each time it binds a driver to it, and so does
  * MmGetSystemRoutineAddress. ExNtos.sys builds, for the kernel and for the
- * HAL, a complete export directory in nonpaged pool -- every export the
- * module has, at its own ordinal and address, and the new names, the name
- * table sorted as the loader's binary search needs it -- and points the
- * module's in-memory header at it. Nothing on disk changes, and the module's
- * own code and its original export directory stay as they are; only the
- * header's directory address (one aligned 32-bit word, written at once, so
- * a loader reading it on another processor sees the old directory or the new
- * one) moves. The directory's size is kept: the loader uses it only to tell
- * forwarded exports -- an entry whose address lies inside the directory's
- * own extent is the text "MODULE.Name" of another module's routine. Neither
- * Windows 2000's kernel nor its HAL has one, but the driver libraries do
- * (videoprt.sys forwards VideoPortZeroMemory to NTOSKRNL.RtlZeroMemory): so
- * the forwarders' texts are copied right behind the new directory, inside
- * the kept extent, and their entries point there -- a module whose texts
- * would not fit keeps its own table (ForwarderBytes). Taken as a routine,
- * such a text was jumped into: a display driver calling VideoPortZeroMemory
- * stopped Windows 2000 with KMODE_EXCEPTION_NOT_HANDLED at boot while the
- * first build of the libraries' tables left the texts behind.
+ * HAL, a complete export directory with the new names, inside the module's
+ * own image as Windows XP's tables are, and has the module's header in memory
+ * name it (exntos_exporttable.c; its WHERE says why the image, and where in
+ * it). Nothing on disk changes, and the module's own code stays as it is.
  *
- * Every relative address in the new directory is relative to the module's
- * base, as in any export directory, and computed as the loader adds it back:
- * in 32-bit arithmetic (MiSnapThunk and MmGetSystemRoutineAddress take
- * base + RVA modulo 2^32). For the kernel and the HAL, which lie below the
- * pool and ExNtos.sys, these are plain positive offsets; for a library loaded
- * higher in system space (ks.sys) the pool block and ExNtos.sys lie below
- * it and the offsets wrap around -- the same address once added. None of the
- * new function addresses can fall inside the directory's own range, which
- * the loader takes for forwarders: they are ExNtos.sys's code, the directory
- * is pool.
- *
- * The header page of a module may be mapped read-only; the word is written
- * with the processor's write protection lifted for that one store, on one
- * processor, with interrupts off (CR0.WP), and the page touched first so
- * that the store cannot fault.
+ * The new routines are ExNtos.sys's code: an entry's address, relative to the
+ * module's base, leads there, computed as the loader adds it back, in 32-bit
+ * arithmetic (MiSnapThunk and MmGetSystemRoutineAddress take base + RVA modulo
+ * 2^32). For the kernel and the HAL, which lie below ExNtos.sys, these are
+ * plain positive offsets; for a library loaded higher in system space (ks.sys)
+ * they wrap around -- the same address once added.
  *
  * Once published the entries must stay valid for every driver bound to them,
  * so the driver stays loaded until the restart (exntos.c,
  * ExnKeepLoadedUntilRestart) -- as the fast system calls already keep it.
  * A module's new directory stays as long as the module; hidclass.sys, the one
- * library that Windows XP's rules let leave memory again, takes its own along
- * (ExnWithdrawHidClassExports).
+ * library that Windows XP's rules let leave memory again, has its own back in
+ * its header before it goes (ExnWithdrawHidClassExports).
  *
  * WHEN
  * ----
@@ -107,40 +83,8 @@
  * exntos_hidclass.c); a routine whose structures are not found is withheld.
  *============================================================================*/
 #include "exntos.h"
+#include "exntos_exporttable.h"
 #include "exntos_xpexports.h"
-
-/*----------------------------------------------------------------------------
- * The PE structures this file reads (winnt.h), at their x86 offsets.
- *--------------------------------------------------------------------------*/
-#define IMAGE_DOS_SIGNATURE                 0x5A4D        /* "MZ"                   */
-#define IMAGE_NT_SIGNATURE                  0x00004550UL  /* "PE\0\0"               */
-#define IMAGE_NT_OPTIONAL_HDR32_MAGIC       0x010B
-#define IMAGE_DIRECTORY_ENTRY_EXPORT        0
-
-#define DOS_HEADER_LFANEW                   0x3C          /* e_lfanew               */
-#define NT_HEADERS_OPTIONAL_MAGIC           0x18          /* OptionalHeader.Magic   */
-#define NT_HEADERS_SIZE_OF_IMAGE            0x50          /* OptionalHeader.SizeOfImage */
-#define NT_HEADERS_NUMBER_OF_RVA_AND_SIZES  0x74          /* OptionalHeader.NumberOfRvaAndSizes */
-#define NT_HEADERS_DATA_DIRECTORY           0x78          /* OptionalHeader.DataDirectory[] */
-
-typedef struct _IMAGE_DATA_DIRECTORY {
-    ULONG VirtualAddress;
-    ULONG Size;
-} IMAGE_DATA_DIRECTORY;
-
-typedef struct _IMAGE_EXPORT_DIRECTORY {
-    ULONG   Characteristics;
-    ULONG   TimeDateStamp;
-    USHORT  MajorVersion;
-    USHORT  MinorVersion;
-    ULONG   Name;                       /* RVA of the module's name               */
-    ULONG   Base;                       /* the first ordinal                      */
-    ULONG   NumberOfFunctions;
-    ULONG   NumberOfNames;
-    ULONG   AddressOfFunctions;         /* RVA of ULONG[NumberOfFunctions]        */
-    ULONG   AddressOfNames;             /* RVA of ULONG[NumberOfNames], sorted    */
-    ULONG   AddressOfNameOrdinals;      /* RVA of USHORT[NumberOfNames]           */
-} IMAGE_EXPORT_DIRECTORY;
 
 /* The loaded modules: EXN_SYSTEM_MODULES (exntos.h). */
 #define KERNEL_MODULE_INDEX     0
@@ -151,8 +95,12 @@ typedef struct _IMAGE_EXPORT_DIRECTORY {
 #define KERNEL_WITNESS_EXPORT   "KeSetEvent"
 #define HAL_WITNESS_EXPORT      "KfRaiseIrql"
 
+/* The OS loader's parameters, NULL once the kernel has started. */
+__declspec(dllimport) extern PVOID KeLoaderBlock;
+
 #define EXPORTS_POOL_TAG        0x78456E45UL    /* "EnEx" (shown reversed in pool dumps) */
 #define CR0_WRITE_PROTECT       0x00010000UL    /* CR0.WP */
+#define PAGE_BYTES              0x1000UL
 
 /*----------------------------------------------------------------------------
  * Windows XP's routines Windows 2000 lacks, and where each comes from.
@@ -494,11 +442,6 @@ static BOOLEAN       g_entryPublished[XP_KERNEL_EXPORT_COUNT];
 
 /* The table hidclass.sys got: the only library that leaves memory again when
    its last driver has gone (exntos_hidclass.c), and the table with it. */
-typedef struct _EXN_PUBLISHED_TABLE {
-    volatile ULONG *DirectoryAddressWord;   /* in the library's header                      */
-    ULONG           ModulesOwnDirectoryRva; /* what it said before                          */
-    PVOID           Block;                  /* NULL: no table published                     */
-} EXN_PUBLISHED_TABLE;
 static EXN_PUBLISHED_TABLE g_hidclassTable;
 
 /*----------------------------------------------------------------------------
@@ -510,15 +453,6 @@ static ULONG AsciiLength(const char *text)
     ULONG length = 0;
     while (text[length] != '\0') length++;
     return length;
-}
-
-/* The loader's order of export names: byte by byte, unsigned, as
-   MiSnapThunk's and MiFindExportedRoutineByName's binary searches compare. */
-static LONG CompareExportNames(const char *left, const char *right)
-{
-    const UCHAR *a = (const UCHAR *)left, *b = (const UCHAR *)right;
-    while (*a != 0 && *a == *b) { a++; b++; }
-    return (LONG)*a - (LONG)*b;
 }
 
 /*----------------------------------------------------------------------------
@@ -573,96 +507,7 @@ static void RecordWithheldExports(void)
 }
 
 /*----------------------------------------------------------------------------
- * One module's view: its base, size and export directory, checked to lie
- * inside the image before anything is read through it.
- *--------------------------------------------------------------------------*/
-typedef struct _EXN_MODULE_EXPORTS {
-    UCHAR                  *Base;
-    ULONG                   ImageSize;
-    volatile ULONG         *DirectoryAddressWord;   /* DataDirectory[EXPORT].VirtualAddress in the header */
-    ULONG                   DirectoryRva;           /* the module's own export directory: its place ...   */
-    ULONG                   DirectorySize;          /* ... and its extent (DataDirectory[EXPORT].Size)    */
-    IMAGE_EXPORT_DIRECTORY *Directory;
-    ULONG                  *Functions;
-    ULONG                  *Names;
-    USHORT                 *NameOrdinals;
-} EXN_MODULE_EXPORTS;
-
-static BOOLEAN RangeInImage(const EXN_MODULE_EXPORTS *module, ULONG rva, ULONG bytes)
-{
-    return rva < module->ImageSize && bytes <= module->ImageSize - rva;
-}
-
-static BOOLEAN OpenModuleExports(UCHAR *base, ULONG imageSize, EXN_MODULE_EXPORTS *module)
-{
-    ULONG ntHeaders, numberOfDirectories;
-    IMAGE_DATA_DIRECTORY *exportEntry;
-    IMAGE_EXPORT_DIRECTORY *directory;
-
-    memset(module, 0, sizeof(*module));
-    module->Base = base;
-    module->ImageSize = imageSize;
-    if (base == NULL || imageSize < 0x200 || *(USHORT *)base != IMAGE_DOS_SIGNATURE) return FALSE;
-    ntHeaders = *(ULONG *)(base + DOS_HEADER_LFANEW);
-    if (!RangeInImage(module, ntHeaders, NT_HEADERS_DATA_DIRECTORY + sizeof(IMAGE_DATA_DIRECTORY))) return FALSE;
-    if (*(ULONG *)(base + ntHeaders) != IMAGE_NT_SIGNATURE ||
-        *(USHORT *)(base + ntHeaders + NT_HEADERS_OPTIONAL_MAGIC) != IMAGE_NT_OPTIONAL_HDR32_MAGIC)
-        return FALSE;
-    numberOfDirectories = *(ULONG *)(base + ntHeaders + NT_HEADERS_NUMBER_OF_RVA_AND_SIZES);
-    if (numberOfDirectories <= IMAGE_DIRECTORY_ENTRY_EXPORT) return FALSE;
-
-    exportEntry = (IMAGE_DATA_DIRECTORY *)(base + ntHeaders + NT_HEADERS_DATA_DIRECTORY);
-    if (exportEntry->VirtualAddress == 0 ||
-        !RangeInImage(module, exportEntry->VirtualAddress, sizeof(IMAGE_EXPORT_DIRECTORY)))
-        return FALSE;
-    directory = (IMAGE_EXPORT_DIRECTORY *)(base + exportEntry->VirtualAddress);
-    if (directory->NumberOfFunctions == 0 || directory->NumberOfFunctions > 0xFFFF ||
-        directory->NumberOfNames > directory->NumberOfFunctions ||
-        !RangeInImage(module, directory->AddressOfFunctions, directory->NumberOfFunctions * sizeof(ULONG)) ||
-        !RangeInImage(module, directory->AddressOfNames, directory->NumberOfNames * sizeof(ULONG)) ||
-        !RangeInImage(module, directory->AddressOfNameOrdinals, directory->NumberOfNames * sizeof(USHORT)))
-        return FALSE;
-
-    module->DirectoryAddressWord = &exportEntry->VirtualAddress;
-    module->DirectoryRva = exportEntry->VirtualAddress;
-    module->DirectorySize = exportEntry->Size;
-    module->Directory = directory;
-    module->Functions = (ULONG *)(base + directory->AddressOfFunctions);
-    module->Names = (ULONG *)(base + directory->AddressOfNames);
-    module->NameOrdinals = (USHORT *)(base + directory->AddressOfNameOrdinals);
-    return TRUE;
-}
-
-/* The name of one of the module's own exports (NULL when its name lies
-   outside the image). */
-static const char *ExportNameAt(const EXN_MODULE_EXPORTS *module, ULONG index)
-{
-    ULONG rva = module->Names[index];
-    return RangeInImage(module, rva, 1) ? (const char *)(module->Base + rva) : NULL;
-}
-
-/* The function RVA of the module's own export `name`, or 0 when it has none
-   -- the same binary search the loader runs. */
-static ULONG FindModuleExport(const EXN_MODULE_EXPORTS *module, const char *name)
-{
-    LONG low = 0, high = (LONG)module->Directory->NumberOfNames - 1;
-    while (low <= high) {
-        LONG middle = (low + high) / 2;
-        const char *candidate = ExportNameAt(module, (ULONG)middle);
-        LONG order;
-        if (candidate == NULL) return 0;
-        order = CompareExportNames(name, candidate);
-        if (order == 0) {
-            USHORT ordinal = module->NameOrdinals[middle];
-            return ordinal < module->Directory->NumberOfFunctions ? module->Functions[ordinal] : 0;
-        }
-        if (order < 0) high = middle - 1; else low = middle + 1;
-    }
-    return 0;
-}
-
-/*----------------------------------------------------------------------------
- * Writing the header's directory word.
+ * Writing into a module's pages, which may be mapped read-only (exntos.h).
  *--------------------------------------------------------------------------*/
 static ULONG ReadControlRegister0(void)
 {
@@ -676,85 +521,95 @@ static void WriteControlRegister0(ULONG value)
     __asm__ __volatile__("movl %0, %%cr0" : : "r"(value) : "memory");
 }
 
-/* One aligned 32-bit store into a page that may be mapped read-only: the
-   page is touched first (a resident kernel image page, but the store must not
-   be the access that finds out), then, with interrupts off on this processor,
-   CR0.WP is cleared for the store and set again. Shared (exntos.h): the
-   registry callbacks store the kernel's service-table entries with it. */
+/* What to give back to EndWriteThroughProtection. */
+typedef struct _EXN_WRITE_STATE {
+    ULONG ProcessorFlags;
+    ULONG ControlRegister0;
+} EXN_WRITE_STATE;
+
+/* Interrupts off on this processor, so that nothing else runs on it, and its
+   write protection lifted. A page fault cannot be answered from here on: the
+   caller has touched the pages it writes. */
+static EXN_WRITE_STATE BeginWriteThroughProtection(void)
+{
+    EXN_WRITE_STATE state;
+    __asm__ __volatile__("pushfl\n\tpopl %0\n\tcli" : "=r"(state.ProcessorFlags) : : "memory");
+    state.ControlRegister0 = ReadControlRegister0();
+    WriteControlRegister0(state.ControlRegister0 & ~CR0_WRITE_PROTECT);
+    return state;
+}
+
+static void EndWriteThroughProtection(EXN_WRITE_STATE state)
+{
+    WriteControlRegister0(state.ControlRegister0);
+    __asm__ __volatile__("pushl %0\n\tpopfl" : : "r"(state.ProcessorFlags) : "memory", "cc");
+}
+
 void ExnStoreIntoReadOnlyKernelWord(volatile ULONG *word, ULONG value)
 {
-    ULONG flags, controlRegister0;
+    EXN_WRITE_STATE state;
     (void)*word;
-    __asm__ __volatile__("pushfl\n\tpopl %0\n\tcli" : "=r"(flags) : : "memory");
-    controlRegister0 = ReadControlRegister0();
-    WriteControlRegister0(controlRegister0 & ~CR0_WRITE_PROTECT);
+    state = BeginWriteThroughProtection();
     *word = value;
-    WriteControlRegister0(controlRegister0);
-    __asm__ __volatile__("pushl %0\n\tpopfl" : : "r"(flags) : "memory", "cc");
+    EndWriteThroughProtection(state);
+}
+
+/* Page by page: interrupts are off no longer than the copy of one page
+   takes. */
+void ExnCopyIntoReadOnlyKernelMemory(PVOID destination, const void *source, ULONG bytes)
+{
+    UCHAR *to = (UCHAR *)destination;
+    const UCHAR *from = (const UCHAR *)source;
+    while (bytes != 0) {
+        ULONG leftInPage = PAGE_BYTES - ((ULONG)(ULONG_PTR)to & (PAGE_BYTES - 1));
+        ULONG part = bytes < leftInPage ? bytes : leftInPage;
+        EXN_WRITE_STATE state;
+        (void)*(volatile UCHAR *)to;
+        state = BeginWriteThroughProtection();
+        memcpy(to, from, part);
+        EndWriteThroughProtection(state);
+        to += part;
+        from += part;
+        bytes -= part;
+    }
 }
 
 /*----------------------------------------------------------------------------
- * One module: the new entries, the merged directory, the header word.
+ * One module: the entries it gets.
  *--------------------------------------------------------------------------*/
-typedef struct _EXN_NEW_EXPORT {
-    const char *Name;
-    ULONG       FunctionRva;
-    ULONG       EntryIndex;             /* in g_xpKernelExports */
-} EXN_NEW_EXPORT;
 
-/* Publish the entries of g_xpKernelExports that belong to `which` in
-   `module`. Returns how many names were added (0 also when the module
-   already has every one of them). */
-/* Whether the module's function entry `rva` is a forwarder -- the loader's
-   rule: an address inside the export directory's own extent is the text
-   "MODULE.Name" of a routine another module exports (videoprt.sys forwards
-   VideoPortZeroMemory to NTOSKRNL.RtlZeroMemory, scsiport.sys its memory
-   routines the same way). The length of that text with its NUL, or 0. */
-static ULONG ForwarderBytes(const EXN_MODULE_EXPORTS *module, ULONG rva)
+/* Publishes the entries of g_xpKernelExports that belong to `which` in
+   `module`. Returns how many names were added (0 also when the module already
+   has every one of them). `relocationsInMemory`: exntos_exporttable.h. */
+static ULONG PublishModuleExports(const EXN_MODULE_EXPORTS *module, EXN_EXPORT_MODULE which, BOOLEAN relocationsInMemory)
 {
-    ULONG length = 0;
-    if (rva < module->DirectoryRva || rva - module->DirectoryRva >= module->DirectorySize) return 0;
-    while (rva + length < module->DirectoryRva + module->DirectorySize && module->Base[rva + length] != 0) length++;
-    return rva + length < module->DirectoryRva + module->DirectorySize ? length + 1 : 0;
-}
-
-static ULONG PublishModuleExports(EXN_MODULE_EXPORTS *module, EXN_EXPORT_MODULE which)
-{
-    EXN_NEW_EXPORT *additions;          /* in pool: the table has grown past a kernel stack's comfort */
-    ULONG additionCount = 0, nameBytes = 0, forwarderBytes = 0, index;
-    char *forwarderStrings;
-    ULONG oldFunctions, oldNames, newFunctions, newNames, blockBytes;
-    UCHAR *block, *cursor;
-    IMAGE_EXPORT_DIRECTORY *newDirectory;
-    ULONG *newFunctionTable, *newNameTable;
-    USHORT *newOrdinalTable;
-    char *nameStrings;
-    ULONG oldIndex, addIndex, outIndex;
+    EXN_NEW_EXPORT *additions;          /* in pool: the list has grown past a kernel stack's comfort */
+    ULONG additionCount = 0, index;
+    EXN_PUBLISHED_TABLE published;
 
     additions = (EXN_NEW_EXPORT *)ExAllocatePoolWithTag(PAGED_POOL, XP_KERNEL_EXPORT_COUNT * sizeof(EXN_NEW_EXPORT),
                                                         EXPORTS_POOL_TAG);
     if (additions == NULL) return 0;
 
-    /* The entries this module gets, in ascending name order (insertion sort:
-       a few dozen at most). */
+    /* In ascending name order (insertion sort: a hundred or two at most). */
     for (index = 0; index < XP_KERNEL_EXPORT_COUNT; index++) {
         const EXN_XP_EXPORT *entry = &g_xpKernelExports[index];
         ULONG functionRva, position;
         if (entry->Module != which) continue;
-        if (FindModuleExport(module, entry->Name) != 0) continue;          /* native wins */
+        if (ExnFindModuleExport(module, entry->Name) != 0) continue;       /* native wins */
         if (entry->Available != NULL && !entry->Available()) {             /* not on this kernel */
             NoteWithheldExport(entry->Name);
             continue;
         }
         if (entry->Routine != NULL) {
-            /* Modulo 2^32, as the loader adds it back (see the top of the file). */
+            /* Modulo 2^32, as the loader adds it back (see HOW). */
             functionRva = (ULONG)((ULONG_PTR)entry->Routine - (ULONG_PTR)module->Base);
         } else {
-            functionRva = FindModuleExport(module, entry->SameRoutineAs);
+            functionRva = ExnFindModuleExport(module, entry->SameRoutineAs);
             if (functionRva == 0) continue;                                /* nothing to name twice */
         }
         position = additionCount;
-        while (position > 0 && CompareExportNames(entry->Name, additions[position - 1].Name) < 0) {
+        while (position > 0 && ExnCompareExportNames(entry->Name, additions[position - 1].Name) < 0) {
             additions[position] = additions[position - 1];
             position--;
         }
@@ -762,118 +617,11 @@ static ULONG PublishModuleExports(EXN_MODULE_EXPORTS *module, EXN_EXPORT_MODULE 
         additions[position].FunctionRva = functionRva;
         additions[position].EntryIndex = index;
         additionCount++;
-        nameBytes += AsciiLength(entry->Name) + 1;
-    }
-    if (additionCount == 0) {
-        ExFreePool(additions);
-        return 0;
     }
 
-    oldFunctions = module->Directory->NumberOfFunctions;
-    oldNames = module->Directory->NumberOfNames;
-    newFunctions = oldFunctions + additionCount;
-    newNames = oldNames + additionCount;
-    if (newFunctions > 0xFFFF) {                                           /* ordinals are 16-bit */
-        ExFreePool(additions);
-        return 0;
-    }
-
-    /* The forwarders stay forwarders: the loader recognizes one by its address
-       lying inside the export directory's extent, the data directory's Size,
-       which stays as it is (one word changes: the directory's place). So
-       their texts are copied right behind the new directory, inside that
-       extent -- a module whose forwarders do not fit there keeps its table. */
-    for (index = 0; index < oldFunctions; index++) forwarderBytes += ForwarderBytes(module, module->Functions[index]);
-    if (sizeof(IMAGE_EXPORT_DIRECTORY) + forwarderBytes > module->DirectorySize && forwarderBytes != 0) {
-        ExFreePool(additions);
-        return 0;
-    }
-
-    blockBytes = sizeof(IMAGE_EXPORT_DIRECTORY) + forwarderBytes + newFunctions * sizeof(ULONG) +
-                 newNames * sizeof(ULONG) + newNames * sizeof(USHORT) + nameBytes;
-    block = (UCHAR *)ExAllocatePoolWithTag(NONPAGED_POOL, blockBytes, EXPORTS_POOL_TAG);
-    if (block == NULL) {
-        ExFreePool(additions);
-        return 0;
-    }
-
-    cursor = block;
-    newDirectory = (IMAGE_EXPORT_DIRECTORY *)cursor;      cursor += sizeof(IMAGE_EXPORT_DIRECTORY);
-    forwarderStrings = (char *)cursor;                     cursor += forwarderBytes;
-    newFunctionTable = (ULONG *)cursor;                    cursor += newFunctions * sizeof(ULONG);
-    newNameTable = (ULONG *)cursor;                        cursor += newNames * sizeof(ULONG);
-    newOrdinalTable = (USHORT *)cursor;                    cursor += newNames * sizeof(USHORT);
-    nameStrings = (char *)cursor;
-
-#define BLOCK_RVA(pointer) ((ULONG)((ULONG_PTR)(pointer) - (ULONG_PTR)module->Base))
-
-    /* The functions: every original one at its own ordinal (a forwarder at
-       its copied text), the new ones after them -- a second name of a
-       forwarded routine forwarded the same way. */
-    for (index = 0; index < oldFunctions; index++) {
-        ULONG rva = module->Functions[index], length = ForwarderBytes(module, rva);
-        if (length != 0) {
-            memcpy(forwarderStrings, module->Base + rva, length);
-            newFunctionTable[index] = BLOCK_RVA(forwarderStrings);
-            forwarderStrings += length;
-        } else {
-            newFunctionTable[index] = rva;
-        }
-    }
-    for (addIndex = 0; addIndex < additionCount; addIndex++) {
-        ULONG rva = additions[addIndex].FunctionRva;
-        if (ForwarderBytes(module, rva) != 0) {
-            for (index = 0; index < oldFunctions && module->Functions[index] != rva; index++) {
-            }
-            if (index < oldFunctions) rva = newFunctionTable[index];
-        }
-        newFunctionTable[oldFunctions + addIndex] = rva;
-    }
-
-    /* The names: the two sorted lists merged. */
-    oldIndex = addIndex = outIndex = 0;
-    while (oldIndex < oldNames || addIndex < additionCount) {
-        BOOLEAN takeOld;
-        if (addIndex == additionCount) takeOld = TRUE;
-        else if (oldIndex == oldNames) takeOld = FALSE;
-        else {
-            const char *oldName = ExportNameAt(module, oldIndex);
-            takeOld = oldName != NULL && CompareExportNames(oldName, additions[addIndex].Name) < 0;
-        }
-        if (takeOld) {
-            newNameTable[outIndex] = module->Names[oldIndex];
-            newOrdinalTable[outIndex] = module->NameOrdinals[oldIndex];
-            oldIndex++;
-        } else {
-            ULONG length = AsciiLength(additions[addIndex].Name) + 1;
-            memcpy(nameStrings, additions[addIndex].Name, length);
-            newNameTable[outIndex] = BLOCK_RVA(nameStrings);
-            newOrdinalTable[outIndex] = (USHORT)(oldFunctions + addIndex);
-            nameStrings += length;
-            addIndex++;
-        }
-        outIndex++;
-    }
-
-    /* The directory itself: the module's own, with the new counts and
-       tables. */
-    *newDirectory = *module->Directory;
-    newDirectory->NumberOfFunctions = newFunctions;
-    newDirectory->NumberOfNames = newNames;
-    newDirectory->AddressOfFunctions = BLOCK_RVA(newFunctionTable);
-    newDirectory->AddressOfNames = BLOCK_RVA(newNameTable);
-    newDirectory->AddressOfNameOrdinals = BLOCK_RVA(newOrdinalTable);
-
-    /* From here on the loader binds drivers through the new directory. The
-       block stays for as long as the module does. */
-    ExnStoreIntoReadOnlyKernelWord(module->DirectoryAddressWord, BLOCK_RVA(newDirectory));
-    if (which == EXN_EXPORT_FROM_HIDCLASS) {
-        g_hidclassTable.DirectoryAddressWord = module->DirectoryAddressWord;
-        g_hidclassTable.ModulesOwnDirectoryRva = module->DirectoryRva;
-        g_hidclassTable.Block = block;
-    }
-#undef BLOCK_RVA
-    for (addIndex = 0; addIndex < additionCount; addIndex++) g_entryPublished[additions[addIndex].EntryIndex] = TRUE;
+    if (!ExnExtendModuleExports(module, additions, additionCount, relocationsInMemory, &published)) additionCount = 0;
+    if (additionCount != 0 && which == EXN_EXPORT_FROM_HIDCLASS) g_hidclassTable = published;
+    for (index = 0; index < additionCount; index++) g_entryPublished[additions[index].EntryIndex] = TRUE;
     ExFreePool(additions);
     return additionCount;
 }
@@ -884,10 +632,8 @@ static ULONG PublishModuleExports(EXN_MODULE_EXPORTS *module, EXN_EXPORT_MODULE 
 void ExnWithdrawHidClassExports(void)
 {
     ULONG index;
-    if (g_hidclassTable.Block == NULL) return;
-    ExnStoreIntoReadOnlyKernelWord(g_hidclassTable.DirectoryAddressWord, g_hidclassTable.ModulesOwnDirectoryRva);
-    ExFreePool(g_hidclassTable.Block);
-    g_hidclassTable.Block = NULL;
+    if (g_hidclassTable.DirectoryEntry == NULL) return;
+    ExnWithdrawModuleExports(&g_hidclassTable);
     for (index = 0; index < XP_KERNEL_EXPORT_COUNT; index++) {
         if (g_xpKernelExports[index].Module != EXN_EXPORT_FROM_HIDCLASS || !g_entryPublished[index]) continue;
         g_entryPublished[index] = FALSE;
@@ -939,11 +685,12 @@ PVOID ExnFindLoadedExport(const char *moduleFileName, const char *name)
     if (modules == NULL) return NULL;
     for (index = 0; index < modules->NumberOfModules && routine == NULL; index++) {
         if (!ExnIsModuleNamed(&modules->Modules[index], moduleFileName) ||
-            !OpenModuleExports((UCHAR *)modules->Modules[index].ImageBase, modules->Modules[index].ImageSize, &module))
+            !ExnOpenModuleExports((UCHAR *)modules->Modules[index].ImageBase, modules->Modules[index].ImageSize, &module))
             continue;
-        rva = FindModuleExport(&module, name);
-        /* An address inside the directory would be another module's name. */
-        if (rva != 0 && RangeInImage(&module, rva, 1) && (rva < module.DirectoryRva || rva - module.DirectoryRva >= module.DirectorySize))
+        rva = ExnFindModuleExport(&module, name);
+        /* The driver's own code: not another module's name (a forwarder), not a
+           routine of ExNtos.sys under a name published here. */
+        if (rva != 0 && rva < module.ImageSize && !ExnIsForwardedExport(&module, rva))
             routine = module.Base + rva;
     }
     ExFreePool(modules);
@@ -964,7 +711,7 @@ static const EXN_MODULE_EXPORTS *g_libraryBeingPublished;
 
 static PVOID LibraryExportOf(const char *name)
 {
-    ULONG rva = g_libraryBeingPublished != NULL ? FindModuleExport(g_libraryBeingPublished, name) : 0;
+    ULONG rva = g_libraryBeingPublished != NULL ? ExnFindModuleExport(g_libraryBeingPublished, name) : 0;
     return rva != 0 ? (PVOID)(g_libraryBeingPublished->Base + rva) : NULL;
 }
 
@@ -992,7 +739,7 @@ static const EXN_LIBRARY g_libraries[] = {
 #define LIBRARY_COUNT (sizeof(g_libraries) / sizeof(g_libraries[0]))
 
 /* The library's layout first, then its names. */
-static ULONG PublishLibraryExports(EXN_MODULE_EXPORTS *library, const EXN_LIBRARY *which)
+static ULONG PublishLibraryExports(const EXN_MODULE_EXPORTS *library, const EXN_LIBRARY *which, BOOLEAN relocationsInMemory)
 {
     ULONG published;
     EXN_CODE_IMAGE image;
@@ -1000,7 +747,7 @@ static ULONG PublishLibraryExports(EXN_MODULE_EXPORTS *library, const EXN_LIBRAR
     image.Size = library->ImageSize;
     g_libraryBeingPublished = library;
     if (which->LearnLayout != NULL) which->LearnLayout(&image, LibraryExportOf);
-    published = PublishModuleExports(library, which->Module);
+    published = PublishModuleExports(library, which->Module, relocationsInMemory);
     g_libraryBeingPublished = NULL;
     return published;
 }
@@ -1072,8 +819,9 @@ static void __stdcall KernelImageLoaded(UNICODE_STRING *fullImageName, HANDLE pr
     for (index = 0; index < LIBRARY_COUNT; index++)
         if (PathNamesFile(fullImageName, g_libraries[index].FileName)) break;
     if (index == LIBRARY_COUNT) return;
-    if (!OpenModuleExports((UCHAR *)imageInfo->ImageBase, imageInfo->ImageSize, &library)) return;
-    InterlockedExchangeAdd(&g_publishedExportCount, (LONG)PublishLibraryExports(&library, &g_libraries[index]));
+    if (!ExnOpenModuleExports((UCHAR *)imageInfo->ImageBase, imageInfo->ImageSize, &library)) return;
+    /* Just mapped: every section is there, the relocations too. */
+    InterlockedExchangeAdd(&g_publishedExportCount, (LONG)PublishLibraryExports(&library, &g_libraries[index], TRUE));
     if (g_withheldLength != withheldBefore && InterlockedExchange(&g_recordQueued, TRUE) == FALSE) {
         g_recordWorkItem.List.Flink = NULL;
         g_recordWorkItem.WorkerRoutine = RecordWithheldExportsLater;
@@ -1085,28 +833,42 @@ static void __stdcall KernelImageLoaded(UNICODE_STRING *fullImageName, HANDLE pr
 /*----------------------------------------------------------------------------
  * The start.
  *--------------------------------------------------------------------------*/
+
+/* Whether the modules the OS loader loaded still have the sections Windows
+   2000 throws away at the end of its start (exntos_exporttable.c, WHERE). The
+   kernel clears KeLoaderBlock before it creates the Session Manager, the
+   first program, and frees them later in the same thread
+   (Phase1Initialization): as long as the pointer is set, no driver can be
+   running anywhere but inside that thread's start of the boot and system
+   drivers. */
+static BOOLEAN StartUpSectionsAreInMemory(void)
+{
+    return KeLoaderBlock != NULL;
+}
+
 void ExnPublishKernelExports(void)
 {
     EXN_SYSTEM_MODULES *list = ExnTakeSystemModules(EXPORTS_POOL_TAG);
     EXN_MODULE_EXPORTS kernel, hal, libraries[LIBRARY_COUNT];
     BOOLEAN haveKernel, haveHal, haveLibrary[LIBRARY_COUNT];
+    const BOOLEAN relocationsInMemory = StartUpSectionsAreInMemory();
     ULONG index, libraryIndex;
 
     if (list == NULL) return;
     haveKernel = list->NumberOfModules > KERNEL_MODULE_INDEX &&
-                 OpenModuleExports((UCHAR *)list->Modules[KERNEL_MODULE_INDEX].ImageBase,
-                                   list->Modules[KERNEL_MODULE_INDEX].ImageSize, &kernel) &&
-                 FindModuleExport(&kernel, KERNEL_WITNESS_EXPORT) != 0;
+                 ExnOpenModuleExports((UCHAR *)list->Modules[KERNEL_MODULE_INDEX].ImageBase,
+                                      list->Modules[KERNEL_MODULE_INDEX].ImageSize, &kernel) &&
+                 ExnFindModuleExport(&kernel, KERNEL_WITNESS_EXPORT) != 0;
     haveHal = list->NumberOfModules > HAL_MODULE_INDEX &&
-              OpenModuleExports((UCHAR *)list->Modules[HAL_MODULE_INDEX].ImageBase,
-                                list->Modules[HAL_MODULE_INDEX].ImageSize, &hal) &&
-              FindModuleExport(&hal, HAL_WITNESS_EXPORT) != 0;
+              ExnOpenModuleExports((UCHAR *)list->Modules[HAL_MODULE_INDEX].ImageBase,
+                                   list->Modules[HAL_MODULE_INDEX].ImageSize, &hal) &&
+              ExnFindModuleExport(&hal, HAL_WITNESS_EXPORT) != 0;
     for (libraryIndex = 0; libraryIndex < LIBRARY_COUNT; libraryIndex++) {
         haveLibrary[libraryIndex] = FALSE;
         for (index = 0; index < list->NumberOfModules && !haveLibrary[libraryIndex]; index++) {
             if (!ExnIsModuleNamed(&list->Modules[index], g_libraries[libraryIndex].FileName)) continue;
-            haveLibrary[libraryIndex] = OpenModuleExports((UCHAR *)list->Modules[index].ImageBase,
-                                                          list->Modules[index].ImageSize, &libraries[libraryIndex]);
+            haveLibrary[libraryIndex] = ExnOpenModuleExports((UCHAR *)list->Modules[index].ImageBase,
+                                                             list->Modules[index].ImageSize, &libraries[libraryIndex]);
         }
     }
     for (index = 0; index < list->NumberOfModules; index++)
@@ -1116,8 +878,10 @@ void ExnPublishKernelExports(void)
     /* Both or neither: a driver built for Windows XP that finds only half of
        what it imports still does not load, and nothing would be gained. */
     if (!haveKernel || !haveHal) return;
-    InterlockedExchangeAdd(&g_publishedExportCount, (LONG)PublishModuleExports(&kernel, EXN_EXPORT_FROM_KERNEL));
-    InterlockedExchangeAdd(&g_publishedExportCount, (LONG)PublishModuleExports(&hal, EXN_EXPORT_FROM_HAL));
+    InterlockedExchangeAdd(&g_publishedExportCount,
+                           (LONG)PublishModuleExports(&kernel, EXN_EXPORT_FROM_KERNEL, relocationsInMemory));
+    InterlockedExchangeAdd(&g_publishedExportCount,
+                           (LONG)PublishModuleExports(&hal, EXN_EXPORT_FROM_HAL, relocationsInMemory));
 
     /* The libraries now if they are loaded already (the OS loader loads
        ndis.sys, scsiport.sys and any library a boot driver imports), and
@@ -1126,7 +890,8 @@ void ExnPublishKernelExports(void)
     for (libraryIndex = 0; libraryIndex < LIBRARY_COUNT; libraryIndex++)
         if (haveLibrary[libraryIndex])
             InterlockedExchangeAdd(&g_publishedExportCount,
-                                   (LONG)PublishLibraryExports(&libraries[libraryIndex], &g_libraries[libraryIndex]));
+                                   (LONG)PublishLibraryExports(&libraries[libraryIndex], &g_libraries[libraryIndex],
+                                                               relocationsInMemory));
     if (NT_SUCCESS(PsSetLoadImageNotifyRoutine(KernelImageLoaded))) ExnKeepLoadedUntilRestart();
 
     RecordWithheldExports();
@@ -1148,7 +913,7 @@ BOOLEAN ExnIsPublishedKernelExport(const char *name)
         if (!g_entryPublished[index] ||
             (entry->Module != EXN_EXPORT_FROM_KERNEL && entry->Module != EXN_EXPORT_FROM_HAL))
             continue;
-        if (CompareExportNames(entry->Name, name) == 0) return TRUE;
+        if (ExnCompareExportNames(entry->Name, name) == 0) return TRUE;
     }
     return FALSE;
 }
@@ -1159,7 +924,7 @@ static BOOLEAN IsPublishedInLibrary(ULONG index, const char *libraryFileName)
     if (!g_entryPublished[index]) return FALSE;
     for (library = 0; library < LIBRARY_COUNT; library++)
         if (g_libraries[library].Module == g_xpKernelExports[index].Module)
-            return CompareExportNames(g_libraries[library].FileName, libraryFileName) == 0;
+            return ExnCompareExportNames(g_libraries[library].FileName, libraryFileName) == 0;
     return FALSE;
 }
 
@@ -1169,7 +934,7 @@ PVOID ExnFindPublishedRoutine(const char *libraryFileName, const char *name)
 {
     ULONG index;
     for (index = 0; index < XP_KERNEL_EXPORT_COUNT; index++)
-        if (IsPublishedInLibrary(index, libraryFileName) && CompareExportNames(g_xpKernelExports[index].Name, name) == 0)
+        if (IsPublishedInLibrary(index, libraryFileName) && ExnCompareExportNames(g_xpKernelExports[index].Name, name) == 0)
             return g_xpKernelExports[index].Routine;
     return NULL;
 }

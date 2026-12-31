@@ -1036,11 +1036,12 @@ loads the driver (MiResolveImageReferences): one name the kernel does not export
 the .NET Framework's WCF registration and every HTTP Server API program use -- imports 25 routines Windows 2000
 does not export.
 
-**How** (`modules/exntos/exntos_exports.c`). ExNtos.sys builds, for the kernel and for the HAL, a complete export
-directory in nonpaged pool -- every export the module has, at its own ordinal and address, plus the new names, the
-name table sorted for the loader's binary search -- and points the module's in-memory header at it
-(DataDirectory[EXPORT], one aligned word written with the processor's write protection lifted for that store; a
-loader on another processor sees the old directory or the new one). The loader and MmGetSystemRoutineAddress read
+**How** (`modules/exntos/exntos_exports.c`: which names; `exntos_exporttable.c`: the table). ExNtos.sys builds, for
+the kernel and for the HAL, a complete export directory -- every export the module has, at its own ordinal and
+address, plus the new names, the name table sorted for the loader's binary search --, puts it into the module's own
+image in memory, where its relocations were (since 2026-12-31, B55; in nonpaged pool before), and points the module's
+in-memory header at it (DataDirectory[EXPORT], written with the processor's write protection lifted for these stores;
+a loader on another processor sees the old directory or the new one). The loader and MmGetSystemRoutineAddress read
 the directory through the header each time, so drivers loaded afterwards bind to the new names. Nothing on disk
 changes; a name the running module already exports keeps its own ("native wins").
 
@@ -1225,9 +1226,10 @@ before the first driver built for Windows XP is loaded. A system-start ExNtos.sy
     routine (PsSetLoadImageNotifyRoutine), which Windows 2000's MmLoadSystemImage calls for every kernel-mode image
     -- the libraries a driver imports included, which MiResolveImageReferences loads through MmLoadSystemImage --
     after the image is mapped and before the importing driver is bound, with the kernel's image loads serialized
-    (MmSystemLoadLock). The routine reads ks.sys's image and writes its header word, nothing else; the names a
-    library's own check withholds then are added to `WithheldExports` by a work item. ks.sys is loaded only when a
-    driver needs it, as on Windows XP (no more volatile "ExNtosKs" service at start);
+    (MmSystemLoadLock). The routine reads ks.sys's image and writes the new table and the header's words for it
+    (B55), nothing else; the names a library's own check withholds then are added to `WithheldExports` by a work
+    item. ks.sys is loaded only when a driver needs it, as on Windows XP (no more volatile "ExNtosKs" service at
+    start);
   - **the boot drivers built for Windows XP that the OS loader left out are started** (`exntos_bootdrivers.c`)
     from ExNtos.sys's driver reinitialization routine (IoRegisterDriverReinitialization): the kernel calls it once
     its system-start drivers are in -- IoInitSystem, after IopInitializeSystemDrivers, the first time it calls a
@@ -1803,11 +1805,11 @@ and Windows 2000 stopped at its first boot after the upgrade (KMODE_EXCEPTION_NO
 names, then a fault in the bug check path and a triple fault, which QEMU 8.2's TCG turns into an assertion of its
 own). Found with QEMU's interrupt log (the first fault with a stack pointer odd by three) and the guest debugger
 (the faulting address inside VIDEOPRT.SYS's export names). Now the texts are copied right behind the new
-directory, inside the extent kept, and every forwarded entry -- and a second name of one -- points at its copy
-(`exntos_exports.c`, ForwarderBytes); a module whose texts would not fit keeps its own table. Neither the kernel
-nor the HAL forwards anything, which is why the kernel's and the HAL's tables never showed it. XPKTST2.SYS checks
-that VideoPortMoveMemory, NdisEqualString and ScsiPortReadPortUchar are bound to RtlMoveMemory,
-RtlEqualUnicodeString and READ_PORT_UCHAR.
+directory, inside its extent, and every forwarded entry -- and a second name of one -- points at its copy
+(`exntos_exporttable.c`, ForwarderBytes; for a table in pool, whose extent stays the header's, a module whose texts
+would not fit keeps its own table). Neither the kernel nor the HAL forwards anything, which is why the kernel's and
+the HAL's tables never showed it. XPKTST2.SYS checks that VideoPortMoveMemory, NdisEqualString and
+ScsiPortReadPortUchar are bound to RtlMoveMemory, RtlEqualUnicodeString and READ_PORT_UCHAR.
 
 **Found while testing -- an exception handler's registers.** NtOpenProcessTokenEx called from a user-mode thread
 with a kernel address for the handle stopped Windows 2000 with KMODE_EXCEPTION_NOT_HANDLED: the probe's handler
@@ -5580,6 +5582,38 @@ COM server that Windows starts (InstallShield's IDriver.exe) is not seen; ExSpoo
 does not; messages that are none; a 64-bit and a damaged file; the menu's entries, one used through the shell; remembered programs. PKGVER as above. On the build host `exspoof_needs_hosttest.py` (84, one of them real programs -- Chrome 49, Mypal, Supermium, Steam, Office 2010
 and their libraries -- read a second time with pefile), `exspoofgui_refusal_hosttest.py` (262, Inno Setup's message in 32 languages among them), `exspoofgui_tree_hosttest.py` (24), `exlayers_hosttest.py` (321), `imageversion_hosttest.py` (108). Office 2010 Professional Plus on a machine with nothing but ExWrapper, by
 "Run as newer NT" alone: 0, each of its 18 packages noted as 5.1.2600.3.
+
+### B55. VirtualBox's Guest Additions stopped working once ExWrapper was installed -- FIXED: the kernel's table of exports lies inside the kernel again, as on every Windows (ExNtos.sys, `exntos_exporttable.c`, `test/xpkexportstest_driver.c`), 2026-12-31
+
+**What happened.** On a Windows 2000 (SP4 + Rollup 1, two processors) in VirtualBox with the Guest Additions 7.2.20, everything of theirs was gone after ExWrapper's setup and the restart:
+no shared folders, no clipboard, no mouse integration, no change of the screen's size. The event log said at each start that VBoxGuest and VBoxSF had failed to load. The user sent the machine's disk.
+
+**Why.** ExNtos.sys gives the kernel and the HAL Windows XP's names by a complete new export directory that the module's header in memory names (A19). It lay in nonpaged pool. The kernel's loader does not mind: it adds
+the module's base to whatever address the header and the directory give. But the loader is not the only one that reads these tables. A driver that runs on every Windows from NT 4.0 on looks up by itself what is not everywhere, and it may check what it reads.
+VirtualBox's does: the directory, its three tables and every name have to lie between the end of the module's headers and its SizeOfImage, or the module counts as damaged
+("Missing or invalid export directory", "RTR0Init failed: -227!" in VirtualBox's own log). Then VBoxGuest.sys does not start, and all the rest needs it. VirtualBox was right: on no Windows is an export table anywhere else.
+
+**The fix.** The new table goes into the module's own image, into its relocation section (`exntos_exporttable.c`, whose header has the details). Every kernel, HAL and driver ends with one. It holds the fix-ups for whoever
+loads the image at another address than it was linked for; nobody reads them afterwards, and Windows 2000 throws the section away. Of the kernel's 55 KB the table takes 18, of the HAL's 5 KB one.
+- **When the section is still there.** Windows 2000 throws these sections away when its start is over (phase 1's thread becomes the zero page thread, MmZeroPageThread -> MiFindInitializationCode) and, for a driver it loads itself, after the DriverEntry. ExNtos.sys is a
+  boot driver and comes before: the kernel's KeLoaderBlock is not NULL yet. A library the kernel loads is extended while it is being loaded.
+- **How it stays.** Both go by the marks in the section headers in memory. Without the mark "discardable" the pages are the module's as those of any other section.
+- **What is checked first**: that the section is the last one, that nothing else of the image reaches into it, that its pages are mapped and that it holds whole relocation blocks from beginning to end. The header's entry for the relocations is cleared.
+- **In which order it is written**: the table first, then the header's address, then its extent. A loader on another processor sees the old table or the new one, never a mixture.
+
+**Found while testing: the page in front.** With the mark taken off the relocation section alone, the Guest Additions started, and half a minute later the desktop hung: the sound driver no longer loaded, and winlogon and Explorer waited for it. A RAM dump showed the HAL's new table full of zeros and ndis.sys's not mapped.
+The sections of these modules are not aligned to pages, and MiFindInitializationCode takes discardable sections that follow each other for one range. When the section behind them is the image's last one, it gives away the page they end in as if nothing came after it --
+the HAL and most libraries have INIT, a discardable .rsrc and .reloc in this order, and the table began in that page. So the mark goes from every discardable section at the image's end. (INIT is thrown away all the same: for its name.) The host test has Windows 2000's rule with this trap in it.
+
+**Where the table stays in pool.** videoprt.sys's relocation section is too small (2 KB; the table with its forwarders' texts takes 3), and a module whose section is gone already -- ExNtos.sys started by setup on the running system, before the restart -- has no other place. The loader does not mind, as before; a driver that checks the kernel's tables
+works from the restart on.
+
+**Tested.** On a copy of the user's own disk, on a lab machine with VirtualBox's display and guest device (QEMU with these two written from VirtualBox's published protocol; not in this repository): the failure as on his machine, with VirtualBox's own messages; after setup's upgrade and the restart VBoxGuest, VBoxSF, VBoxMouse, VBoxVideo, VBoxService and VBoxTray run;
+the screen follows two changes of its size, a shared folder is listed, read, written (1.7 MB, compared), renamed and deleted in, the clipboard goes both ways (Cyrillic among it), the mouse is absolute. XPKTEST.EXE reads the kernel's and the HAL's tables by hand as VirtualBox does and
+compares what it finds with the loader and MmGetSystemRoutineAddress (`exporttable-*`): 335 of 335 on that disk, and on a clean machine with 512 MB, with 96 MB and with the PAE kernel; the other driver tests there too (XPHIDT 121, XPTRACE 358, XPBOOTT, XPPNPT, XPDRVST, XPWMIT, and XPDVT 35 + 273 for videoprt.sys's table);
+the first installation before its restart; uninstall. On the build host `exntos_exporttable_hosttest.py` (31356 checks): modules made by chance, a loader that looks after every single store, a reader as strict as VirtualBox's, Windows 2000's way of freeing sections, and 39 kernels, HALs and libraries of
+Windows 2000 (SP4, Rollup 1 and later ones).
+**Not tested**: drag and drop and seamless windows, and a real VirtualBox (the lab machine is QEMU).
 
 ## C. Implementable, but data- or UI-heavy (scheduled after the pure functions)
 

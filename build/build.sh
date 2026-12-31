@@ -1194,7 +1194,7 @@ echo "== ExNtos.sys (ExWrapper's kernel-mode part: Windows XP's processor featur
 EXNTOS_CFLAGS="--target=i686-windows-msvc -march=i586 -mno-mmx -mno-sse -c -Os -ffreestanding \
                -fno-stack-protector -fno-builtin -fms-extensions -fasync-exceptions -Wall -I../modules/exntos -I../include"
 EXNTOS_PARTS="exntos exntos_procinfo exntos_imagename exntos_handleinfo exntos_numa exntos_fastcall exntos_cookie \
-              exntos_debugfilter exntos_exports exntos_pushlock exntos_queuedlock exntos_xpkernel exntos_wmi \
+              exntos_debugfilter exntos_exports exntos_exporttable exntos_pushlock exntos_queuedlock exntos_xpkernel exntos_wmi \
               exntos_memevents exntos_rundown exntos_psaccess exntos_xprtl exntos_obhandles exntos_services \
               exntos_xpmemory exntos_csq exntos_regcallback exntos_threadctx exntos_ks exntos_prefetch \
               exntos_peimage exntos_bootdrivers exntos_wmiprovider exntos_driverload exntos_drivercompat \

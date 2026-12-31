@@ -48,7 +48,7 @@ def temporary_path(name):
 
 def build_driver(output, sources, include_dirs=(), sanitizers="address,undefined",
                  optimization="-O1", warning_flags=("-Wall", "-Werror"), extra_flags=(),
-                 libraries=(), target_32bit=False, windows_sources=True):
+                 libraries=(), target_32bit=False, windows_sources=True, sanitizers_off=()):
     """Compile `sources` into the executable `output`; raise on any compiler error.
 
     sanitizers      comma-separated -fsanitize= list, or None for a plain build.
@@ -56,6 +56,7 @@ def build_driver(output, sources, include_dirs=(), sanitizers="address,undefined
     target_32bit    build with -m32, so ULONG/DWORD/pointers have the sizes of the
                     i386 Windows 2000 target (needed by code written for ILP32).
     windows_sources define away __declspec/__stdcall (False for pure C sources).
+    sanitizers_off  checks of `sanitizers` that do not apply to this code ("alignment").
     """
     command = ["gcc", optimization, "-g"] + list(warning_flags) + list(extra_flags)
     if windows_sources:
@@ -66,6 +67,7 @@ def build_driver(output, sources, include_dirs=(), sanitizers="address,undefined
         command.append("-fsanitize=" + sanitizers)
         if "undefined" in sanitizers:
             command.append("-fno-sanitize-recover=all")
+        command += ["-fno-sanitize=" + sanitizer_check for sanitizer_check in sanitizers_off]
     command += ["-I", INCLUDE_DIR]
     for include_dir in include_dirs:
         command += ["-I", include_dir]

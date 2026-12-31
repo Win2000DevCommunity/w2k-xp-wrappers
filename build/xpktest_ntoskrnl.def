@@ -75,6 +75,7 @@ PsInitialSystemProcess DATA
 PsReturnPoolQuota@12
 PsTerminateSystemThread@4
 RtlInitUnicodeString@8
+MmGetSystemRoutineAddress@4
 ZwClose@4
 memcpy
 memset

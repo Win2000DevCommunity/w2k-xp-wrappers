@@ -83,6 +83,16 @@
                       END around XPKTEST.EXE's own advapi32 calls): the
                       routine sees a user-mode caller's operations, and its
                       refusal reaches the program (ERROR_ACCESS_DENIED).
+    exporttable-*     the kernel's and the HAL's export tables, read by hand
+                      as a driver does that looks up by itself what not
+                      every Windows has: the directory, its three tables and
+                      every name inside the image -- VirtualBox's guest
+                      drivers believe no other table --, and an exported
+                      routine found through them that is the one the loader
+                      bound this driver to and MmGetSystemRoutineAddress
+                      gives (between ExWrapper's setup and the restart the
+                      tables lie in pool, and these checks fail: ExNtos.sys
+                      has to run from the start for a place in the image);
     dbgprint-*        the debug print with a component and a level:
                       DbgQueryDebugFilterState's answers (level 0 on for
                       every component through Kd_WIN2000_Mask, level 3 off
@@ -2056,6 +2066,103 @@ static void TestKernelQueries(void)
           NT_SUCCESS(status) ? *(ULONG *)(numaMap + 8) : (ULONG)status);
 }
 
+/*---------------------------------------------------------------------------
+  The export tables of the running kernel and HAL, as a driver sees them that
+  trusts nothing it has not checked. The numbers are the x86 PE header's
+  (winnt.h).
+---------------------------------------------------------------------------*/
+#define MODULE_LIST_POOL_TAG        0x6D4B7458UL    /* "XtKm" */
+#define MODULE_LIST_BYTES           0x10000         /* some two hundred modules */
+#define PE_HEADER_OFFSET            0x3C
+#define PE_NUMBER_OF_SECTIONS       0x06
+#define PE_SIZE_OF_OPTIONAL_HEADER  0x14
+#define PE_OPTIONAL_HEADER          0x18
+#define PE_SIZE_OF_IMAGE            0x50
+#define PE_EXPORT_DIRECTORY         0x78
+#define PE_SECTION_HEADER_BYTES     0x28
+#define EXPORT_DIRECTORY_BYTES      0x28
+#define EXPORT_FUNCTION_COUNT       0x14            /* in ULONGs from here: the counts of functions and */
+#define EXPORT_FIELDS               5               /* names, the RVAs of functions, names, ordinals    */
+
+/* A table is inside the image when all of it is behind the headers and in
+   front of the image's end, counted in words of 32 bits. */
+static BOOLEAN IsTableInside(ULONG rva, ULONG count, ULONG endOfHeaders, ULONG imageSize)
+{
+    return rva >= endOfHeaders && rva < imageSize && count <= (imageSize - rva) / sizeof(ULONG);
+}
+
+/* The routine `name` in the module's export table, or NULL -- also when a part
+   of the table is outside the image; *complaint then says which: 1 the image's
+   size, 2 the directory, 3 to 5 the functions, names and ordinals, 6 a name. */
+static PVOID FindByHand(const UCHAR *base, ULONG listedSize, const char *name, ULONG *complaint)
+{
+    const UCHAR *headers = base + *(const ULONG *)(base + PE_HEADER_OFFSET);
+    const ULONG imageSize = *(const ULONG *)(headers + PE_SIZE_OF_IMAGE);
+    const ULONG endOfHeaders = (ULONG)(headers - base) + PE_OPTIONAL_HEADER +
+                               *(const USHORT *)(headers + PE_SIZE_OF_OPTIONAL_HEADER) +
+                               *(const USHORT *)(headers + PE_NUMBER_OF_SECTIONS) * PE_SECTION_HEADER_BYTES;
+    const ULONG directory = *(const ULONG *)(headers + PE_EXPORT_DIRECTORY);
+    const ULONG extent = *(const ULONG *)(headers + PE_EXPORT_DIRECTORY + sizeof(ULONG));
+    ULONG fields[EXPORT_FIELDS], index;
+    PVOID found = NULL;
+
+    *complaint = 0;
+    if (imageSize > listedSize) *complaint = 1;
+    else if (extent < EXPORT_DIRECTORY_BYTES || directory < endOfHeaders || directory >= imageSize ||
+             extent > imageSize - directory) *complaint = 2;
+    if (*complaint != 0) return NULL;
+    memcpy(fields, base + directory + EXPORT_FUNCTION_COUNT, sizeof(fields));
+    if (!IsTableInside(fields[2], fields[0], endOfHeaders, imageSize)) *complaint = 3;
+    else if (!IsTableInside(fields[3], fields[1], endOfHeaders, imageSize)) *complaint = 4;
+    else if (!IsTableInside(fields[4], fields[1], endOfHeaders, imageSize)) *complaint = 5;
+    if (*complaint != 0) return NULL;
+    for (index = 0; index < fields[1]; index++) {
+        ULONG nameRva = ((const ULONG *)(base + fields[3]))[index];
+        if (nameRva < endOfHeaders || nameRva >= imageSize) {
+            *complaint = 6;
+            return NULL;
+        }
+        if (TextEqual((const char *)base + nameRva, name))
+            found = (PVOID)((ULONG_PTR)base +
+                            ((const ULONG *)(base + fields[2]))[((const USHORT *)(base + fields[4]))[index]]);
+    }
+    return found;
+}
+
+static void TestExportTables(void)
+{
+    static const WCHAR kKernelRoutine[] = L"KeFlushQueuedDpcs", kHalRoutine[] = L"KeAcquireInStackQueuedSpinLock";
+    EXN_SYSTEM_MODULES *modules = (EXN_SYSTEM_MODULES *)ExAllocatePoolWithTag(0 /* NonPagedPool */, MODULE_LIST_BYTES,
+                                                                              MODULE_LIST_POOL_TAG);
+    UNICODE_STRING name;
+    ULONG complaint, used = 0;
+    PVOID routine;
+
+    if (modules == NULL ||
+        !NT_SUCCESS(ZwQuerySystemInformation(SYSTEM_MODULE_INFORMATION_CLASS, modules, MODULE_LIST_BYTES, &used)) ||
+        modules->NumberOfModules < 2) {
+        Check(FALSE, "exporttable-modules", used);
+        if (modules != NULL) ExFreePool(modules);
+        return;
+    }
+    routine = FindByHand((const UCHAR *)modules->Modules[0].ImageBase, modules->Modules[0].ImageSize,
+                         "KeFlushQueuedDpcs", &complaint);
+    Check(complaint == 0, "exporttable-kernel-inside", complaint);
+    Check(routine == (PVOID)KeFlushQueuedDpcs, "exporttable-kernel-routine", (ULONG)(ULONG_PTR)routine);
+    RtlInitUnicodeString(&name, kKernelRoutine);
+    Check(MmGetSystemRoutineAddress(&name) == (PVOID)KeFlushQueuedDpcs, "exporttable-kernel-lookup",
+          (ULONG)(ULONG_PTR)KeFlushQueuedDpcs);
+
+    routine = FindByHand((const UCHAR *)modules->Modules[1].ImageBase, modules->Modules[1].ImageSize,
+                         "KeAcquireInStackQueuedSpinLock", &complaint);
+    Check(complaint == 0, "exporttable-hal-inside", complaint);
+    Check(routine == (PVOID)KeAcquireInStackQueuedSpinLock, "exporttable-hal-routine", (ULONG)(ULONG_PTR)routine);
+    RtlInitUnicodeString(&name, kHalRoutine);
+    Check(MmGetSystemRoutineAddress(&name) == (PVOID)KeAcquireInStackQueuedSpinLock, "exporttable-hal-lookup",
+          (ULONG)(ULONG_PTR)KeAcquireInStackQueuedSpinLock);
+    ExFreePool(modules);
+}
+
 #define PREFETCH_TEST_PAGES         16
 #define FILE_OBJECT_SECTION_POINTERS 0x14
 
@@ -2319,6 +2426,7 @@ static NTSTATUS __stdcall DispatchDeviceControl(PVOID deviceObject, PVOID irp)
         TestKernelStreaming();
         TestPrefetch();
         TestKernelQueries();
+        TestExportTables();
         TestRegistryCallbacks();
         status = STATUS_SUCCESS;
         reported = TRUE;
