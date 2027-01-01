@@ -132,6 +132,10 @@ typedef struct { WBEM_OBJECT *Object[FOUND_AT_MOST]; DWORD Count, Milliseconds; 
 /* Every answer to a query; the objects are released by Forget. */
 void Find(WBEM_SERVICES *services, LPCWSTR query, FOUND *found);
 void Forget(FOUND *found);
+/* The same in two steps: the question, which comes back at once, and its answers (the enumerator
+   is released). */
+HRESULT AskFor(WBEM_SERVICES *services, LPCWSTR text, WBEM_ENUMERATOR **answers);
+void ReadAnswers(WBEM_ENUMERATOR *answers, FOUND *found);
 /* The first answer to a query, the caller's to release, or NULL. */
 WBEM_OBJECT *FindOne(WBEM_SERVICES *services, LPCWSTR query);
 void Release(PVOID object);                     /* any COM object, or NULL */
@@ -297,6 +301,7 @@ void CheckEventSystem(void);                    /* xpwmiclassestest_eventsystem.
 void CheckScenarios(void);                      /* xpwmiclassestest_scenarios.c */
 void CheckForwarding(void);
 void CheckBlocks(void);                         /* xpwmiclassestest_blocks.c */
+void CheckAskedAgain(void);                     /* xpwmiclassestest_again.c */
 void CheckDecoupled(void);                      /* xpwmiclassestest_decoupled.c */
 DWORD RunAsRequester(LPCWSTR line);             /* "/ask": /decoupled has somebody else ask */
 DWORD RunAsProgram(LPCWSTR line);               /* xpwmiclassestest_program.c: "/program", started by /decoupled */

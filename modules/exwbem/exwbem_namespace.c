@@ -59,7 +59,8 @@
   CLASSES OF EVENTS
   -----------------
   A program with a provider of its own can write into its events who may get them, when their
-  class has the property for it: the one it asks for has (exwbem_eventclasses.c).
+  class has the property for it: the one it asks for has (exwbem_eventclasses.c). A class the
+  program makes from it goes to the service without (exwbem_writtenclass.c).
 
   THE PERFORMANCE CLASSES
   -----------------------
@@ -166,7 +167,6 @@ static HRESULT WINAPI ServicesGetObject(WBEM_SERVICES *self, BSTR path, LONG fla
 /* PutClass, PutInstance and their asynchronous forms have no string. `forService`: what is
    written instead of the program's object. */
 #define NOBODY(what)                          ((void)0)
-#define AS_IT_IS(services, object, stored)    (S_OK_)
 #define METHOD_WITHOUT_A_STRING(method, lastType, lastRule, forService, tell) \
 static HRESULT WINAPI Services##method(WBEM_SERVICES *self, PVOID object, LONG flags, PVOID context, lastType last) \
 { \
@@ -184,8 +184,8 @@ static HRESULT WINAPI Services##method(WBEM_SERVICES *self, PVOID object, LONG f
     if (EXWMI_SUCCEEDED(result)) tell(object); \
     return result; \
 }
-METHOD_WITHOUT_A_STRING(PutClass,               PVOID *, MAY_BE_NULL, AS_IT_IS,           ExwbemClassIsWritten)
-METHOD_WITHOUT_A_STRING(PutClassAsync,          PVOID,   IS_SINK,     AS_IT_IS,           NOBODY)
+METHOD_WITHOUT_A_STRING(PutClass,               PVOID *, MAY_BE_NULL, ExwbemStoredClass,  ExwbemClassIsWritten)
+METHOD_WITHOUT_A_STRING(PutClassAsync,          PVOID,   IS_SINK,     ExwbemStoredClass,  NOBODY)
 METHOD_WITHOUT_A_STRING(PutInstance,            PVOID *, MAY_BE_NULL, ExwbemStoredFilter, ExwbemInstanceIsWritten)
 METHOD_WITHOUT_A_STRING(PutInstanceAsync,       PVOID,   IS_SINK,     ExwbemStoredFilter, NOBODY)
 

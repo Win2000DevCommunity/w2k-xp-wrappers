@@ -1453,13 +1453,14 @@ PES="$PES xpcontrolcodestest.exe"
 # provider has the frame of the host's own ones (exwmiprv_own.c), and its part
 # "/blocks" looks through objects as the host does (exwmiprv_objectblock.c). XPWLANT.SYS
 # (test/xpwirelesstest_driver.c) is the wireless network adapter its part
-# "/network" asks for.
+# "/network" asks for, and XPWMICF.DLL (xpwmiclassestest_failingprovider.c) the
+# provider that fails for its part "/again".
 XPWMIC_OBJECTS=
 for part in xpwmiclassestest xpwmiclassestest_classes xpwmiclassestest_proxy xpwmiclassestest_methods \
             xpwmiclassestest_events xpwmiclassestest_consumers xpwmiclassestest_filters xpwmiclassestest_performance xpwmiclassestest_drivers \
             xpwmiclassestest_machine xpwmiclassestest_usb xpwmiclassestest_network xpwmiclassestest_decoupled xpwmiclassestest_program \
             xpwmiclassestest_sinksecurity xpwmiclassestest_guard xpwmiclassestest_nocom xpwmiclassestest_pipe xpwmiclassestest_services xpwmiclassestest_like xpwmiclassestest_sessions \
-            xpwmiclassestest_providers xpwmiclassestest_eventsystem xpwmiclassestest_scenarios xpwmiclassestest_blocks \
+            xpwmiclassestest_providers xpwmiclassestest_eventsystem xpwmiclassestest_scenarios xpwmiclassestest_blocks xpwmiclassestest_again \
             xpwmiclassestest_stress; do
     clang $CFLAGS -I../test ../test/$part.c -o $part.obj
     XPWMIC_OBJECTS="$XPWMIC_OBJECTS $part.obj"
@@ -1471,7 +1472,10 @@ lld-link $LDEXE $XPWMIC_OBJECTS kernel32.lib advapi32.lib ole32.lib oleaut32.lib
 clang $EXNTOS_CFLAGS -I../test ../test/xpwirelesstest_driver.c -o xpwirelesstest_driver.obj
 lld-link /driver /subsystem:native,5.00 /osversion:5.00 /entry:DriverEntry /nodefaultlib /release /Brepro \
          /base:0x10000 xpwirelesstest_driver.obj ntoskrnl.lib xpwlantest_ndis.lib /out:xpwirelesstest.sys
-PES="$PES xpwmiclassestest.exe xpwirelesstest.sys"
+clang $CFLAGS -I../test ../test/xpwmiclassestest_failingprovider.c -o xpwmiclassestest_failingprovider.obj
+printf 'LIBRARY XPWMICF.DLL\nEXPORTS\nDllGetClassObject=GetClassObject\n' > xpwmifailingprovider.def
+lld-link $LDDLL /base:0x3F400000 /dll /noimplib xpwmiclassestest_failingprovider.obj kernel32.lib /def:xpwmifailingprovider.def /out:xpwmifailingprovider.dll
+PES="$PES xpwmiclassestest.exe xpwmifailingprovider.dll xpwirelesstest.sys"
 
 # CTLMAP.EXE (test/controlcodemap.c): which control codes the drivers of the
 # running system know, for tools/compare_control_codes.py -- Windows XP's

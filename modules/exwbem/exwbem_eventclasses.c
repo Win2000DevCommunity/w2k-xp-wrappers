@@ -29,6 +29,7 @@ __declspec(dllimport) void    WINAPI SysFreeString(BSTR text);
 static const ADDED_PROPERTY kEventsProperties[] = {
     { L"TIME_CREATED", CIM_UINT64_, L"__Event" }, { L"SECURITY_DESCRIPTOR", CIM_LIST_OF_UINT8_, L"__Event" }
 };
+#define PROPERTY_COUNT (sizeof(kEventsProperties) / sizeof(kEventsProperties[0]))
 
 /* A class of events with them. */
 typedef struct _KEPT_CLASS {
@@ -109,7 +110,7 @@ static WBEM_OBJECT *ClassFor(WBEM_OBJECT *event, BOOL isNew)
     LeaveCriticalSection(g_lock);
     if (isNew) ForgetClasses(kept);
     if (wanted.Class == NULL) {
-        wanted.Class = ExwbemMakeWiderClass(event, kEventsProperties, sizeof(kEventsProperties) / sizeof(kEventsProperties[0]));
+        wanted.Class = ExwbemMakeWiderClass(event, kEventsProperties, PROPERTY_COUNT);
         if (wanted.Class != NULL) {
             KeepClass(&wanted);
             return wanted.Class;
@@ -138,6 +139,26 @@ void ExwbemCompleteEventClass(WBEM_OBJECT *class)
 {
     DWORD index;
     if (class->Methods->InheritsFrom(class, L"__Event") != S_OK_ || ExwbemIsWide(class, kEventsProperties)) return;
-    for (index = 0; index < sizeof(kEventsProperties) / sizeof(kEventsProperties[0]); index++)
+    for (index = 0; index < PROPERTY_COUNT; index++)
         class->Methods->Put(class, kEventsProperties[index].Name, 0, NULL, kEventsProperties[index].Type);
+}
+
+BOOL ExwbemIsWideEventClass(WBEM_OBJECT *class, BOOL *areItsOwn)
+{
+    BSTR origin = NULL, name;
+    if (class->Methods->InheritsFrom(class, L"__Event") != S_OK_ || !ExwbemIsWide(class, kEventsProperties)) return FALSE;
+    if (areItsOwn != NULL) {
+        if (EXWMI_FAILED(class->Methods->GetPropertyOrigin(class, kEventsProperties[0].Name, &origin))) origin = NULL;
+        name = ExWmiText(class, L"__CLASS");
+        *areItsOwn = origin != NULL && IsSameText(origin, name);
+        SysFreeString(name);
+        SysFreeString(origin);
+    }
+    return TRUE;
+}
+
+void ExwbemTakeFromEventClass(WBEM_OBJECT *class)
+{
+    DWORD index;
+    for (index = 0; index < PROPERTY_COUNT; index++) class->Methods->Delete(class, kEventsProperties[index].Name);
 }

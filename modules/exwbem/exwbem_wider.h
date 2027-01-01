@@ -28,5 +28,9 @@ void         ExwbemPrepareEventClasses(void);
 WBEM_OBJECT *ExwbemWiderEvent(WBEM_OBJECT *event);
 /* A class a provider is given: when it is one of events, it gets the two. */
 void         ExwbemCompleteEventClass(WBEM_OBJECT *class);
+/* Whether a class is one of events that has them. `areItsOwn`, or NULL: itself, not from a class
+   above it. And to take them from such a one. */
+BOOL         ExwbemIsWideEventClass(WBEM_OBJECT *class, BOOL *areItsOwn);
+void         ExwbemTakeFromEventClass(WBEM_OBJECT *class);
 
 #endif /* EXWBEM_WIDER_H */

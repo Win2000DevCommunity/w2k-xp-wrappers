@@ -84,6 +84,9 @@
     /blocks         every class and many objects as the block of memory that goes to
                     another computer: ExWrapper's host has to take each of them
                                                  (xpwmiclassestest_blocks.c)
+    /again          a provider that fails (XPWMICF.DLL, beside this program) while many
+                    programs ask: the service asks it once more and goes on
+                                                 (xpwmiclassestest_again.c)
     /changes        events stream while classes come and go, after the end of a provider's
                     process                      (xpwmiclassestest_events.c)
     /stress SECONDS all of it from many threads at once; the host's memory and
@@ -357,7 +360,7 @@ void GiveIdentity(PVOID proxy)
     CoSetProxyBlanket(proxy, RPC_C_AUTHN_WINNT_, RPC_C_AUTHZ_NONE_, NULL, RPC_C_AUTHN_LEVEL_CALL_, RPC_C_IMP_LEVEL_IMPERSONATE_, NULL, EOAC_NONE_);
 }
 
-static HRESULT Ask(WBEM_SERVICES *services, LPCWSTR text, WBEM_ENUMERATOR **answers)
+HRESULT AskFor(WBEM_SERVICES *services, LPCWSTR text, WBEM_ENUMERATOR **answers)
 {
     BSTR language = SysAllocString(L"WQL"), query = SysAllocString(text);
     HRESULT result = services->Methods->ExecQuery(services, language, query, WBEM_FLAG_FORWARD_ONLY_ | WBEM_FLAG_RETURN_IMMEDIATELY_,
@@ -368,25 +371,34 @@ static HRESULT Ask(WBEM_SERVICES *services, LPCWSTR text, WBEM_ENUMERATOR **answ
     return result;
 }
 
+void ReadAnswers(WBEM_ENUMERATOR *answers, FOUND *found)
+{
+    found->Count = 0;
+    found->Result = S_OK_;
+    for (;;) {
+        WBEM_OBJECT *object = NULL;
+        ULONG returned = 0;
+        HRESULT result = answers->Methods->Next(answers, WBEM_INFINITE_, 1, &object, &returned);
+        if (result != S_OK_ || returned != 1) {
+            if (EXWMI_FAILED(result)) found->Result = result;
+            break;
+        }
+        if (found->Count < FOUND_AT_MOST) found->Object[found->Count++] = object;
+        else Release(object);
+    }
+    Release(answers);
+}
+
 void Find(WBEM_SERVICES *services, LPCWSTR query, FOUND *found)
 {
     WBEM_ENUMERATOR *answers;
     DWORD start = GetTickCount();
-    found->Count = 0;
-    found->Result = Ask(services, query, &answers);
-    if (EXWMI_SUCCEEDED(found->Result)) {
-        for (;;) {
-            WBEM_OBJECT *object = NULL;
-            ULONG returned = 0;
-            HRESULT result = answers->Methods->Next(answers, WBEM_INFINITE_, 1, &object, &returned);
-            if (result != S_OK_ || returned != 1) {
-                if (EXWMI_FAILED(result)) found->Result = result;
-                break;
-            }
-            if (found->Count < FOUND_AT_MOST) found->Object[found->Count++] = object;
-            else Release(object);
-        }
-        Release(answers);
+    HRESULT result = AskFor(services, query, &answers);
+    if (EXWMI_SUCCEEDED(result)) {
+        ReadAnswers(answers, found);
+    } else {
+        found->Count = 0;
+        found->Result = result;
     }
     found->Milliseconds = GetTickCount() - start;
 }
@@ -401,7 +413,7 @@ WBEM_OBJECT *FindOne(WBEM_SERVICES *services, LPCWSTR query)
     WBEM_ENUMERATOR *answers;
     WBEM_OBJECT *object = NULL;
     ULONG returned = 0;
-    if (EXWMI_FAILED(Ask(services, query, &answers))) return NULL;
+    if (EXWMI_FAILED(AskFor(services, query, &answers))) return NULL;
     if (answers->Methods->Next(answers, WBEM_INFINITE_, 1, &object, &returned) != S_OK_) object = NULL;
     Release(answers);
     return object;
@@ -841,7 +853,8 @@ static const PART kParts[] = {
     { L"/machine", CheckMachine }, { L"/usb", CheckUsbDevices }, { L"/network", CheckNetwork, TRUE }, { L"/decoupled", CheckDecoupled },
     { L"/nocom", CheckNoCom }, { L"/services", CheckServices }, { L"/like", CheckLike }, { L"/sessions", CheckSessions },
     { L"/providers", CheckProviders }, { L"/eventsystem", CheckEventSystem }, { L"/scenarios", CheckScenarios }, { L"/forwarding", CheckForwarding },
-    { L"/blocks", CheckBlocks }, { L"/changes", CheckWhileClassesChange },      /* the last one: when it fails WMI is gone */
+    { L"/blocks", CheckBlocks },
+    { L"/again", CheckAskedAgain }, { L"/changes", CheckWhileClassesChange },  /* the last ones: when they fail WMI is gone */
 };
 #define PART_COUNT (sizeof(kParts) / sizeof(kParts[0]))
 /* What is no part, or is started by this program itself. */

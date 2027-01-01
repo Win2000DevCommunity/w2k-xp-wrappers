@@ -71,8 +71,8 @@ static BOOL FindLibrary(OBJECT_LIBRARY *library)
     return TRUE;
 }
 
-/* Whether the object is that library's: its table of methods is in it. */
-static BOOL IsOfTheLibrary(const WBEM_OBJECT *object)
+/* Its table of methods is in the library. */
+BOOL ExwbemIsOfTheLibrary(const WBEM_OBJECT *object)
 {
     MEMORY_BASIC_INFORMATION memory;
     return VirtualQuery(object->Methods, &memory, sizeof(memory)) != 0 && memory.AllocationBase == (PVOID)GetModuleHandleW(L"wbemcomn.dll");
@@ -106,7 +106,7 @@ static void LimitObject(void *argument)
 WBEM_OBJECT *SelectAsked(const LIKE_QUERY *query, WBEM_OBJECT *object)
 {
     SELECTION selection = { query, object, NULL };
-    if (query->Asked != NULL && (query->Added != NULL || query->HasAll) && IsOfTheLibrary(object) && ExCoreGuardedCall(LimitObject, &selection) == 0 && selection.Limited != NULL) return selection.Limited;
+    if (query->Asked != NULL && (query->Added != NULL || query->HasAll) && ExwbemIsOfTheLibrary(object) && ExCoreGuardedCall(LimitObject, &selection) == 0 && selection.Limited != NULL) return selection.Limited;
     object->Methods->AddRef(object);
     return object;
 }

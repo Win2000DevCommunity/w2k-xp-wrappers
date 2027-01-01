@@ -9,6 +9,7 @@
                 exwbem_wider.c        an object with more properties than its class (exwbem_wider.h,
                                       also for ExWmiPrv.exe); with it:
                 exwbem_eventclasses.c   an event with those of Windows XP's __Event
+                exwbem_writtenclass.c   ... and a class made from one, for the service
                 exwbem_filterobjects.c  the filter of a permanent subscription, in programs
                 exwbem_eventsystem.c  LIKE inside the service's event system; with it come
                                       exwbem_farevents.c, filters for the events of another
@@ -18,6 +19,7 @@
                                       exwbem_aboutproviders.c, the classes that show it,
                                       exwbem_providerevents.c and exwbem_selfevents.c,
                                       WMI's events about itself
+                exwbem_requestqueue.c a request the service's core puts into its queue twice
                 exwbem_subsystem.c    who begins and who ends to listen to events; with it
                                       comes exwbem_calls.c, the calls of programs as they
                                       arrive in the service
@@ -164,6 +166,12 @@ WBEM_OBJECT *ExwbemShowFilter(WBEM_OBJECT *object);
 /* What the service is to store for an object of the program's; S_FALSE_: the object itself. */
 HRESULT      ExwbemStoredFilter(WBEM_SERVICES *services, WBEM_OBJECT *object, WBEM_OBJECT **stored);
 
+/* exwbem_writtenclass.c: the same for a class of events, when the program has one from us that
+   has more properties than the service's. */
+HRESULT      ExwbemStoredClass(WBEM_SERVICES *services, WBEM_OBJECT *class, WBEM_OBJECT **stored);
+/* exwbem_select.c: whether an object is one of wbemcomn.dll's, as all are on Windows 2000. */
+BOOL         ExwbemIsOfTheLibrary(const WBEM_OBJECT *object);
+
 /* exwbem_eventsystem.c: Windows 2000's event system has been loaded (`module`) and has not
    made anything yet. */
 void ExwbemPrepareEventSystem(HMODULE module);
@@ -180,6 +188,8 @@ void ExwbemListenerIsRefused(PVOID context, HRESULT reason);
 
 /* exwbem_loading.c: the same. */
 void ExwbemPrepareLoading(HMODULE eventSystem);
+/* exwbem_requestqueue.c: at the same time; the queue has nothing in it yet. */
+void ExwbemPrepareRequestQueue(void);
 /* exwbem_logfolder.c: at the start of the service. */
 void ExwbemWriteLogFolder(void);
 /* Once, when this module is loaded: exwbem_loaded.c, exwbem_providerevents.c, exwbem_selfevents.c,

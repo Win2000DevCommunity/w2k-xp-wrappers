@@ -307,6 +307,7 @@ static HRESULT GetPreviousFactory(DWORD classIndex, const EXWMI_GUID *iid, void 
     if (classIndex == THE_EVENT_SYSTEM) {                /* this is the WMI service's process */
         ExwbemPrepareEventSystem(server);
         ExwbemPrepareLoading(server);
+        ExwbemPrepareRequestQueue();
         ExwbemWriteLogFolder();
     }
     return getClassObject(&kTakenClasses[classIndex].ClassId, iid, factory);

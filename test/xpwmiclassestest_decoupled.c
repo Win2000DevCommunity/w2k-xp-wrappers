@@ -634,6 +634,72 @@ static void CheckRegistrar(void)
     Release(provider);
 }
 
+/*---------------------------------------------------------------------------
+  Classes of events that a program with a provider of its own makes: through the class
+  compiler, and itself from a class it asks for. What is stored has to be what it has written;
+  on Windows XP the two properties of __Event are there, too.
+---------------------------------------------------------------------------*/
+#define CIM_UINT32_             19
+#define WBEM_FLAG_UPDATE_SAFE_MODE_ 0x20
+#define OF_EVERY_EVENT          (IS_WINDOWS_XP() ? 2u : 0u)
+static const char kLaterClasses[] =
+    "#pragma namespace(\"\\\\\\\\.\\\\root\\\\XPWMICTest\")\r\n"
+    "[Description(\"later\")] class XPWMIC_Later : __ExtrinsicEvent\r\n"
+    "{\r\n"
+    "    [Description(\"which one\")] uint32 Number = 7;\r\n"
+    "    string Texts[] = { \"one\", \"two\" };\r\n"
+    "    [static] uint32 Repeat([in] uint32 Times);\r\n"
+    "};\r\n"
+    "class XPWMIC_LaterStill : XPWMIC_Later { uint32 Number = 8; string More; };\r\n";
+
+/* As the service has stored it: a query's answer is never changed on its way. */
+static void CheckStoredClass(WBEM_SERVICES *services, LPCWSTR query, DWORD properties, DWORD number)
+{
+    WBEM_OBJECT *stored = FindOne(services, query);
+    if (!Check(stored != NULL, "the class is stored", 0)) return;
+    Same("... its properties", NumberIn(stored, L"__PROPERTY_COUNT"), properties + OF_EVERY_EVENT);
+    Same("... its number", NumberIn(stored, L"Number"), number);
+    Check(HasProperty(stored, L"SECURITY_DESCRIPTOR") == IS_WINDOWS_XP(), "... and nothing else", 0);
+    Release(stored);
+}
+
+static HRESULT PutProperty(WBEM_OBJECT *class, LPCWSTR name, DWORD number)
+{
+    WMI_VALUE value = { VT_I4_, { 0, 0, 0 }, { 0 } };
+    value.Number = (LONG)number;
+    return class->Methods->Put(class, name, 0, &value, CIM_UINT32_);
+}
+
+static void CheckMadeClasses(WBEM_SERVICES *services)
+{
+    WBEM_OBJECT *above, *made = NULL;
+    g_part = "decoupled, classes of events";
+    if (CompileText(kLaterClasses, "two classes of events")) {
+        CheckStoredClass(services, L"SELECT * FROM meta_class WHERE __CLASS='XPWMIC_Later'", 2, 7);
+        CheckStoredClass(services, L"SELECT * FROM meta_class WHERE __CLASS='XPWMIC_LaterStill'", 3, 8);
+        made = GetOne(services, L"XPWMIC_Later");
+        if (Check(made != NULL, "one of them asked for", 0)) {
+            Check(HasProperty(made, L"SECURITY_DESCRIPTOR"), "... with what Windows XP's events have", 0);
+            Check(HasProperty(made, L"Texts") && HasMethod(made, L"Repeat"), "... and its own", 0);
+            Same("... changed", (DWORD)PutProperty(made, L"Later", 9), 0);
+            Same("... and written back", (DWORD)services->Methods->PutClass(services, made, WBEM_FLAG_UPDATE_SAFE_MODE_, NULL, NULL), 0);
+            CheckStoredClass(services, L"SELECT * FROM meta_class WHERE __CLASS='XPWMIC_Later'", 3, 7);
+            CheckStoredClass(services, L"SELECT * FROM meta_class WHERE __CLASS='XPWMIC_LaterStill'", 4, 8);
+        }
+        Release(made);
+    }
+    above = GetOne(services, L"__ExtrinsicEvent");
+    made = NULL;
+    if (Check(above != NULL && EXWMI_SUCCEEDED(above->Methods->SpawnDerivedClass(above, 0, &made)), "a class from the one of all", 0)) {
+        PutText(made, L"__CLASS", L"XPWMIC_Made");
+        PutProperty(made, L"Number", 11);
+        Same("... written", (DWORD)services->Methods->PutClass(services, made, 0, NULL, NULL), 0);
+        CheckStoredClass(services, L"SELECT * FROM meta_class WHERE __CLASS='XPWMIC_Made'", 1, 11);
+        Release(made);
+    }
+    Release(above);
+}
+
 /* "/ask PROVIDER PROGRAM": another user's question to the program, or his wish to listen to
    its events. */
 DWORD RunAsRequester(LPCWSTR line)
@@ -896,7 +962,10 @@ void CheckDecoupled(void)
     g_part = "decoupled";
     RemoveNamespace(FALSE);                                     /* what a run before this one may have left */
     if (CompileText(kClasses, "the test's classes") && Same("their namespace", (DWORD)Connect(TEST_NAMESPACE, &services), 0)) {
-        if (IsWanted(L"registrar")) CheckRegistrar();
+        if (IsWanted(L"registrar")) {
+            CheckRegistrar();
+            CheckMadeClasses(services);                         /* the program now is one with a provider */
+        }
         if (IsWanted(L"objects")) CheckObjects(services);
         if (IsWanted(L"events")) CheckProgramsEvents(services);
         if (IsWanted(L"changing")) CheckProgramsWhileClassesChange(services);

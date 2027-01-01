@@ -2104,7 +2104,10 @@ simplest option). An application uses the shimmed functions either by resolving 
                                 filters get the events of another
                                 namespace (exwbem_farevents.c), with what such a filter is for a
                                 program (exwbem_filterobjects.c, exwbem_wider.c;
-                                exwbem_subscription.h: how what Windows XP's has more is kept); the
+                                exwbem_subscription.h: how what Windows XP's has more is kept); a
+                                class of events such a program makes goes to the service as that
+                                knows it (exwbem_writtenclass.c); a request the service's core puts
+                                into its queue twice (exwbem_requestqueue.c); the
                                 service asks for a provider
                                 (exwbem_loading.c), and what it holds in its place counts,
                                 suspends and unloads (exwbem_loaded.c), as classes
@@ -2292,7 +2295,9 @@ simplest option). An application uses the shimmed functions either by resolving 
                                 "/filters" and "/times" permanent
                                 subscriptions and events as Windows XP has them, "/scenarios" and
                                 "/forwarding" the consumers of root\subscription, "/blocks" every
-                                class and many objects as blocks for another computer, "/changes"
+                                class and many objects as blocks for another computer, "/again" a
+                                provider that fails while many programs ask (XPWMICF.DLL,
+                                test/xpwmiclassestest_failingprovider.c), "/changes"
                                 and "/decoupled changing" events while classes come and go, "/dns",
                                 "/stress SECONDS"; the scripting objects in VBScript; an
                                 event's way from the program to WMI on the build host is
@@ -2300,7 +2305,9 @@ simplest option). An application uses the shimmed functions either by resolving 
                                 part test/host/exadvapi_serviceevents_hosttest.py, a query with LIKE
                                 test/host/exwbem_query_hosttest.py and _eventsystem_hosttest.py, a
                                 filter for another namespace _farevents_hosttest.py, events while a
-                                provider is asked _keptevents_hosttest.py, an event's time
+                                provider is asked _keptevents_hosttest.py, requests put into the
+                                service's queue twice _requestqueue_hosttest.py, classes of events
+                                a program writes _writtenclass_hosttest.py, an event's time
                                 _eventtime_hosttest.py, WMI's events about itself
                                 _selfevents_hosttest.py, a sink's security
                                 exwmiprv_sinksecurity_hosttest.py, the way of the events to the

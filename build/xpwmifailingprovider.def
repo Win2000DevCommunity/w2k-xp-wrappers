@@ -1,0 +1,3 @@
+LIBRARY XPWMICF.DLL
+EXPORTS
+DllGetClassObject=GetClassObject
