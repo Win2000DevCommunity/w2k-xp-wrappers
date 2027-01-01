@@ -269,10 +269,6 @@ if wait_for_serial 'GAES3-DELGFLD-RC' 300; then
     log "Items of shell extensions among those of My Computer (ExShell, delegate folders) test:"
     grep -a 'DELGFLD:\|GAES3-DELGFLD' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 fi
-if wait_for_serial 'GAES3-RPCCALLR-RC' 300; then
-    log "The identity of an RPC server's caller (ExRpcrt4, RpcServerInqCallAttributesW and A) test:"
-    grep -a 'RPCCALLR:\|GAES3-RPCCALLR' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
-fi
 if wait_for_serial 'GAES3-KDLLTEST-RC' 300; then
     log "Windows XP's rule that activation contexts come before the Known DLLs (ExNtos.sys) test:"
     grep -a 'KDLLTEST:\|GAES3-KDLLTEST' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
@@ -444,6 +440,26 @@ fi
 if wait_for_serial 'GAES3-XPSETUP-RC' 300; then
     log "setupapi's Windows XP names (Windows 2000's renamed functions, ExSetup's Windows XP code) test:"
     grep -a 'XPSETUP: FAIL\|XPSETUP: INFO\|XPSETUP: RESULT\|GAES3-XPSETUP' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
+if wait_for_serial 'GAES3-CATRMT-RC' 300; then
+    log "Windows XP's catalog administrator functions (ExTrust) test:"
+    grep -a 'CATRMT: FAIL\|CATRMT: RESULT\|GAES3-CATRMT' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
+if wait_for_serial 'GAES3-RPCUNRT-RC' 300; then
+    log "Windows XP's RpcServerUnregisterIfEx (ExRpcrt4) test:"
+    grep -a 'RPCUNRT: FAIL\|RPCUNRT: RESULT\|GAES3-RPCUNRT' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
+if wait_for_serial 'GAES3-RPCCALLR-RC' 300; then
+    log "The identity of an RPC server's caller (ExRpcrt4, RpcServerInqCallAttributesW and A) test:"
+    grep -a 'RPCCALLR:\|GAES3-RPCCALLR' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
+if wait_for_serial 'GAES3-LOGONEXT-RC' 300; then
+    log "Windows XP's LogonUserEx as LocalSystem (ExAdvapi) test:"
+    grep -a 'LOGONEXT: FAIL\|LOGONEXT: RESULT\|GAES3-LOGONEXT' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
+if wait_for_serial 'GAES3-KRNLVERSPOOF-RC' 600; then
+    log "the kernel image's version for a program that is given Windows XP (ExCompat, ExSpoof) test:"
+    grep -a 'KRNLVER: FAIL\|KRNLVER: RESULT\|GAES3-KRNLVER' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 fi
 if wait_for_serial 'GAES3-MSIUI-RC' 600; then
     log "Windows Installer's external user interface (message resources in MUI\\<language>) test:"
