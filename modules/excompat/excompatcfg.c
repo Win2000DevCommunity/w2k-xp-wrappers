@@ -80,12 +80,17 @@
  *       WudfServiceGroup"), and one for update.exe, Microsoft's package
  *       installer, only in a package that holds the framework or WinUSB.
  *
+ *   ExCompatCfg /preset wmp10
+ *       Windows Media Player 10 for Windows XP: its product, 10.0.0, in the
+ *       module entry "*". The player's library wmp.dll draws without colours and
+ *       without transparency on a Windows older than XP.
+ *
  *   The module entry is shared: each preset adds its products to the entry's
  *   list ("5.1.2600.3 product=14,49,6.0.5824") and keeps the products already
  *   there; a module entry giving another version is the administrator's own
  *   and is left alone.
  *
- *   ExCompatCfg /unpreset office2010 | chrome49 | xpsep | adobecs4 | umdf
+ *   ExCompatCfg /unpreset office2010 | chrome49 | xpsep | adobecs4 | umdf | wmp10
  *       Remove the preset's entries -- only those still holding exactly the
  *       value the preset writes -- and take its products out of the module
  *       entry (which goes when no product is left).
@@ -760,6 +765,22 @@ static const EXCC_PRESET_PROGRAM kUserModeDriverPrograms[] = {
     { "update.exe", NULL, "..\\wudfcustom.dll,..\\winusb.sys" },
 };
 
+/*---------------------------------------------------------------------------
+  wmp10 -- Windows Media Player 10 (product version 10.0.0.3802), made for
+  Windows XP. Started with Windows XP's version ("Run as newer NT"), its setup
+  installs it on Windows 2000 (modules/extrust/extrust_driverpolicy.c,
+  modules/exsetup/exsetup_registration.c). The player's own library, wmp.dll,
+  then asks for the version in whichever program shows it: below Windows XP it
+  leaves the colours of its surface out -- everything is grey -- and draws
+  pictures that are transparent as black squares. It lies in the system
+  directory, so a version given to wmplayer.exe does not reach it; the module
+  entry does, wherever it is loaded. The player's other modules with this
+  product version -- the codecs, the format runtime WMVCore.dll, the rights
+  management -- are of the same release and made for the same Windows. The
+  product is named with three numbers: 10.0 alone is also Visual C++ 2010's,
+  whose modules run in programs for Windows 2000.
+---------------------------------------------------------------------------*/
+
 /* One preset: its name, the products it is for (NULL where each program has
    its own), the programs that get an entry of their own (none for a preset
    that relies on the module entry alone), and whether it puts its products in
@@ -776,6 +797,7 @@ static const WCHAR kOffice2010Product[]          = { '1','4', 0 };
 static const WCHAR kChrome49Product[]            = { '4','9', 0 };
 static const WCHAR kXpsEssentialsPackProduct[]   = { '6','.','0','.','5','8','2','4', 0 };
 static const WCHAR kDriverKitProducts[]          = L"6.1.7600,6.0.6001,6.0.6000";
+static const WCHAR kMediaPlayer10Product[]       = L"10.0.0";
 
 static const EXCC_PRESET kPresets[] = {
     { "office2010", kOffice2010Product,        kOffice2010Programs,
@@ -786,6 +808,7 @@ static const EXCC_PRESET kPresets[] = {
       sizeof(kAdobeCs4Programs) / sizeof(kAdobeCs4Programs[0]), FALSE },
     { "umdf",       kDriverKitProducts,        kUserModeDriverPrograms,
       sizeof(kUserModeDriverPrograms) / sizeof(kUserModeDriverPrograms[0]), TRUE },
+    { "wmp10",      kMediaPlayer10Product,     NULL, 0, TRUE },
 };
 #define EXCC_PRESET_COUNT (sizeof(kPresets) / sizeof(kPresets[0]))
 
@@ -916,7 +939,7 @@ static int CmdPreset(const WCHAR *presetName, BOOL remove)
     for (i = 0; presetName != NULL && i < EXCC_PRESET_COUNT; i++)
         if (WEqualAsciiI(presetName, kPresets[i].name)) preset = &kPresets[i];
     if (preset == NULL) {
-        PrintA("ExCompatCfg: unknown preset (known: office2010, chrome49, xpsep, adobecs4, umdf).\r\n");
+        PrintA("ExCompatCfg: unknown preset (known: office2010, chrome49, xpsep, adobecs4, umdf, wmp10).\r\n");
         return 1;
     }
     if (!PresetVersion(version, 64) || (preset->moduleEntry && !PresetValue(preset, moduleValue, 64))) {
@@ -1117,6 +1140,8 @@ static void Usage(void)
            "  /preset umdf              the User-Mode Driver Framework and WinUSB for\r\n"
            "                            Windows XP: their installers, their service and their\r\n"
            "                            driver hosts see XP SP3\r\n"
+           "  /preset wmp10             Windows Media Player 10's modules see XP SP3\r\n"
+           "                            (product 10.0.0)\r\n"
            "  /unpreset <preset>        remove that preset's entries\r\n"
            "  /del <image.exe>          remove one saved entry\r\n"
            "  /clear                    remove all saved entries\r\n"

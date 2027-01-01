@@ -153,7 +153,8 @@ static BOOL ExOleEnsureSpySlot(void)
         g_spySlot = slot;
         InterlockedExchange(&g_spySlotState, slot != EXOLE_TLS_OUT_OF_INDEXES ? 2 : -1);
     } else {
-        while (g_spySlotState == 1) Sleep(0);
+        ULONG rounds = 0;
+        while (g_spySlotState == 1 && ExSpinWait(&rounds)) { }
     }
     return g_spySlotState == 2;
 }
@@ -321,7 +322,8 @@ static void ExOleInstallNotificationHooks(void)
 
     if (g_hookState == 2) return;
     if (InterlockedCompareExchange(&g_hookState, 1, 0) != 0) {
-        while (g_hookState == 1) Sleep(0);
+        ULONG rounds = 0;
+        while (g_hookState == 1 && ExSpinWait(&rounds)) { }
         return;
     }
     ole32 = GetModuleHandleW(kOle32);

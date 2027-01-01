@@ -46,7 +46,13 @@
                        (background AND mask) XOR colour, on both systems;
     plain24            a 24-bpp colour bitmap with the same mask: the same;
     monochrome         no colour bitmap, a double-height mask (AND half, XOR
-                       half): drawn as the two halves say.
+                       half): drawn as the two halves say;
+    shell-icon-*       icon 299 of shell32.dll, a portable media player, which
+                       Windows 2000's file has not (exuser_shellicons.c): found
+                       by the file's whole name and by its name alone, by both
+                       forms of the function, in both sizes; a number that
+                       Windows XP has not either, and the same number in
+                       another file, are not found.
 ===========================================================================*/
 #include "excore.h"
 
@@ -103,6 +109,8 @@ __declspec(dllimport) VOID    WINAPI Sleep(DWORD);
 __declspec(dllimport) VOID    WINAPI ExitProcess(UINT);
 __declspec(dllimport) HMODULE WINAPI GetModuleHandleW(LPCWSTR);
 __declspec(dllimport) FARPROC WINAPI GetProcAddress(HMODULE, LPCSTR);
+__declspec(dllimport) HMODULE WINAPI LoadLibraryW(LPCWSTR);
+__declspec(dllimport) UINT    WINAPI GetSystemDirectoryW(LPWSTR, UINT);
 __declspec(dllimport) SIZE_T  WINAPI VirtualQuery(LPCVOID, MEMORY_BASIC_INFORMATION *, SIZE_T);
 
 #define BI_RGB_            0
@@ -632,6 +640,40 @@ static void CheckMonochrome(void)
     if (mask != NULL) DeleteObject(mask);
 }
 
+/* One question for an icon of a file by its number, large and small: shell32's
+   ExtractIconExW, or ExtractIconExA for a name of plain letters. */
+static void CheckFileIcon(const char *check, const VOID *file, BOOL isWide, int number, BOOL isThere)
+{
+    UINT (WINAPI *extractIcons)(const VOID *, int, HICON *, HICON *, UINT);
+    HICON large = NULL, small = NULL;
+    UINT found = 0;
+
+    *(FARPROC *)&extractIcons = GetProcAddress(LoadLibraryW(L"shell32.dll"), isWide ? "ExtractIconExW" : "ExtractIconExA");
+    if (extractIcons != NULL) found = extractIcons(file, number, &large, &small, 1);
+    Verdict(extractIcons != NULL && (large != NULL && small != NULL) == isThere && (large != NULL) == (small != NULL), check);
+    EmitNamed("found", found);
+    Emit(large != NULL ? " large" : "");
+    Emit(small != NULL ? " small" : "");
+    Emit("\r\n");
+    if (large != NULL) DestroyIcon(large);
+    if (small != NULL) DestroyIcon(small);
+}
+
+static void CheckShellIcons(void)
+{
+    static const WCHAR kShell32[] = L"\\shell32.dll";
+    WCHAR file[300];
+    UINT length = GetSystemDirectoryW(file, 280), i;
+
+    for (i = 0; i < sizeof(kShell32) / sizeof(kShell32[0]); i++) file[length + i] = kShell32[i];
+    CheckFileIcon("shell-icon-known", file, TRUE, -4, TRUE);    /* a folder: both systems have it */
+    CheckFileIcon("shell-icon-player", file, TRUE, -299, TRUE);
+    CheckFileIcon("shell-icon-player-by-name", L"shell32.dll", TRUE, -299, TRUE);
+    CheckFileIcon("shell-icon-player-ansi", "shell32.dll", FALSE, -299, TRUE);
+    CheckFileIcon("shell-icon-nobody-has", file, TRUE, -31999, FALSE);
+    CheckFileIcon("shell-icon-other-file", L"user32.dll", TRUE, -299, FALSE);
+}
+
 void start(void)
 {
     BOOL windows2000 = *SHARED_USER_DATA_NT_MAJOR == 5 && *SHARED_USER_DATA_NT_MINOR == 0;
@@ -645,6 +687,7 @@ void start(void)
     CheckPlain(32, "plain32");
     CheckPlain(24, "plain24");
     CheckMonochrome();
+    CheckShellIcons();
 
     Emit("ALPHAICON: RESULT");
     EmitNamed("pass", g_passed);

@@ -253,6 +253,30 @@ if exist %SRC%\VCLSLAZY.EXE %SRC%\VCLSLAZY.EXE
 if exist %SRC%\VCLSLAZY.EXE echo GAES3-VCLSLAZY-RC=%errorlevel% >COM1
 if exist %SRC%\VCLSLAZY.EXE %SRC%\VCLSLAZY.EXE /dialog
 if exist %SRC%\VCLSLAZY.EXE echo GAES3-VCLSLAZYDLG-RC=%errorlevel% >COM1
+rem     A process ends although one of its threads held the lock its DLLs take
+rem     in DLL_PROCESS_DETACH (ExCore)
+if exist %SRC%\PENDTEST.EXE %SRC%\PENDTEST.EXE
+if exist %SRC%\PENDTEST.EXE echo GAES3-PENDTEST-RC=%errorlevel% >COM1
+rem     Image lists for both libraries of common controls (ExComctl): lists of
+rem     Windows' own comctl32.dll in the functions and controls of Common
+rem     Controls 6.0 -- a plug-in with a manifest in Windows Explorer
+if exist %SRC%\IMGLTEST.EXE %SRC%\IMGLTEST.EXE
+if exist %SRC%\IMGLTEST.EXE echo GAES3-IMGLTEST-RC=%errorlevel% >COM1
+rem     The modules an INF section registers and unregisters, as Windows XP does
+rem     it (ExSetup): one that fails does not end the section
+if exist %SRC%\INFREGT.EXE %SRC%\INFREGT.EXE
+if exist %SRC%\INFREGT.EXE echo GAES3-INFREGT-RC=%errorlevel% >COM1
+rem     Packages signed for the Windows a setup program was given (ExTrust)
+if exist %SRC%\DRVPOLCY.EXE %SRC%\DRVPOLCY.EXE
+if exist %SRC%\DRVPOLCY.EXE echo GAES3-DRVPOLCY-RC=%errorlevel% >COM1
+rem     shell32's 747, 748 and 750 (ExShell): the attributes of several items,
+rem     and edit controls that take only what may be in a name
+if exist %SRC%\SHITEMST.EXE %SRC%\SHITEMST.EXE
+if exist %SRC%\SHITEMST.EXE echo GAES3-SHITEMST-RC=%errorlevel% >COM1
+rem     Shell extensions whose items stand among those of My Computer, the
+rem     desktop, My Network Places and the Control Panel (ExShell)
+if exist %SRC%\DELGFLD.EXE %SRC%\DELGFLD.EXE
+if exist %SRC%\DELGFLD.EXE echo GAES3-DELGFLD-RC=%errorlevel% >COM1
 rem     Windows XP's rule that a process's activation contexts come before
 rem     the Known DLLs (ExNtos.sys's NtOpenSection rule): KDLLTEST names a
 rem     suspended copy of itself with the device request and checks what its
@@ -493,6 +517,10 @@ rem     rpcrt4's Windows XP RpcServerUnregisterIfEx (-> ExRpcrt4): an RPC server
 rem     and its own client, an interface's strict context handles destroyed
 if exist %SRC%\RPCUNRT.EXE %SRC%\RPCUNRT.EXE
 if exist %SRC%\RPCUNRT.EXE echo GAES3-RPCUNRT-RC=%errorlevel% >COM1
+rem     rpcrt4's Windows XP RpcServerInqCallAttributesW and A (-> ExRpcrt4): an
+rem     RPC server asks who calls it
+if exist %SRC%\RPCCALLR.EXE %SRC%\RPCCALLR.EXE
+if exist %SRC%\RPCCALLR.EXE echo GAES3-RPCCALLR-RC=%errorlevel% >COM1
 rem     advapi32's Windows XP LogonUserExW / LogonUserExA (-> ExAdvapi), as
 rem     LocalSystem through a temporary service of the test's own
 if exist %SRC%\LOGONEXT.EXE %SRC%\LOGONEXT.EXE

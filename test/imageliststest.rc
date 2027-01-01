@@ -1,0 +1,5 @@
+// imageliststest.rc -- IMGLTEST.EXE's resources (test/imageliststest.c): the
+// manifest naming Common Controls 6.0 under resource id 123, which no loader
+// reads. The program starts with Windows' own comctl32.dll and builds the
+// activation context for 6.0 itself from this resource.
+123 24 "cc6test.manifest"

@@ -1,0 +1,5 @@
+LIBRARY PENDTEST.DLL
+EXPORTS
+PendTake
+PendRelease
+PendMake

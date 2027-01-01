@@ -79,10 +79,15 @@ __declspec(dllimport) LONG    WINAPI RegCloseKey(HANDLE);
 #define REG_BINARY_                     3UL
 #define REG_DWORD_                      4UL
 #define REG_MULTI_SZ_                   7UL
+#define ERROR_FILE_NOT_FOUND_           2L
+
+/* KUSER_SHARED_DATA.NtMinorVersion: 5.0 or 5.1, whatever a program is told. */
+#define SYSTEM_MINOR_VERSION            (*(const volatile ULONG *)(ULONG_PTR)0x7FFE0270UL)
 
 /* setupapi.h, cfgmgr32.h */
 typedef struct { DWORD Data1; WORD Data2, Data3; BYTE Data4[8]; } TEST_GUID;
 typedef struct { DWORD Size; TEST_GUID ClassGuid; DWORD DevInst; ULONG_PTR Reserved; } TEST_DEVINFO_DATA;
+typedef struct { DWORD Size; TEST_GUID InterfaceClass; DWORD Flags; ULONG_PTR Reserved; } TEST_DEVICE_INTERFACE_DATA;
 __declspec(dllimport) HANDLE  WINAPI SetupDiGetClassDevsW(const TEST_GUID *, LPCWSTR, HANDLE, DWORD);
 __declspec(dllimport) BOOL    WINAPI SetupDiEnumDeviceInfo(HANDLE, DWORD, TEST_DEVINFO_DATA *);
 __declspec(dllimport) BOOL    WINAPI SetupDiGetDeviceRegistryPropertyW(HANDLE, TEST_DEVINFO_DATA *, DWORD, PDWORD, BYTE *, DWORD,
@@ -90,6 +95,10 @@ __declspec(dllimport) BOOL    WINAPI SetupDiGetDeviceRegistryPropertyW(HANDLE, T
 __declspec(dllimport) HANDLE  WINAPI SetupDiOpenDevRegKey(HANDLE, TEST_DEVINFO_DATA *, DWORD, DWORD, DWORD, DWORD);
 __declspec(dllimport) BOOL    WINAPI SetupDiCallClassInstaller(DWORD, HANDLE, TEST_DEVINFO_DATA *);
 __declspec(dllimport) BOOL    WINAPI SetupDiDestroyDeviceInfoList(HANDLE);
+__declspec(dllimport) BOOL    WINAPI SetupDiEnumDeviceInterfaces(HANDLE, TEST_DEVINFO_DATA *, const TEST_GUID *, DWORD,
+                                                                 TEST_DEVICE_INTERFACE_DATA *);
+__declspec(dllimport) BOOL    WINAPI SetupDiGetDeviceInterfaceDetailW(HANDLE, TEST_DEVICE_INTERFACE_DATA *, PVOID, DWORD, PDWORD,
+                                                                      TEST_DEVINFO_DATA *);
 #pragma pack(push, 1)
 typedef struct {
     DWORD Size, Flags, FlagsEx;
@@ -111,6 +120,7 @@ __declspec(dllimport) DWORD   WINAPI CM_Get_Device_IDW(DWORD, LPWSTR, ULONG, ULO
 
 #define DIGCF_PRESENT_                  0x00000002UL
 #define DIGCF_ALLCLASSES_               0x00000004UL
+#define DIGCF_DEVICEINTERFACE_          0x00000010UL
 #define SPDRP_DEVICEDESC_               0x00000000UL
 #define SPDIT_COMPATDRIVER_             2UL
 #define DI_ENUMSINGLEINF_               0x00010000UL
@@ -139,6 +149,7 @@ typedef struct {
     BYTE         Known[2];              /* what the registry says of the model                      */
     const WCHAR *Driver;                /* what MSDESCN.INF has for it, or NULL                     */
     BOOL         IsThere;
+    BOOL         WasAsked;              /* ... for its string, at the hub it is plugged into        */
 } EXPECTED_DEVICE;
 
 #define MAKER                           L"USB\\VID_1209&"
@@ -411,6 +422,13 @@ static BOOL AllAreThere(void)
     return there == DEVICE_COUNT;
 }
 
+/* Windows XP's own hub driver writes the first setting as often as the device has settings, and
+   the others never (the header of exntos_usbmsdescriptors.c). */
+static BOOL IsWrittenHere(DWORD setting)
+{
+    return setting == 0 || SYSTEM_MINOR_VERSION == 0;
+}
+
 static void CheckSettings(HANDLE key, BOOL hasSettings)
 {
     static BYTE data[200];
@@ -419,9 +437,10 @@ static void CheckSettings(HANDLE key, BOOL hasSettings)
         LONG error;
         bytes = sizeof(data);
         error = RegQueryValueExW(key, kSettings[index].Name, NULL, &type, data, &bytes);
-        if (hasSettings) Check(error == 0 && type == kSettings[index].Type && bytes == kSettings[index].Bytes &&
-                               SameBytes(data, kSettings[index].Data, bytes), kSettings[index].Check, (DWORD)error);
-        else number += error == 0;
+        if (!hasSettings) number += error == 0;
+        else if (!IsWrittenHere(index)) Check(error == ERROR_FILE_NOT_FOUND_, kSettings[index].Check, (DWORD)error);
+        else Check(error == 0 && type == kSettings[index].Type && bytes == kSettings[index].Bytes &&
+                   SameBytes(data, kSettings[index].Data, bytes), kSettings[index].Check, (DWORD)error);
     }
     if (!hasSettings) Check(number == 0, "no-settings", number);
     bytes = sizeof(number);
@@ -484,18 +503,21 @@ static void RemoveDevice(HANDLE set, TEST_DEVINFO_DATA *device, EXPECTED_DEVICE 
 
 /*---------------------------------------------------------------------------
   Whether each device still answers: its string 2, asked for through the hub it is
-  plugged into.
+  plugged into. The hubs are found by the device interface that every hub's driver
+  registers, a root hub's, too: with USB 1.1 and 2.0 controllers in one machine both
+  drivers of Windows 2000 want the name HCD0 for theirs.
 ---------------------------------------------------------------------------*/
-#define USB_GET_ROOT_HUB_NAME                   0x00220408UL    /* asked of a controller */
-#define USB_GET_NODE_INFORMATION                0x00220408UL    /* asked of a hub        */
+#define USB_GET_NODE_INFORMATION                0x00220408UL
 #define USB_GET_NODE_CONNECTION_INFORMATION     0x0022040CUL
 #define USB_GET_DESCRIPTOR_FROM_NODE_CONNECTION 0x00220410UL
 #define NODE_INFORMATION_PORTS                  6               /* HubDescriptor.bNumberOfPorts */
-#define CONTROLLERS                             10
+#define INTERFACE_DETAIL_SIZE                   6UL             /* sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_W) */
 #pragma pack(push, 1)
 typedef struct { DWORD Port; BYTE Descriptor[18], Rest[17 + 30 * 11]; } CONNECTION;
 typedef struct { DWORD Port; BYTE Type, Request; WORD Value, Index, Length; BYTE Data[255]; } DESCRIPTOR_REQUEST;
 #pragma pack(pop)
+/* GUID_CLASS_USBHUB (usbiodef.h) */
+static const TEST_GUID kUsbHubInterface = { 0xF18A0E88, 0xC30C, 0x11D0, { 0x88, 0x15, 0x00, 0xA0, 0xC9, 0x06, 0xBE, 0xD8 } };
 
 static void CheckPort(HANDLE hub, DWORD port)
 {
@@ -513,6 +535,7 @@ static void CheckPort(HANDLE hub, DWORD port)
         request.Port = port;
         request.Type = 0x80; request.Request = 6; request.Value = 0x0302; request.Index = 0x0409; request.Length = sizeof(request.Data);
         g_deviceName = g_devices[index].Name;
+        g_devices[index].WasAsked = TRUE;
         if (Check(DeviceIoControl(hub, USB_GET_DESCRIPTOR_FROM_NODE_CONNECTION, &request, sizeof(request), &request, sizeof(request), &returned, NULL),
                   "answers", GetLastError())) {
             for (letter = 0; text[letter] != 0 && request.Data[2 + 2 * letter] == text[letter] && request.Data[3 + 2 * letter] == 0; letter++) { }
@@ -524,28 +547,31 @@ static void CheckPort(HANDLE hub, DWORD port)
 
 static void CheckAnswers(void)
 {
-    static struct { DWORD Length; WCHAR Name[PATH_CHARACTERS]; } hubName;
-    static WCHAR path[PATH_CHARACTERS], controllerName[] = L"\\\\.\\HCD0";
+    static struct { DWORD Size; WCHAR Path[PATH_CHARACTERS]; } detail;
     static BYTE node[80];
+    TEST_DEVICE_INTERFACE_DATA hubInterface;
     DWORD number, returned, port;
-    for (number = 0; number < CONTROLLERS; number++) {
-        HANDLE controller, hub;
-        controllerName[7] = (WCHAR)('0' + number);
-        controller = CreateFileW(controllerName, GENERIC_READ_WRITE_, FILE_SHARE_ALL_, NULL, OPEN_EXISTING_, 0, NULL);
-        if (controller == INVALID_HANDLE_VALUE) continue;
-        if (DeviceIoControl(controller, USB_GET_ROOT_HUB_NAME, NULL, 0, &hubName, sizeof(hubName), &returned, NULL)) {
-            path[0] = 0;
-            AppendText(path, L"\\\\.\\");
-            AppendText(path, hubName.Name);
-            hub = CreateFileW(path, GENERIC_READ_WRITE_, FILE_SHARE_ALL_, NULL, OPEN_EXISTING_, 0, NULL);
-            if (hub != INVALID_HANDLE_VALUE) {
-                if (DeviceIoControl(hub, USB_GET_NODE_INFORMATION, node, sizeof(node), node, sizeof(node), &returned, NULL))
-                    for (port = 1; port <= node[NODE_INFORMATION_PORTS]; port++) CheckPort(hub, port);
-                CloseHandle(hub);
-            }
-        }
-        CloseHandle(controller);
+    HANDLE hubs = SetupDiGetClassDevsW(&kUsbHubInterface, NULL, NULL, DIGCF_PRESENT_ | DIGCF_DEVICEINTERFACE_);
+
+    if (!Check(hubs != INVALID_HANDLE_VALUE, "hubs", GetLastError())) return;
+    hubInterface.Size = sizeof(hubInterface);
+    for (number = 0; SetupDiEnumDeviceInterfaces(hubs, NULL, &kUsbHubInterface, number, &hubInterface); number++) {
+        HANDLE hub;
+        detail.Size = INTERFACE_DETAIL_SIZE;
+        if (!SetupDiGetDeviceInterfaceDetailW(hubs, &hubInterface, &detail, sizeof(detail), NULL, NULL)) continue;
+        hub = CreateFileW(detail.Path, GENERIC_READ_WRITE_, FILE_SHARE_ALL_, NULL, OPEN_EXISTING_, 0, NULL);
+        if (hub == INVALID_HANDLE_VALUE) continue;
+        if (DeviceIoControl(hub, USB_GET_NODE_INFORMATION, node, sizeof(node), node, sizeof(node), &returned, NULL))
+            for (port = 1; port <= node[NODE_INFORMATION_PORTS]; port++) CheckPort(hub, port);
+        CloseHandle(hub);
     }
+    SetupDiDestroyDeviceInfoList(hubs);
+    for (number = 0; number < DEVICE_COUNT; number++) {
+        if (g_devices[number].ProductText == NULL) continue;        /* a function of a composite device */
+        g_deviceName = g_devices[number].Name;
+        Check(g_devices[number].WasAsked, "found-at-a-hub", g_devices[number].Product);
+    }
+    g_deviceName = "";
 }
 
 /*---------------------------------------------------------------------------*/

@@ -180,18 +180,14 @@ typedef struct _EXSVC_SERVICE {
 
 static EXSVC_SERVICE         *g_services;
 static EXSVC_CRITICAL_SECTION g_servicesLock;     /* guards the list and every record's fields */
-static LONG volatile          g_servicesLockState;  /* 0 none, 1 initializing, 2 ready */
+static LONG volatile          g_servicesLockState;  /* ExOnceBegin */
 static LONG volatile          g_watchingSessions;
 
 static void AcquireServicesLock(void)
 {
-    if (InterlockedCompareExchange(&g_servicesLockState, 0, 0) != 2) {
-        if (InterlockedCompareExchange(&g_servicesLockState, 1, 0) == 0) {
-            InitializeCriticalSection(&g_servicesLock);
-            InterlockedExchange(&g_servicesLockState, 2);     /* publishes the lock */
-        } else {
-            while (InterlockedCompareExchange(&g_servicesLockState, 0, 0) != 2) Sleep(0);
-        }
+    if (ExOnceBegin(&g_servicesLockState)) {
+        InitializeCriticalSection(&g_servicesLock);
+        ExOnceEnd(&g_servicesLockState);
     }
     EnterCriticalSection(&g_servicesLock);
 }

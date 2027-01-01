@@ -64,24 +64,21 @@
   InfIsFromOemLocation (the routine Windows XP renamed
   pSetupInfIsFromOemLocation, the same test).
 
-  SPINST_REGISTERCALLBACKAWARE alone changes nothing in Windows XP either and
-  is taken out. With the DLL registration or unregistration it asks for
-  Windows XP's callback-aware registration (pSetupProcessRegSvrSection: the
-  callback told of each entry before and after, its answer obeyed), which is
-  not ported: the call then gets Windows 2000's answer, ERROR_INVALID_FLAGS
-  (DEFERRED_LOWLEVEL.md B34).
+  Modules are registered and unregistered by Windows XP's rules in every
+  installation, whoever starts it (exsetup_registration.c). With
+  SPINST_REGISTERCALLBACKAWARE the caller's callback is told about them; the
+  flag itself is taken out before the original is called.
 
   Not reproduced: the setupapi.log lines of the CopyINF step (Windows XP's
   logging is internal to setupapi; ExSetup writes none, as in
   exsetup_oeminf.c).
 ===========================================================================*/
 #include "exsetup_private.h"
+#include "exsetup_registration.h"
 
 /* SetupInstallFromInfSection's flags (setupapi.h, Windows XP's values). */
 #define EXS_SPINST_LOGCONFIG                0x00000001u
 #define EXS_SPINST_FILES                    0x00000010u
-#define EXS_SPINST_REGSVR                   0x00000040u
-#define EXS_SPINST_UNREGSVR                 0x00000080u
 #define EXS_SPINST_COPYINF                  0x00000200u
 #define EXS_SPINST_ALL_XP                   0x000003FFu
 #define EXS_SPINST_SINGLESECTION            0x00010000u
@@ -170,15 +167,22 @@ static BOOL FlagsWindowsXpAccepts(UINT flags)
 
 /* Whether Windows 2000's routine is the whole answer for `flags`: it accepts
    them, or Windows XP refuses them as well (the same error, the section
-   logged the same way), or they ask for the callback-aware registration this
-   module does not port (Windows 2000's answer, see the file's comment). */
+   logged the same way). */
 static BOOL OriginalAnswersAlone(UINT flags)
 {
-    if ((flags & EXS_SPINST_XP_ONLY) == 0) return TRUE;
-    if (!FlagsWindowsXpAccepts(flags)) return TRUE;
-    if ((flags & EXS_SPINST_REGISTERCALLBACKAWARE) && (flags & (EXS_SPINST_REGSVR | EXS_SPINST_UNREGSVR)))
-        return TRUE;
-    return FALSE;
+    return (flags & EXS_SPINST_XP_ONLY) == 0 || !FlagsWindowsXpAccepts(flags);
+}
+
+/* The callback to be told of the modules that are registered; its Routine is
+   NULL when nobody asked. */
+static EXS_REGISTRATION_CALLBACK RegistrationCallback(UINT flags, PVOID msgHandler, PVOID context, BOOL isAnsi)
+{
+    EXS_REGISTRATION_CALLBACK callback;
+    callback.Routine = (flags & EXS_SPINST_REGISTERCALLBACKAWARE)
+        ? (UINT (WINAPI *)(PVOID, UINT, ULONG_PTR, ULONG_PTR))msgHandler : NULL;
+    callback.Context = context;
+    callback.IsAnsi = isAnsi;
+    return callback;
 }
 
 /* Windows XP's pSetupCopyRelatedInfs(inf, NULL, section, SPOST_PATH, NULL):
@@ -234,23 +238,34 @@ BOOL WINAPI ExSetupSetupInstallFromInfSectionW(HANDLE owner, PVOID inf, PCWSTR s
                                                PVOID deviceInfoData)
 {
     EXS_INSTALL_FROM_INF_SECTION_W original = OriginalInstallFromInfSectionW();
+    EXS_REGISTRATION_CALLBACK callback = RegistrationCallback(flags, msgHandler, context, FALSE);
+    const EXS_REGISTRATION_CALLBACK *toldBefore;
     UINT operations = flags & ~EXS_SPINST_XP_ONLY;
     DWORD error;
+    BOOL succeeded;
 
     if (original == NULL) {
         SetLastError(EXS_ERROR_PROC_NOT_FOUND);
         return FALSE;
     }
-    if (OriginalAnswersAlone(flags))
-        return original(owner, inf, sectionName, flags, relativeKeyRoot, sourceRootPath, copyFlags, msgHandler,
-                        context, deviceInfoSet, deviceInfoData);
 
     /* Windows XP's order: every operation before the files, the CopyINF
        directives, the files. */
-    if ((operations & ~EXS_SPINST_FILES) != 0 &&
-        !original(owner, inf, sectionName, operations & ~EXS_SPINST_FILES, relativeKeyRoot, sourceRootPath,
-                  copyFlags, msgHandler, context, deviceInfoSet, deviceInfoData))
-        return FALSE;
+    toldBefore = ExSetupTellOfRegistrations(callback.Routine != NULL ? &callback : NULL);
+    if (OriginalAnswersAlone(flags))
+        succeeded = original(owner, inf, sectionName, flags, relativeKeyRoot, sourceRootPath, copyFlags, msgHandler,
+                             context, deviceInfoSet, deviceInfoData);
+    else
+        succeeded = (operations & ~EXS_SPINST_FILES) == 0 ||
+                    original(owner, inf, sectionName, operations & ~EXS_SPINST_FILES, relativeKeyRoot, sourceRootPath,
+                             copyFlags, msgHandler, context, deviceInfoSet, deviceInfoData);
+    error = GetLastError();
+    ExSetupTellOfRegistrations(toldBefore);
+    if (!succeeded || OriginalAnswersAlone(flags)) {
+        SetLastError(error);
+        return succeeded;
+    }
+
     if (flags & EXS_SPINST_COPYINF) {
         error = CopyRelatedInfs(inf, sectionName);
         if (error != EXS_NO_ERROR) {
@@ -271,45 +286,48 @@ BOOL WINAPI ExSetupSetupInstallFromInfSectionA(HANDLE owner, PVOID inf, PCSTR se
                                                PVOID deviceInfoData)
 {
     EXS_INSTALL_FROM_INF_SECTION_A original = OriginalInstallFromInfSectionA();
+    EXS_REGISTRATION_CALLBACK callback = RegistrationCallback(flags, msgHandler, context, TRUE);
+    const EXS_REGISTRATION_CALLBACK *toldBefore;
     UINT operations = flags & ~EXS_SPINST_XP_ONLY;
     PWSTR wideSectionName = NULL;
     DWORD error;
+    BOOL succeeded;
 
     if (original == NULL) {
         SetLastError(EXS_ERROR_PROC_NOT_FOUND);
         return FALSE;
     }
-    if (OriginalAnswersAlone(flags))
-        return original(owner, inf, sectionName, flags, relativeKeyRoot, sourceRootPath, copyFlags, msgHandler,
-                        context, deviceInfoSet, deviceInfoData);
 
     /* Windows XP converts the ANSI section name once, up front
        (pSetupCaptureAndConvertAnsiArg, the system's ANSI code page), and the
        ANSI callback is thunked inside Windows 2000's routine, as before. */
-    if (sectionName != NULL) {
+    if (!OriginalAnswersAlone(flags) && sectionName != NULL) {
         error = CaptureAndConvertAnsiArg(sectionName, &wideSectionName);
         if (error != EXS_NO_ERROR) {
             SetLastError(error);
             return FALSE;
         }
     }
-    if ((operations & ~EXS_SPINST_FILES) != 0 &&
-        !original(owner, inf, sectionName, operations & ~EXS_SPINST_FILES, relativeKeyRoot, sourceRootPath,
-                  copyFlags, msgHandler, context, deviceInfoSet, deviceInfoData)) {
-        error = GetLastError();
-        if (wideSectionName != NULL) MyFree(wideSectionName);
-        SetLastError(error);
-        return FALSE;
-    }
-    if (flags & EXS_SPINST_COPYINF) {
+    toldBefore = ExSetupTellOfRegistrations(callback.Routine != NULL ? &callback : NULL);
+    if (OriginalAnswersAlone(flags))
+        succeeded = original(owner, inf, sectionName, flags, relativeKeyRoot, sourceRootPath, copyFlags, msgHandler,
+                             context, deviceInfoSet, deviceInfoData);
+    else
+        succeeded = (operations & ~EXS_SPINST_FILES) == 0 ||
+                    original(owner, inf, sectionName, operations & ~EXS_SPINST_FILES, relativeKeyRoot, sourceRootPath,
+                             copyFlags, msgHandler, context, deviceInfoSet, deviceInfoData);
+    error = GetLastError();
+    ExSetupTellOfRegistrations(toldBefore);
+
+    if (succeeded && !OriginalAnswersAlone(flags) && (flags & EXS_SPINST_COPYINF)) {
         error = CopyRelatedInfs(inf, wideSectionName);
-        if (error != EXS_NO_ERROR) {
-            if (wideSectionName != NULL) MyFree(wideSectionName);
-            SetLastError(error);
-            return FALSE;
-        }
+        succeeded = error == EXS_NO_ERROR;
     }
     if (wideSectionName != NULL) MyFree(wideSectionName);
+    if (!succeeded || OriginalAnswersAlone(flags)) {
+        SetLastError(error);
+        return succeeded;
+    }
     if (operations & EXS_SPINST_FILES)
         return original(owner, inf, sectionName, EXS_SPINST_FILES, relativeKeyRoot, sourceRootPath, copyFlags,
                         msgHandler, context, deviceInfoSet, deviceInfoData);

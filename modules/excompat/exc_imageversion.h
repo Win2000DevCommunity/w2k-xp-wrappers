@@ -116,8 +116,11 @@ BOOL ExcImageExportName(EXC_IMAGE_READER read, void *readerContext, const BYTE *
    and a minor number. */
 BOOL ExcEntryVersion(const WCHAR *entry, EXC_VERSION *version);
 
-/* The most products one AppCompat entry can name. */
-#define EXC_ENTRY_PRODUCTS_MAX  8
+/* The most products one AppCompat entry can name: the module entry "*" holds
+   the products of all of ExCompatCfg's presets, seven today. (A list of twelve
+   is 100 bytes. The modules have no C runtime, and above 128 bytes the compiler
+   copies a structure by calling memcpy.) */
+#define EXC_ENTRY_PRODUCTS_MAX  12
 
 /* The most numbers that name one product: major, minor and build. The
    revision -- the fourth number -- changes with every update of a product and

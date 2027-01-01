@@ -18,8 +18,9 @@ SPOOFDIR=../modules/exspoof
 # Freestanding, Pentium-baseline, no stack-arg probe (no __chkstk; every stack
 # frame here is well under one page). The include dir and the module dirs are on
 # the header search path (resource.h lives with the sources).
+# (-fno-strict-aliasing: build.sh says why.)
 CFLAGS="--target=i686-windows-msvc -march=i586 -c -Os -ffreestanding \
-        -fno-stack-protector -fno-builtin -fms-extensions -mno-stack-arg-probe \
+        -fno-stack-protector -fno-builtin -fno-strict-aliasing -fms-extensions -mno-stack-arg-probe \
         -Wall -I$INC -I$GUIDIR -I$SPOOFDIR"
 LDEXE="/machine:x86 /subsystem:windows,5.00 /osversion:5.00 /entry:start /nodefaultlib /Brepro"
 

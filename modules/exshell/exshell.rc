@@ -1,0 +1,13 @@
+//===========================================================================
+// exshell.rc -- pictures for icons that Windows XP's shell32.dll has and
+// Windows 2000's has not, under Windows XP's numbers.
+//
+// Programs and drivers for Windows XP name them as "shell32.dll,-299". When
+// Windows 2000's shell32.dll has no icon with the number, user32 looks here
+// (modules/exuser/exuser_shellicons.c). The pictures are ExWrapper's own,
+// drawn by tools/draw_shell_icons.py.
+//===========================================================================
+
+// a portable media player: Windows Media Player's device folder (audiodev.dll),
+// Microsoft's driver for such players (wpdmtp.inf)
+299 ICON "portableplayer.ico"

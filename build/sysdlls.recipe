@@ -847,6 +847,10 @@ forward 1282 any ZwReleaseKeyedEvent ExNtdll.ZwReleaseKeyedEvent
 forward 1283 any ZwWaitForKeyedEvent ExNtdll.ZwWaitForKeyedEvent
 forward 1284 any NtTraceEvent ExNtdll.NtTraceEvent
 forward 1285 any ZwTraceEvent ExNtdll.ZwTraceEvent
+forward 1286 any LdrEnumerateLoadedModules ExNtdll.LdrEnumerateLoadedModules
+forward 1287 any RtlNtPathNameToDosPathName ExNtdll.RtlNtPathNameToDosPathName
+forward 1288 any RtlpEnsureBufferSize ExNtdll.RtlpEnsureBufferSize
+forward 1289 any RtlMultiAppendUnicodeStringBuffer ExNtdll.RtlMultiAppendUnicodeStringBuffer
 alias 1300 RtlCaptureStackBackTrace
 alias 1301 RtlWalkFrameChain
 reroute LdrInitializeThunk InitializeThunk
@@ -1051,6 +1055,12 @@ alias 1104 SetupDiCallClassInstaller
 alias 1105 SetupDiSelectDevice
 alias 1106 SetupDiSelectOEMDrv
 alias 1107 SetupDiGetWizardPage
+alias 1108 SetupDefaultQueueCallbackW
+alias 1109 SetupDefaultQueueCallbackA
+alias 1110 SetupDefaultQueueCallback
+redirect SetupDefaultQueueCallback ExSetup.SetupDefaultQueueCallback
+redirect SetupDefaultQueueCallbackA ExSetup.SetupDefaultQueueCallbackA
+redirect SetupDefaultQueueCallbackW ExSetup.SetupDefaultQueueCallbackW
 redirect SetupDiBuildDriverInfoList ExSetup.SetupDiBuildDriverInfoList
 redirect SetupDiCallClassInstaller ExSetup.SetupDiCallClassInstaller
 redirect SetupDiGetWizardPage ExSetup.SetupDiGetWizardPage
@@ -1069,6 +1079,9 @@ forward 721 any SHCreateShellItem ExShell.SHCreateShellItem
 forward 722 any SHTestTokenMembership ExShell.SHTestTokenMembership
 forward 723 any SHSetLocalizedName ExShell.SHSetLocalizedName
 forward 743 pin SHCreateFileExtractIconW ExShell.SHCreateFileExtractIconW
+forward 747 pin SHLimitInputEdit ExShell.SHLimitInputEdit
+forward 748 pin SHLimitInputCombo ExShell.SHLimitInputCombo
+forward 750 pin SHGetAttributesFromDataObject ExShell.SHGetAttributesFromDataObject
 alias 1100 SHGetDesktopFolder
 alias 1101 SHBindToParent
 name 2 SHChangeNotifyRegister
@@ -1292,6 +1305,10 @@ alias 1151 SetWindowsHookExW
 alias 1152 SetWindowsHookExA
 alias 1153 UnhookWindowsHookEx
 alias 1154 UnhookWindowsHook
+alias 1155 PrivateExtractIconsW
+alias 1156 PrivateExtractIconExW
+alias 1157 PrivateExtractIconsA
+alias 1158 PrivateExtractIconExA
 redirect CreateDialogIndirectParamA ExUser.CreateDialogIndirectParamA
 redirect CreateDialogIndirectParamAorW ExUser.CreateDialogIndirectParamAorW
 redirect CreateDialogIndirectParamW ExUser.CreateDialogIndirectParamW
@@ -1326,6 +1343,10 @@ redirect MsgWaitForMultipleObjects ExUser.MsgWaitForMultipleObjects
 redirect MsgWaitForMultipleObjectsEx ExUser.MsgWaitForMultipleObjectsEx
 redirect PeekMessageA ExUser.PeekMessageA
 redirect PeekMessageW ExUser.PeekMessageW
+redirect PrivateExtractIconExA ExUser.PrivateExtractIconExA
+redirect PrivateExtractIconExW ExUser.PrivateExtractIconExW
+redirect PrivateExtractIconsA ExUser.PrivateExtractIconsA
+redirect PrivateExtractIconsW ExUser.PrivateExtractIconsW
 redirect RealGetWindowClass ExUser.RealGetWindowClass
 redirect RealGetWindowClassA ExUser.RealGetWindowClassA
 redirect RealGetWindowClassW ExUser.RealGetWindowClassW
@@ -1364,7 +1385,11 @@ dll WINTRUST.DLL 5.131.2195.6824
 forward 122 any CryptCATAdminRemoveCatalog ExTrust.CryptCATAdminRemoveCatalog
 forward 123 any CryptCATAdminResolveCatalogPath ExTrust.CryptCATAdminResolveCatalogPath
 alias 1100 CryptCATAdminEnumCatalogFromHash
+alias 1101 DriverFinalPolicy
+alias 1102 CryptCATAdminAddCatalog
+redirect CryptCATAdminAddCatalog ExTrust.CryptCATAdminAddCatalog
 redirect CryptCATAdminEnumCatalogFromHash ExTrust.CryptCATAdminEnumCatalogFromHash
+redirect DriverFinalPolicy ExTrust.DriverFinalPolicy
 end
 dll WS2_32.DLL 5.0.2195.6601
 forward 501 any getaddrinfo ExWsock.getaddrinfo

@@ -245,6 +245,34 @@ if wait_for_serial 'GAES3-VCLSLAZYDLG-RC' 300; then
     grep -a 'VCLSTEST:\|VCLSMIX:\|VCLSLAZY:\|GAES3-VCLSTEST\|GAES3-VCLSMIX\|GAES3-VCLSLAZY' "$SERIAL_LOG" | \
         tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 fi
+if wait_for_serial 'GAES3-PENDTEST-RC' 300; then
+    log "A process ends although one of its threads held a lock (ExCore) test:"
+    grep -a 'PENDTEST:\|GAES3-PENDTEST' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
+if wait_for_serial 'GAES3-IMGLTEST-RC' 300; then
+    log "Image lists for both libraries of common controls (ExComctl) test:"
+    grep -a 'IMGLTEST:\|GAES3-IMGLTEST' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
+if wait_for_serial 'GAES3-INFREGT-RC' 300; then
+    log "Modules an INF section registers, as Windows XP does it (ExSetup) test:"
+    grep -a 'INFREGT:\|GAES3-INFREGT' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
+if wait_for_serial 'GAES3-DRVPOLCY-RC' 300; then
+    log "Packages signed for the Windows a setup program was given (ExTrust) test:"
+    grep -a 'DRVPOLCY:\|GAES3-DRVPOLCY' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
+if wait_for_serial 'GAES3-SHITEMST-RC' 300; then
+    log "Items of the shell and names typed in (ExShell, shell32's 747, 748, 750) test:"
+    grep -a 'SHITEMST:\|GAES3-SHITEMST' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
+if wait_for_serial 'GAES3-DELGFLD-RC' 300; then
+    log "Items of shell extensions among those of My Computer (ExShell, delegate folders) test:"
+    grep -a 'DELGFLD:\|GAES3-DELGFLD' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
+if wait_for_serial 'GAES3-RPCCALLR-RC' 300; then
+    log "The identity of an RPC server's caller (ExRpcrt4, RpcServerInqCallAttributesW and A) test:"
+    grep -a 'RPCCALLR:\|GAES3-RPCCALLR' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
 if wait_for_serial 'GAES3-KDLLTEST-RC' 300; then
     log "Windows XP's rule that activation contexts come before the Known DLLs (ExNtos.sys) test:"
     grep -a 'KDLLTEST:\|GAES3-KDLLTEST' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"

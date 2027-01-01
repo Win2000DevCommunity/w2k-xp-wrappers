@@ -23,5 +23,6 @@ EXPORTS
     ExCoreRecordSessionUser
     ExCoreReadSessionUser
     ExCorePinModuleForProcessLifetime
+    ExCoreIsOnlyThread
     ExCoreGuardedCall
     ExCoreGuardedCallFiltered

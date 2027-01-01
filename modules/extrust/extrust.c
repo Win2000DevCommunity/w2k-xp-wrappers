@@ -17,6 +17,12 @@
     * CryptCATAdminEnumCatalogFromHash -- Windows 2000's own, repointed
       here by the augmented wintrust: as on Windows XP, a catalog whose file
       is gone is not returned (extrust_catadmin.c).
+    * DriverFinalPolicy -- Windows 2000's own, repointed here: a package
+      signed for the Windows version its setup program was given is accepted
+      like one signed for Windows 2000 (extrust_driverpolicy.c);
+    * CryptCATAdminAddCatalog -- Windows 2000's own, repointed here: that
+      version is kept with the package's catalog, for Windows File Protection
+      and everyone who asks about its files later (extrust_catalogversion.c).
 
   The other five are Windows XP's own business or not yet given:
   I_CryptCatAdminMigrateToNewCatDB moves Windows 2000's catalog store into
@@ -25,13 +31,30 @@
   service; OpenPersonalTrustDBDialogEx, WTHelperCertCheckValidSignature and
   WTHelperGetFileHash are OPEN (DEFERRED_LOWLEVEL.md).
 
-  The functions keep no state between calls but the address of Windows
-  2000's own CryptCATAdminEnumCatalogFromHash, found on first use, so the
-  entry point has nothing to set up. The module imports wintrust.dll itself (its catalog-store
+  The functions keep no state between calls but the addresses of Windows
+  2000's own routines, found on first use, so the entry point has nothing to
+  set up. The module imports wintrust.dll itself (its catalog-store
   compaction); it is only ever loaded through wintrust's forwarders, so
   wintrust is already in the process when it is.
 ===========================================================================*/
 #include "extrust_private.h"
+
+__declspec(dllimport) HMODULE WINAPI GetModuleHandleW(LPCWSTR moduleName);
+__declspec(dllimport) FARPROC WINAPI GetProcAddress(HMODULE module, LPCSTR nameOrOrdinal);
+
+FARPROC ExTrustGenuineRoutine(EXT_GENUINE_ROUTINE alias, LPCSTR name, FARPROC own)
+{
+    HMODULE wintrust = GetModuleHandleW(L"wintrust.dll");
+    FARPROC genuine;
+
+    if (wintrust == NULL) return NULL;
+    genuine = GetProcAddress(wintrust, (LPCSTR)(ULONG_PTR)alias);
+    if (genuine == NULL) {                       /* a wintrust that does not lead here (a program loaded ExTrust itself) */
+        genuine = GetProcAddress(wintrust, name);
+        if (genuine == own) genuine = NULL;
+    }
+    return genuine;
+}
 
 BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
 {

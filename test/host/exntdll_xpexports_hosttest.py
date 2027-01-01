@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-exntdll_xpexports_hosttest.py -- hold ExNtdll's bsearch and
-RtlGetNtVersionNumbers to Windows XP's ntdll.
+exntdll_xpexports_hosttest.py -- hold ExNtdll's bsearch,
+RtlGetNtVersionNumbers and RtlNtPathNameToDosPathName to Windows XP's ntdll.
 
 Git for Windows 2.10 (the last release for Windows XP) needs both from ntdll:
 its MinGW-w64 programs import bsearch, its MSYS2 runtime msys-2.0.dll imports
@@ -26,6 +26,14 @@ forwards them to ExNtdll.
     build's nibble); each output written only when its pointer is not NULL;
     the resource read once; a checked build's VS_FF_DEBUG giving 0xC; and the
     PEB's build only as the last resort when ntdll has no readable resource.
+
+RtlNtPathNameToDosPathName is imported by Windows' installer of optional
+components, which Windows Media Player 10's setup brings along. Both versions get
+the same names in the same memory -- the kernel's and the programs' names of every
+kind, whole and cut off after every character, in both cases, with a place marked
+in them or not, in buffers that are large enough or must grow --, and the answer,
+the name, the buffer's sizes, the marked place and every byte of the memory have to
+be the same afterwards.
 
 Usage:  python3 test/host/exntdll_xpexports_hosttest.py
 Environment:
@@ -142,6 +150,64 @@ def test_bsearch(em, xp_bsearch, ex_bsearch, recorder, comparator):
         ex = run_search(em, ex_bsearch, recorder, 0, base, len(values), 4, comparator)
         check(xp == ex and xp[1], "bsearch with a NULL key, value %d: XP %s, ExNtdll %s" % (wanted, xp, ex))
         cases += 1
+    return cases
+
+
+# ------------------------------------------------ RtlNtPathNameToDosPathName
+NAME_ROOM = 0x200                       # bytes of each name's memory
+KERNEL_AND_DOS_NAMES = (
+    "\\??\\C:\\Folder\\File.txt", "\\??\\UNC\\Server\\Share\\File", "\\??\\unc\\server\\share", "\\??\\Unc/Server",
+    "\\??\\UNC", "\\??\\UNCLE\\File", "\\??\\", "\\??/C:", "\\?\\C:\\File", "\\\\?\\C:\\File", "\\\\?\\UNC\\S\\s", "\\\\.\\COM1", "\\\\.",
+    "\\\\?", "\\\\Server\\Share\\File", "//Server/Share", "\\/Server", "\\Device\\HarddiskVolume1\\File", "/Folder", "C:\\Folder\\File",
+    "C:/Folder", "C:File", "C:", "C", "Folder\\File", "File", ":\\", "\0:\\File", ".", "..\\File", "\\DosDevices\\C:\\File",
+    "\\??\\Volume{00000000-0000-0000-0000-000000000000}\\File", "\\??\\C:\\" + "long\\" * 40)
+
+
+def run_name(em, function, memory, name, extra_bytes, size, mark, with_disposition, flags=0):
+    """The function's answer for `name` in the memory at `memory`, and all it has left there."""
+    record, disposition, place, text = memory, memory + 0x20, memory + 0x24, memory + 0x40
+    data = name.encode("utf-16-le") + extra_bytes
+    em.uc.mem_write(text, b"\xA5" * NAME_ROOM)
+    em.uc.mem_write(text, data)
+    em.uc.mem_write(record, struct.pack("<HHIIIIIII", len(data), 0x5A5A, text, text, text, size, NAME_ROOM, 0, 0))
+    em.write_u32(disposition, UNSET)
+    em.write_u32(place, 0 if mark is None else text + 2 * mark)
+    try:
+        status = em.call(function, flags, record, disposition if with_disposition else 0, place)
+    except EmulationError as error:
+        return "emulation stopped: %s" % error
+    return status, em.read(memory, 0x40 + NAME_ROOM)
+
+
+def test_path_names():
+    em = PeEmulator()
+    em.load(XP_NTDLL)
+    em.load(EXNTDLL)
+    xp_function, ex_function = (em.export(path, "RtlNtPathNameToDosPathName") for path in (XP_NTDLL, EXNTDLL))
+    memory = em.scratch(b"\0" * (0x40 + NAME_ROOM))
+    cases = 0
+
+    def compare(*case, **more):
+        nonlocal cases
+        cases += 1
+        xp, ex = run_name(em, xp_function, memory, *case, **more), run_name(em, ex_function, memory, *case, **more)
+        check(xp == ex and not isinstance(xp, str), "RtlNtPathNameToDosPathName %s %s: XP %s, ExNtdll %s" % (case, more, xp, ex))
+
+    for whole in KERNEL_AND_DOS_NAMES:
+        for length in range(len(whole) + 1):
+            name = whole[:length]
+            for with_disposition in (True, False):
+                compare(name, b"", NAME_ROOM, None, with_disposition)
+            compare(name, b"", 2 * length, None, True)                          # no room for the zero behind it
+            compare(name, b"", 0, None, True)                                   # the buffer has to grow
+            compare(name, b"\x41", NAME_ROOM, None, True)                       # half a character more
+        for mark in range(-1, len(whole) + 2):
+            compare(whole, b"", NAME_ROOM, mark, True)
+    compare("\\??\\C:\\File", b"", NAME_ROOM, None, True, flags=1)
+    # no name, no place for the name's place
+    for function in (xp_function, ex_function):
+        cell = em.scratch(struct.pack("<I", UNSET))
+        check((em.call(function, 0, 0, cell, 0), em.read_u32(cell)) == (0xC000000D, 0), "RtlNtPathNameToDosPathName without a name")
     return cases
 
 
@@ -291,8 +357,9 @@ def main():
     comparator = em._stub_for("SUITE!Compare")
     em.handle("SUITE!Compare", 2, stdcall=False)(recorder.compare)
     cases = test_bsearch(em, em.export(XP_NTDLL, "bsearch"), em.export(EXNTDLL, "bsearch"), recorder, comparator)
+    names = test_path_names()
     test_version()
-    print("%d checks (%d bsearch cases), %d failures" % (checks, cases, failures))
+    print("%d checks (%d bsearch cases, %d path names), %d failures" % (checks, cases, names, failures))
     return 1 if failures else 0
 
 

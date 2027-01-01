@@ -166,16 +166,9 @@ __declspec(dllimport) UINT   WINAPI GetTempFileNameW(LPCWSTR pathName, LPCWSTR p
                                                      LPWSTR tempFileName);
 
 #define ERROR_PATH_NOT_FOUND_         3UL
-#define ERROR_PROC_NOT_FOUND_         127UL
 #define INVALID_FILE_ATTRIBUTES_      0xFFFFFFFFUL
 
 __declspec(dllimport) DWORD   WINAPI GetFileAttributesW(LPCWSTR fileName);
-__declspec(dllimport) HMODULE WINAPI GetModuleHandleW(LPCWSTR moduleName);
-__declspec(dllimport) FARPROC WINAPI GetProcAddress(HMODULE module, LPCSTR procedureName);
-
-/* wintrust: a catalog context's file (Windows 2000's own export). */
-__declspec(dllimport) BOOL WINAPI CryptCATCatalogInfoFromContext(HANDLE catalogContext, CATALOG_INFO *catalogInfo,
-                                                                 DWORD flags);
 
 /* Windows 2000 wintrust's own hash-database compaction (export 12): rewrites
    <folder>\<database>.cbk/.cbd under the named mutex, keeping every entry
@@ -411,6 +404,7 @@ BOOL WINAPI ExTrustCryptCATAdminRemoveCatalog(HCATADMIN catalogAdministrator, LP
     }
 
     /* Step 4. */
+    ExTrustForgetCatalogVersion(catalogPath);
     HeapFree(heap, 0, catalogPath);
     SetLastError(callersError);
     return TRUE;
@@ -445,38 +439,26 @@ BOOL WINAPI ExTrustCryptCATAdminResolveCatalogPath(HCATADMIN catalogAdministrato
 
 /*===========================================================================
   CryptCATAdminEnumCatalogFromHash -- the next catalog of the administrator's
-  subsystem(s) that holds the member `hash`. Windows 2000's own routine (kept
-  at wintrust's ordinal-only alias WINTRUST_ALIAS_ENUM_CATALOG_FROM_HASH)
-  answers from its index; like Windows XP's, this passes over a catalog whose
+  subsystem(s) that holds the member `hash`. Windows 2000's own routine answers
+  from its index; like Windows XP's, this passes over a catalog whose
   file is not there -- one CryptCATAdminRemoveCatalog removed while the index
   was in use. Arguments, contexts, the previous context's release and the
   errors are the genuine routine's.
 ===========================================================================*/
-#define WINTRUST_ALIAS_ENUM_CATALOG_FROM_HASH  1100
-
 typedef HANDLE (WINAPI *PFN_ENUM_CATALOG_FROM_HASH)(HCATADMIN catalogAdministrator, BYTE *hash, DWORD hashSize,
                                                      DWORD flags, HANDLE *previousCatalog);
 
-/* The genuine routine: the alias of an augmented wintrust; on a wintrust that
-   does not repoint the name (a program that loaded ExTrust itself), the name,
-   unless that leads back here. Resolved on first use -- wintrust is in the
-   process then: its forwarders are how a call reaches this module. */
 static PFN_ENUM_CATALOG_FROM_HASH GenuineEnumCatalogFromHash(void)
 {
     static PFN_ENUM_CATALOG_FROM_HASH volatile genuine;
     PFN_ENUM_CATALOG_FROM_HASH found = genuine;
-    HMODULE wintrust;
 
-    if (found != NULL) return found;
-    wintrust = GetModuleHandleW(L"wintrust.dll");
-    if (wintrust == NULL) return NULL;
-    found = (PFN_ENUM_CATALOG_FROM_HASH)GetProcAddress(
-        wintrust, (LPCSTR)(ULONG_PTR)WINTRUST_ALIAS_ENUM_CATALOG_FROM_HASH);
     if (found == NULL) {
-        found = (PFN_ENUM_CATALOG_FROM_HASH)GetProcAddress(wintrust, "CryptCATAdminEnumCatalogFromHash");
-        if (found == (PFN_ENUM_CATALOG_FROM_HASH)ExTrustCryptCATAdminEnumCatalogFromHash) found = NULL;
+        found = (PFN_ENUM_CATALOG_FROM_HASH)ExTrustGenuineRoutine(
+            ExTrustAliasEnumCatalogFromHash, "CryptCATAdminEnumCatalogFromHash",
+            (FARPROC)ExTrustCryptCATAdminEnumCatalogFromHash);
+        genuine = found;                         /* the same address in every thread */
     }
-    genuine = found;                              /* the same address in every thread */
     return found;
 }
 

@@ -9,8 +9,8 @@
 #                    function to ExVersion); gives every
 #                    process Windows XP's subsystem-version launch gate and
 #                    starts ExKernel's Side-by-Side layer; a presented
-#                    process reads the kernel image's version as the
-#                    presented Windows'. Depends on kernel32
+#                    process reads the versions of kernel32.dll and of the
+#                    kernel image as the presented Windows'. Depends on kernel32
 #                    alone, so it is safe to load into every process.
 #   ExCompatCfg.exe  administrator tool to save/clear entries and register or
 #                    unregister the resident (links kernel32 + advapi32).
@@ -29,8 +29,9 @@
 set -e
 cd "$(dirname "$0")"
 INC=../include
+# (-fno-strict-aliasing: build.sh says why.)
 CFLAGS="--target=i686-windows-msvc -march=i586 -c -Os -ffreestanding \
-        -fno-stack-protector -fno-builtin -fms-extensions -mno-stack-arg-probe -Wall -I$INC"
+        -fno-stack-protector -fno-builtin -fno-strict-aliasing -fms-extensions -mno-stack-arg-probe -Wall -I$INC"
 LDDLL="/machine:x86 /subsystem:windows,5.00 /osversion:5.00 /entry:DllEntry /nodefaultlib /Brepro"
 LDEXE="/machine:x86 /subsystem:console,5.00 /osversion:5.00 /entry:start   /nodefaultlib /Brepro"
 
@@ -52,19 +53,21 @@ clang $CFLAGS ../modules/excompat/excompat.c -o excompat.obj
 clang $CFLAGS ../modules/excompat/exc_mofrender.c -o exc_mofrender.obj
 clang $CFLAGS ../modules/excompat/exc_imageversion.c -o exc_imageversion.obj
 clang $CFLAGS ../modules/exversion/exversion_verify.c -o exversion_verify.obj
-# exc_kernelimage.c: in a presented process (its PEB newer than the running
-# system), kernel32's LoadResource gives the kernel image's version resource,
-# read from a view of the kernel image, with the presented Windows' kernel
-# image version -- update.exe-based installers choose their payload by it
+# exc_systemfiles.c: in a presented process (its PEB newer than the running
+# system), kernel32's LoadResource gives the version resources of the kernel
+# image and of kernel32.dll, read from a view of the file itself, with the
+# presented Windows' version -- update.exe-based installers choose their
+# payload by the one, IExpress packages refuse to run by the other
 # (test/kernelversiontest.c, KRNLVER.EXE).
-clang $CFLAGS ../modules/excompat/exc_kernelimage.c -o exc_kernelimage.obj
-# exc_registryversion.c: in a presented process, the registry's record of the
-# service pack (Control\Windows\CSDVersion, what the kernel fills the PEB's
-# service pack from) reads as the presented Windows keeps it -- update.exe 6.3
-# checks the service pack by it (test/kernelversiontest.c, KRNLVER.EXE).
+clang $CFLAGS ../modules/excompat/exc_systemfiles.c -o exc_systemfiles.obj
+# exc_registryversion.c: in a presented process, what the registry says of the
+# Windows version -- the kernel's record of its service pack (Control\Windows\
+# CSDVersion), which update.exe 6.3 checks, and the values of Windows NT\
+# CurrentVersion -- reads as the presented Windows has it
+# (test/kernelversiontest.c, KRNLVER.EXE).
 clang $CFLAGS ../modules/excompat/exc_registryversion.c -o exc_registryversion.obj
 lld-link $LDDLL /base:0x5C500000 /dll excompat.obj exc_mofrender.obj exc_imageversion.obj \
-         exc_kernelimage.obj exc_registryversion.obj exversion_verify.obj kernel32.lib /out:ExCompat.dll
+         exc_systemfiles.obj exc_registryversion.obj exversion_verify.obj kernel32.lib /out:ExCompat.dll
 
 echo "== ExVersion.dll =="
 # Its own units, the two shared pure units above, kernel32 only. Preferred base

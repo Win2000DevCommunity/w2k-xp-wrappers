@@ -2,6 +2,7 @@ LIBRARY ole32.dll
 EXPORTS
 CoTaskMemAlloc@4
 CoTaskMemFree@4
+ReleaseStgMedium@4
 CoTaskMemRealloc@8
 CoFreeUnusedLibraries@0
 CoCreateGuid@4

@@ -42,7 +42,8 @@ typedef struct _ITEMIDLIST {
 typedef ITEMIDLIST       *LPITEMIDLIST;
 typedef const ITEMIDLIST *LPCITEMIDLIST;
 
-/* The shell task allocator's release (exshell.c, exported as SHFree). */
+/* The shell task allocator (exshell.c, exported as SHAlloc and SHFree). */
+PVOID        WINAPI ExShellSHAlloc(SIZE_T bytes);
 VOID         WINAPI ExShellSHFree(PVOID memory);
 
 /* The PIDL helpers (exshell.c, also exported under shell32's names). Memory is
@@ -51,6 +52,7 @@ UINT         WINAPI ExShellILGetSize(LPCITEMIDLIST pidl);
 LPITEMIDLIST WINAPI ExShellILGetNext(LPCITEMIDLIST pidl);
 LPITEMIDLIST WINAPI ExShellILFindLastID(LPCITEMIDLIST pidl);
 LPITEMIDLIST WINAPI ExShellILClone(LPCITEMIDLIST pidl);
+LPITEMIDLIST WINAPI ExShellILCloneFirst(LPCITEMIDLIST pidl);
 LPITEMIDLIST WINAPI ExShellILCombine(LPCITEMIDLIST pidl1, LPCITEMIDLIST pidl2);
 BOOL         WINAPI ExShellILRemoveLastID(LPITEMIDLIST pidl);
 BOOL         WINAPI ExShellILIsEqual(LPCITEMIDLIST pidl1, LPCITEMIDLIST pidl2);
@@ -135,6 +137,14 @@ HRESULT ExShellBindToParent(LPCITEMIDLIST absolute, EX_REFGUID riid, void **ppv,
 /* The absolute PIDL of a folder object, from IPersistFolder2::GetCurFolder or
    IPersistIDList::GetIDList -- what Windows XP's SHGetIDListFromUnk does. */
 HRESULT ExShellIDListFromObject(EXSH_UNKNOWN *object, LPITEMIDLIST *ppidl);
+
+/* Windows XP's delegate folders (exshell_delegatefolders.c): a shell extension's
+   items among those of the folders with registry items, one of which is given. */
+void ExShellServeDelegateFolders(EXSH_SHELLFOLDER *registryFolder);
+
+/* In the shell's process: My Computer is shown anew when a portable device has come
+   or gone (exshell_devicewatch.c). Does nothing in another one, and the second time. */
+void ExShellWatchDevices(void);
 
 /* The Shell Item object (exshell_item.c): a new item for an absolute PIDL. */
 HRESULT ExShellCreateItemFromIDList(LPCITEMIDLIST absolute, EX_REFGUID riid, void **ppv);

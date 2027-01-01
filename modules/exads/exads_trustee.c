@@ -46,25 +46,14 @@ static const WCHAR *const kBuiltinNameFallbacks[ExaBuiltinNameCount] = {
 
 static WCHAR g_builtinNames[ExaBuiltinNameCount][EXA_BUILTIN_NAME_CAPACITY];
 
-#define EXA_NAMES_NOT_LOADED 0
-#define EXA_NAMES_LOADING    1
-#define EXA_NAMES_LOADED     2
-static volatile LONG g_builtinNamesState = EXA_NAMES_NOT_LOADED;
+static LONG volatile g_builtinNamesState;       /* ExOnceBegin */
 
 static void ExaLoadBuiltinNames(void)
 {
     HMODULE activeds;
     int index;
 
-    if (g_builtinNamesState == EXA_NAMES_LOADED)
-        return;
-    if (InterlockedCompareExchange(&g_builtinNamesState, EXA_NAMES_LOADING,
-                                   EXA_NAMES_NOT_LOADED) != EXA_NAMES_NOT_LOADED) {
-        /* Another thread is loading them: a few string copies, wait. */
-        while (g_builtinNamesState != EXA_NAMES_LOADED)
-            Sleep(0);
-        return;
-    }
+    if (!ExOnceBegin(&g_builtinNamesState)) return;
     /* activeds.dll is loaded: ExAds is reached through its forwarders. */
     activeds = GetModuleHandleW(L"activeds.dll");
     for (index = 0; index < ExaBuiltinNameCount; index++) {
@@ -73,7 +62,7 @@ static void ExaLoadBuiltinNames(void)
                         g_builtinNames[index], EXA_BUILTIN_NAME_CAPACITY) == 0)
             wcscpy(g_builtinNames[index], kBuiltinNameFallbacks[index]);
     }
-    InterlockedExchange(&g_builtinNamesState, EXA_NAMES_LOADED);
+    ExOnceEnd(&g_builtinNamesState);
 }
 
 static BOOL ExaIsBuiltinName(const WCHAR *text, EXA_BUILTIN_NAME name)

@@ -14,8 +14,9 @@ cd "$(dirname "$0")"
 SRC=../modules/exver
 OUT=.
 
+# (-fno-strict-aliasing: build.sh says why.)
 CFLAGS="--target=i686-windows-msvc -march=i586 -c -Os -ffreestanding \
-        -fno-stack-protector -fno-builtin -fms-extensions -mno-stack-arg-probe \
+        -fno-stack-protector -fno-builtin -fno-strict-aliasing -fms-extensions -mno-stack-arg-probe \
         -Wall -I../include -I$SRC"
 # Console subsystem so stdout can be redirected (e.g. > COM1) from a batch file.
 LDEXE="/machine:x86 /subsystem:console,5.00 /osversion:5.00 /entry:start /nodefaultlib /Brepro"

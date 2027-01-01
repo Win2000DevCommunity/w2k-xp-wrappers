@@ -175,9 +175,13 @@ static const char kOrganization[] = "ExWrapper";
 static const char kNotBefore[] = "000101000000Z";                 /* 1 January 2000   */
 static const char kNotAfter[] = "491231235959Z";                  /* 31 December 2049 */
 /* Catalog attribute: Windows 2000 ("2:5.0"), authenticated ASCII name and
-   data (0x10010001), as in Microsoft's own catalogs of the era. */
+   data (0x10010001), as in Microsoft's own catalogs of the era. (A test makes
+   a catalog for another Windows: test/driverpolicytest.c.) */
+#ifndef EXCAT_WINDOWS_VERSION
+#define EXCAT_WINDOWS_VERSION "2:5.0"
+#endif
 static const char kOsAttrName[] = "OSAttr";
-static const char kOsAttrValue[] = "2:5.0";
+static const char kOsAttrValue[] = EXCAT_WINDOWS_VERSION;
 #define CRYPTCAT_ATTR_AUTHENTICATED_ASCII 0x10010001u
 /* What kind of file a catalog's member is: the GUID of the subject interface
    package that reads it (below HKLM\SOFTWARE\Microsoft\Cryptography\OID\

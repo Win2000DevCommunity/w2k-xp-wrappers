@@ -136,6 +136,23 @@
 #   VCLSLAZY.EXE       a Common Controls 6.0 class used under a context before
 #                      6.0 is loaded (EXCEL.EXE's combo boxes at an automation
 #                      start): the class's DLL loaded at that first use
+#   PENDTEST.EXE, .DLL on-target test: a process ends although one of its
+#                      threads held a lock of ExWrapper's (ExCore)
+#   IMGLTEST.EXE       on-target test of image lists for both libraries of
+#                      common controls in one program (ExComctl): lists of
+#                      Windows' own comctl32.dll in 6.0's functions and controls
+#   INFREGT.EXE, .DLL  on-target test of the modules an INF section registers
+#                      and unregisters, as Windows XP does it (ExSetup): one
+#                      that fails does not end the section, a callback is told
+#   DRVPOLCY.EXE       on-target test of packages signed for the Windows a
+#                      setup program was given (ExTrust): accepted there, and
+#                      afterwards by Windows File Protection
+#   SHITEMST.EXE       on-target test of shell32's functions 747, 748 and 750
+#                      (ExShell): the attributes of the items in a data object,
+#                      edit controls that take only what may be in a name
+#   DELGFLD.EXE, .DLL  on-target test of shell extensions whose items stand
+#                      among those of My Computer, the desktop, My Network
+#                      Places and the Control Panel (ExShell)
 #   KDLLTEST.EXE       on-target test of Windows XP's rule that a process's
 #                      activation contexts come before the Known DLLs
 #                      (ExNtos.sys's NtOpenSection rule, the device request
@@ -323,6 +340,9 @@
 #                      (rpcrt4 -> ExRpcrt4): an RPC server and its own client on
 #                      ncalrpc and loopback TCP, an interface's strict context
 #                      handles destroyed and the others kept
+#   RPCCALLR.EXE       on-target test of Windows XP's RpcServerInqCallAttributesW
+#                      and A (rpcrt4 -> ExRpcrt4): an RPC server asks who calls
+#                      it, as the user-mode driver framework's manager does
 #   LOGONEXT.EXE       on-target test of Windows XP's LogonUserExW / LogonUserExA
 #                      (advapi32 -> ExAdvapi), run as LocalSystem by a temporary
 #                      service of its own: logons of a temporary account with
@@ -629,6 +649,24 @@ VERSIONED_CLASS_TEST_DLL="$REPO_DIR/build/vclsdll.dll"
 [ -f "$VERSIONED_CLASS_TEST_DLL" ] || fail "missing $VERSIONED_CLASS_TEST_DLL (run build/build.sh)"
 VERSIONED_CLASS_LAZY_TEST_BINARY="$REPO_DIR/build/vclslazy.exe"
 [ -f "$VERSIONED_CLASS_LAZY_TEST_BINARY" ] || fail "missing $VERSIONED_CLASS_LAZY_TEST_BINARY (run build/build.sh)"
+PROCESS_END_TEST_BINARY="$REPO_DIR/build/processendtest.exe"
+[ -f "$PROCESS_END_TEST_BINARY" ] || fail "missing $PROCESS_END_TEST_BINARY (run build/build.sh)"
+PROCESS_END_TEST_DLL="$REPO_DIR/build/processendtest.dll"
+[ -f "$PROCESS_END_TEST_DLL" ] || fail "missing $PROCESS_END_TEST_DLL (run build/build.sh)"
+IMAGE_LIST_TEST_BINARY="$REPO_DIR/build/imageliststest.exe"
+[ -f "$IMAGE_LIST_TEST_BINARY" ] || fail "missing $IMAGE_LIST_TEST_BINARY (run build/build.sh)"
+INF_REGISTER_TEST_BINARY="$REPO_DIR/build/infregistertest.exe"
+[ -f "$INF_REGISTER_TEST_BINARY" ] || fail "missing $INF_REGISTER_TEST_BINARY (run build/build.sh)"
+INF_REGISTER_TEST_DLL="$REPO_DIR/build/infregistertest.dll"
+[ -f "$INF_REGISTER_TEST_DLL" ] || fail "missing $INF_REGISTER_TEST_DLL (run build/build.sh)"
+DRIVER_POLICY_TEST_BINARY="$REPO_DIR/build/driverpolicytest.exe"
+[ -f "$DRIVER_POLICY_TEST_BINARY" ] || fail "missing $DRIVER_POLICY_TEST_BINARY (run build/build.sh)"
+SHELL_ITEMS_TEST_BINARY="$REPO_DIR/build/shellitemstest.exe"
+[ -f "$SHELL_ITEMS_TEST_BINARY" ] || fail "missing $SHELL_ITEMS_TEST_BINARY (run build/build.sh)"
+DELEGATE_FOLDER_TEST_BINARY="$REPO_DIR/build/delegatefoldertest.exe"
+[ -f "$DELEGATE_FOLDER_TEST_BINARY" ] || fail "missing $DELEGATE_FOLDER_TEST_BINARY (run build/build.sh)"
+DELEGATE_FOLDER_TEST_DLL="$REPO_DIR/build/delegatefoldertest.dll"
+[ -f "$DELEGATE_FOLDER_TEST_DLL" ] || fail "missing $DELEGATE_FOLDER_TEST_DLL (run build/build.sh)"
 KNOWN_DLL_RULE_TEST_BINARY="$REPO_DIR/build/knowndlltest.exe"
 [ -f "$KNOWN_DLL_RULE_TEST_BINARY" ] || fail "missing $KNOWN_DLL_RULE_TEST_BINARY (run build/build.sh)"
 MEDIA_FORMAT_TEST_BINARY="$REPO_DIR/build/wmftest.exe"
@@ -714,7 +752,9 @@ XP_SETUPAPI_TEST_BINARY="$REPO_DIR/build/xpsetupapitest.exe"
 CATALOG_REMOVE_TEST_BINARY="$REPO_DIR/build/catremovetest.exe"
 [ -f "$CATALOG_REMOVE_TEST_BINARY" ] || fail "missing $CATALOG_REMOVE_TEST_BINARY (run build/build.sh)"
 RPC_UNREGISTER_TEST_BINARY="$REPO_DIR/build/rpcunregistertest.exe"
+RPC_CALLER_TEST_BINARY="$REPO_DIR/build/rpccallertest.exe"
 [ -f "$RPC_UNREGISTER_TEST_BINARY" ] || fail "missing $RPC_UNREGISTER_TEST_BINARY (run build/build.sh)"
+[ -f "$RPC_CALLER_TEST_BINARY" ] || fail "missing $RPC_CALLER_TEST_BINARY (run build/build.sh)"
 LOGON_USER_EX_TEST_BINARY="$REPO_DIR/build/logonuserextest.exe"
 [ -f "$LOGON_USER_EX_TEST_BINARY" ] || fail "missing $LOGON_USER_EX_TEST_BINARY (run build/build.sh)"
 KERNEL_VERSION_TEST_BINARY="$REPO_DIR/build/kernelversiontest.exe"
@@ -948,6 +988,15 @@ mcopy -o -i "$FAT_TARGET" "$VERSIONED_CLASS_TEST_BINARY"     "::/VCLSTEST.EXE"
 mcopy -o -i "$FAT_TARGET" "$VERSIONED_CLASS_MIXED_TEST_BINARY" "::/VCLSMIX.EXE"
 mcopy -o -i "$FAT_TARGET" "$VERSIONED_CLASS_TEST_DLL"          "::/VCLSDLL.DLL"
 mcopy -o -i "$FAT_TARGET" "$VERSIONED_CLASS_LAZY_TEST_BINARY"  "::/VCLSLAZY.EXE"
+mcopy -o -i "$FAT_TARGET" "$PROCESS_END_TEST_BINARY"         "::/PENDTEST.EXE"
+mcopy -o -i "$FAT_TARGET" "$PROCESS_END_TEST_DLL"            "::/PENDTEST.DLL"
+mcopy -o -i "$FAT_TARGET" "$IMAGE_LIST_TEST_BINARY"          "::/IMGLTEST.EXE"
+mcopy -o -i "$FAT_TARGET" "$INF_REGISTER_TEST_BINARY"        "::/INFREGT.EXE"
+mcopy -o -i "$FAT_TARGET" "$INF_REGISTER_TEST_DLL"           "::/INFREGT.DLL"
+mcopy -o -i "$FAT_TARGET" "$DRIVER_POLICY_TEST_BINARY"       "::/DRVPOLCY.EXE"
+mcopy -o -i "$FAT_TARGET" "$SHELL_ITEMS_TEST_BINARY"         "::/SHITEMST.EXE"
+mcopy -o -i "$FAT_TARGET" "$DELEGATE_FOLDER_TEST_BINARY"     "::/DELGFLD.EXE"
+mcopy -o -i "$FAT_TARGET" "$DELEGATE_FOLDER_TEST_DLL"        "::/DELGFLD.DLL"
 mcopy -o -i "$FAT_TARGET" "$KNOWN_DLL_RULE_TEST_BINARY"      "::/KDLLTEST.EXE"
 mcopy -o -i "$FAT_TARGET" "$MEDIA_FORMAT_TEST_BINARY"        "::/WMFTEST.EXE"
 mcopy -o -i "$FAT_TARGET" "$INK_TEST_BINARY"                 "::/INKTEST.EXE"
@@ -991,6 +1040,7 @@ mcopy -o -i "$FAT_TARGET" "$TRACE_GUIDS_TEST_BINARY"         "::/TRACEGT.EXE"
 mcopy -o -i "$FAT_TARGET" "$XP_SETUPAPI_TEST_BINARY"         "::/XPSETUPT.EXE"
 mcopy -o -i "$FAT_TARGET" "$CATALOG_REMOVE_TEST_BINARY"      "::/CATRMT.EXE"
 mcopy -o -i "$FAT_TARGET" "$RPC_UNREGISTER_TEST_BINARY"      "::/RPCUNRT.EXE"
+mcopy -o -i "$FAT_TARGET" "$RPC_CALLER_TEST_BINARY"          "::/RPCCALLR.EXE"
 mcopy -o -i "$FAT_TARGET" "$LOGON_USER_EX_TEST_BINARY"       "::/LOGONEXT.EXE"
 mcopy -o -i "$FAT_TARGET" "$KERNEL_VERSION_TEST_BINARY"      "::/KRNLVER.EXE"
 mcopy -o -i "$FAT_TARGET" "$MSI_UI_TEST_BINARY"              "::/MSIUI.EXE"

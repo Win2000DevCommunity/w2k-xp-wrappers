@@ -91,6 +91,10 @@ typedef struct _EXS_GUID {                     /* GUID                         *
 #define EXSETUP_ORIGINAL_SELECT_DEVICE          (EXSETUP_FIRST_ALIAS_ORDINAL + 5u)
 #define EXSETUP_ORIGINAL_SELECT_OEM_DRIVER      (EXSETUP_FIRST_ALIAS_ORDINAL + 6u)
 #define EXSETUP_ORIGINAL_GET_WIZARD_PAGE        (EXSETUP_FIRST_ALIAS_ORDINAL + 7u)
+/* setupapi's own callback, repointed at ExSetup for Windows XP's notices about the modules
+   that are registered (exsetup_registration.c); its originals. */
+#define EXSETUP_ORIGINAL_DEFAULT_CALLBACK_W     (EXSETUP_FIRST_ALIAS_ORDINAL + 8u)
+#define EXSETUP_ORIGINAL_DEFAULT_CALLBACK_A     (EXSETUP_FIRST_ALIAS_ORDINAL + 9u)
 
 /* Windows 2000's setupapi's own exports ExSetup builds on (build/setupapi.def). */
 __declspec(dllimport) DWORD WINAPI pSetupGetGlobalFlags(void);

@@ -11,12 +11,13 @@
       I_RpcExceptionFilter            the RPC stub exception filter
       I_RpcBindingInqLocalClientPID   the local (LRPC) client's process id
       RpcServerInqCallAttributesW     attributes of the call in progress
+                                      (exrpcrt4_callattributes.c)
 
   The build adds forwarders to the system rpcrt4.dll for these names pointing
   here; everything the Windows 2000 RPC runtime already provides is reached
   through its own exports, which this module calls directly.
 ===========================================================================*/
-#include "excore.h"
+#include "exrpcrt4_private.h"
 
 /*---------------------------------------------------------------------------
   kernel32 primitive. kernel32 is loaded in every process before rpcrt4, so
@@ -52,10 +53,6 @@ __declspec(dllimport) BOOL    WINAPI CloseHandle(HANDLE object);
    production path needs GetCurrentProcessId (the trace block declares its own
    copy only under EXRPC_SERVER_TRACE). */
 __declspec(dllimport) DWORD   WINAPI GetCurrentProcessId(void);
-
-/* Forward decl: the per-RPC path (below) triggers this lazy installer, which is
-   defined further down next to the rest of the in-memory hook machinery. */
-static void ExEnsureCryptRedirect(void);
 
 /*---------------------------------------------------------------------------
   True only in Office's osppsvc.exe process. The one RPC-server behavior
@@ -237,7 +234,7 @@ static void ExGpaLog(const char *name, ULONG addr)
   (XrML) is XML parsed before any crypto -- so the leading remaining suspect is
   a COM object the engine creates (an MSXML DOM) that fails or misbehaves on
   Windows 2000. OSPPOBJS imports ole32!CoCreateInstance; we substitute its
-  import slot (in memory, in ExEnsureCryptRedirect below) with this wrapper,
+  import slot (in memory, in ExRpcrt4EnsureCryptRedirect below) with this wrapper,
   which logs each activation's CLSID and the HRESULT it returned. A well-known
   MSXML CLSID paired with a failing HRESULT would name the fault directly.
   In-memory IAT substitution only; no binary is patched.
@@ -286,12 +283,6 @@ static long WINAPI ExCoCreateInstanceHook(const void *clsid, void *outer, DWORD 
     return hr;
 }
 #endif /* EXRPC_GPA_TRACE */
-
-/* RPC_STATUS is a LONG; these are the standard values (winerror.h). */
-#define RPC_S_OK              0L
-#define RPC_S_INVALID_ARG     87L     /* == ERROR_INVALID_PARAMETER            */
-#define RPC_S_INVALID_BINDING 1702L   /* == RPC_S_INVALID_BINDING              */
-#define RPC_S_CANNOT_SUPPORT  1764L   /* == RPC_S_CANNOT_SUPPORT               */
 
 /* A genuine Windows 2000 LRPC server-call object carries these two fields, which
    this module validates before trusting any caller-supplied binding as one. They
@@ -353,9 +344,6 @@ static long WINAPI ExCoCreateInstanceHook(const void *clsid, void *outer, DWORD 
 #define STATUS_INSTRUCTION_MISALIGNMENT 0xC00000AAUL
 #define STATUS_STACK_OVERFLOW           0xC00000FDUL
 #define STATUS_POSSIBLE_DEADLOCK        0xC0000194UL
-
-typedef LONG  RPC_STATUS;
-typedef PVOID RPC_BINDING_HANDLE;
 
 /*===========================================================================
   I_RpcExceptionFilter -- the exception filter the RPC stubs wrap each
@@ -1033,286 +1021,6 @@ RPC_STATUS WINAPI ExRpcrt4_I_RpcBindingInqLocalClientPID(RPC_BINDING_HANDLE Bind
     return (Binding != NULL) ? RPC_S_INVALID_BINDING : ERROR_CALL_NOT_IMPLEMENTED;
 }
 
-/* RPC_CALL_ATTRIBUTES_V1_W (rpcdce.h). Its first nine members are also the exact
-   head of the V2 structure, so filling them is correct for a V1 or a V2 request.
-   On x86 every member is 4-byte aligned; total size 36 bytes. */
-typedef struct {
-    unsigned int  Version;
-    ULONG         Flags;
-    ULONG         ServerPrincipalNameBufferLength;
-    WCHAR        *ServerPrincipalName;
-    ULONG         ClientPrincipalNameBufferLength;
-    WCHAR        *ClientPrincipalName;
-    ULONG         AuthenticationLevel;
-    ULONG         AuthenticationService;
-    LONG          NullSession;
-} EXRPC_CALL_ATTRIBUTES_V1_W;
-
-/* RPC_QUERY_* bits that select the optional principal-name outputs (rpcdce.h). */
-#define EXRPC_QUERY_SERVER_PRINCIPAL_NAME 0x02u
-#define EXRPC_QUERY_CLIENT_PRINCIPAL_NAME 0x04u
-/* The status of a query without a call in progress (rpcnterr.h). */
-#define EXRPC_S_NO_CALL_ACTIVE   1725L
-/* Authentication level/service for an unauthenticated call (rpcdce.h). */
-#define EXRPC_C_AUTHN_LEVEL_NONE 1u
-#define EXRPC_C_AUTHN_NONE       0u
-
-typedef RPC_STATUS (WINAPI *PFN_RpcBindingInqAuthClientW)(RPC_BINDING_HANDLE, void **, WCHAR **,
-                                                          ULONG *, ULONG *, ULONG *);
-typedef RPC_STATUS (WINAPI *PFN_RpcStringFreeW)(WCHAR **);
-
-/*===========================================================================
-  RpcServerInqCallAttributesW -- return attributes of the call currently being
-  dispatched (authentication level and service, null-session flag, and, when
-  requested by the Flags bits, the server/client principal names) in the caller's
-  RPC_CALL_ATTRIBUTES_V1_W block. Windows 2000 does not export this XP-era query,
-  so ExRpcrt4 provides it.
-
-  This is implemented for real, not stubbed -- and that distinction is load-
-  bearing. Office 2010's osppsvc registers its SPP RPC interface with a security
-  callback, and that callback calls RpcServerInqCallAttributesW to inspect the
-  incoming call before admitting it. A stub that returned RPC_S_CANNOT_SUPPORT
-  (the earlier behavior here) became the callback's own verdict -- the RPC runtime
-  rejected every SPP client with ACCESS_DENIED and the service's real check never
-  ran (confirmed by instrumentation: the callback returned 0xC0020041 ==
-  RPC_NT_CANNOT_SUPPORT, exactly the stub's status). Reporting the genuine call
-  attributes lets the callback proceed to its actual authorization decision.
-
-  The authentication level and service are read from the live call via the
-  genuine rpcrt4!RpcBindingInqAuthClientW (an entry point Windows 2000 does
-  export), so the values are the runtime's own, not fabricated; an unauthenticated
-  local call -- which is what an SPP client becomes on this runtime -- correctly
-  reports level NONE. Only the fields the caller's Flags select are written, and
-  the block is bounds-checked before any store, so a caller-sized V1 (or the V1
-  head of a V2) block is filled without corruption.
-===========================================================================*/
-RPC_STATUS WINAPI ExRpcrt4_RpcServerInqCallAttributesW(RPC_BINDING_HANDLE ClientBinding,
-                                                       PVOID RpcCallAttributes)
-{
-    static const WCHAR kRpcrt4[] = { 'r','p','c','r','t','4','.','d','l','l', 0 };
-    EXRPC_CALL_ATTRIBUTES_V1_W *attr = (EXRPC_CALL_ATTRIBUTES_V1_W *)RpcCallAttributes;
-    ULONG authnLevel = EXRPC_C_AUTHN_LEVEL_NONE;
-    ULONG authnSvc   = EXRPC_C_AUTHN_NONE;
-    HANDLE rpc;
-
-    EXT_TRACE("RpcServerInqCallAttributesW called\r\n");
-    /* Opportune, well-timed point to ensure the SPP crypto engine's missing
-       CryptImportPublicKeyInfoEx2 is redirected: OSPPOBJS is loaded by now and
-       the key-validation crypto has not yet run. Self-guarded and cheap. */
-    ExEnsureCryptRedirect();
-    if (attr == NULL || IsBadReadPtr(attr, 8))
-        return RPC_S_INVALID_ARG;
-    EXT_TRACE_HEX("  reqVersion=", attr->Version);
-    EXT_TRACE_HEX("  reqFlags=",   attr->Flags);
-    if (attr->Version < 1)
-        return RPC_S_INVALID_ARG;
-    /* The attributes block is a caller-owned in/out buffer; confirming it is
-       mapped for its full V1 size is a sufficient guard before the stores. */
-    if (IsBadReadPtr(attr, (ULONG_PTR)sizeof(EXRPC_CALL_ATTRIBUTES_V1_W)))
-        return RPC_S_INVALID_ARG;
-
-    /* Read the live call's actual authentication from the genuine runtime. An
-       unauthenticated call returns a non-success status here, leaving level NONE. */
-    rpc = GetModuleHandleW(kRpcrt4);
-    if (rpc != NULL) {
-        PFN_RpcBindingInqAuthClientW inq =
-            (PFN_RpcBindingInqAuthClientW)GetProcAddress(rpc, "RpcBindingInqAuthClientW");
-        PFN_RpcStringFreeW freeStr =
-            (PFN_RpcStringFreeW)GetProcAddress(rpc, "RpcStringFreeW");
-        if (inq != NULL) {
-            void *privs = NULL; WCHAR *spn = NULL; ULONG lvl = 0, svc = 0, azsvc = 0;
-            RPC_STATUS inquiry = inq(ClientBinding, &privs, &spn, &lvl, &svc, &azsvc);
-            if (inquiry == RPC_S_OK) {
-                authnLevel = lvl;
-                authnSvc   = svc;
-            }
-            if (spn != NULL && freeStr != NULL) freeStr(&spn);
-            /* No call to inquire about -- a NULL binding on a thread that is
-               not serving one -- or a handle that is no binding: Windows
-               XP's answers (RPC_S_NO_CALL_ACTIVE from its ThreadSelf()
-               test, RPC_S_INVALID_BINDING from its handle check). An
-               unauthenticated call answers RPC_S_BINDING_HAS_NO_AUTH and is
-               reported with level NONE. */
-            if (inquiry == EXRPC_S_NO_CALL_ACTIVE || inquiry == RPC_S_INVALID_BINDING) return inquiry;
-        }
-    }
-
-    /* Principal-name outputs are produced only when explicitly requested; report
-       none (empty, zero length) rather than inventing a name. */
-    if ((attr->Flags & EXRPC_QUERY_SERVER_PRINCIPAL_NAME) != 0) {
-        if (attr->ServerPrincipalName != NULL && attr->ServerPrincipalNameBufferLength >= sizeof(WCHAR)
-            && !IsBadReadPtr(attr->ServerPrincipalName, sizeof(WCHAR)))
-            attr->ServerPrincipalName[0] = 0;
-        attr->ServerPrincipalNameBufferLength = 0;
-    }
-    if ((attr->Flags & EXRPC_QUERY_CLIENT_PRINCIPAL_NAME) != 0) {
-        if (attr->ClientPrincipalName != NULL && attr->ClientPrincipalNameBufferLength >= sizeof(WCHAR)
-            && !IsBadReadPtr(attr->ClientPrincipalName, sizeof(WCHAR)))
-            attr->ClientPrincipalName[0] = 0;
-        attr->ClientPrincipalNameBufferLength = 0;
-    }
-
-    attr->AuthenticationLevel   = authnLevel;
-    attr->AuthenticationService = authnSvc;
-    attr->NullSession           = 0;   /* FALSE: this is a real, non-anonymous call */
-    EXT_TRACE_HEX("  reported authnLevel=", authnLevel);
-    EXT_TRACE_HEX("  reported authnSvc=",   authnSvc);
-    return RPC_S_OK;
-}
-
-/*===========================================================================
-  RpcServerInqCallAttributesA -- the ANSI form, Windows XP's own wrapper of the
-  Unicode one (rpcrt4 5.1.2600.5512, reverse engineered with REA's Ghidra).
-  Kaspersky Anti-Virus 2019's prremote.dll, its setup's custom-action library
-  and ztuu_utility.exe import it (prremote calls it only on Windows Vista and
-  later, with a version-2 block); a module importing a name rpcrt4 lacks does
-  not load at all.
-
-  Windows XP, step for step:
-    * for each principal name the Flags ask for (RPC_QUERY_SERVER_PRINCIPAL_NAME
-      0x2, RPC_QUERY_CLIENT_PRINCIPAL_NAME 0x4) whose buffer length is not 0, a
-      Unicode buffer of twice that many bytes (none: ERROR_OUTOFMEMORY, the
-      buffers already made freed); with length 0 the caller's pointer stays;
-    * the block lent to RpcServerInqCallAttributesW with those buffers and the
-      lengths doubled (the ANSI structure is the Unicode one with char
-      pointers), and the caller's lengths and pointers put back afterwards;
-    * on RPC_S_OK or ERROR_MORE_DATA each asked-for length becomes the Unicode
-      answer's length in characters, and when that is not 0 and fits the
-      caller's buffer the name is converted into it (RtlUnicodeToMultiByteN:
-      the system's ANSI code page); on any other status the buffers are freed
-      and the status returned unchanged.
-  Two differences, both invisible to a caller that uses ASCII names: Windows
-  XP keeps its Unicode buffers after a success (they are never freed); here
-  they are freed. And Windows XP converts at most one byte per character, so
-  on a double-byte code page (Japanese, Chinese, Korean Windows 2000) a name
-  with non-ASCII characters would come out cut; here the length reported is
-  the converted name's size in bytes -- for an ASCII name Windows XP's
-  character count -- and a name whose conversion does not fit the caller's
-  buffer is answered ERROR_MORE_DATA with that size, so the same names
-  convert on every language of Windows 2000.
-===========================================================================*/
-#define EXRPC_ERROR_OUTOFMEMORY    14u
-#define EXRPC_ERROR_MORE_DATA      234u
-
-__declspec(dllimport) PVOID WINAPI LocalAlloc(UINT flags, ULONG_PTR bytes);
-__declspec(dllimport) PVOID WINAPI LocalFree(PVOID memory);
-
-/* RPC_CALL_ATTRIBUTES_V1_A (rpcdce.h): EXRPC_CALL_ATTRIBUTES_V1_W with char
-   pointers. */
-typedef struct {
-    unsigned int   Version;
-    ULONG          Flags;
-    ULONG          ServerPrincipalNameBufferLength;
-    unsigned char *ServerPrincipalName;
-    ULONG          ClientPrincipalNameBufferLength;
-    unsigned char *ClientPrincipalName;
-    ULONG          AuthenticationLevel;
-    ULONG          AuthenticationService;
-    LONG           NullSession;
-} EXRPC_CALL_ATTRIBUTES_V1_A;
-
-/* One principal name of the ANSI request, while the Unicode call has it. */
-typedef struct {
-    BOOL           Asked;               /* its RPC_QUERY_ bit is set              */
-    ULONG          AnsiBufferLength;    /* the caller's length, bytes             */
-    unsigned char *AnsiBuffer;          /* the caller's buffer                    */
-    WCHAR         *WideBuffer;          /* lent to the Unicode call (or the caller's
-                                           pointer when its length is 0)          */
-    BOOL           WideBufferOwned;
-} EXRPC_ANSI_NAME;
-
-static BOOL PrepareAnsiName(EXRPC_ANSI_NAME *name, BOOL asked, ULONG length, unsigned char *buffer)
-{
-    name->Asked = asked;
-    name->AnsiBufferLength = length;
-    name->AnsiBuffer = buffer;
-    name->WideBuffer = (WCHAR *)buffer;
-    name->WideBufferOwned = FALSE;
-    if (!asked || length == 0) return TRUE;
-    name->WideBuffer = (WCHAR *)LocalAlloc(0, (ULONG_PTR)length * 2);
-    name->WideBufferOwned = name->WideBuffer != NULL;
-    return name->WideBuffer != NULL;
-}
-
-static void ReleaseAnsiName(EXRPC_ANSI_NAME *name)
-{
-    if (name->WideBufferOwned) LocalFree(name->WideBuffer);
-    name->WideBufferOwned = FALSE;
-}
-
-/* The Unicode answer (wideBytes long, its NUL included) into the caller's ANSI
-   buffer; the length the caller sees in *reportedLength. ERROR_MORE_DATA when
-   the converted name does not fit. */
-static RPC_STATUS ConvertAnsiName(EXRPC_ANSI_NAME *name, ULONG wideBytes, ULONG *reportedLength)
-{
-    INT characters = (INT)(wideBytes / sizeof(WCHAR)), ansiBytes;
-    *reportedLength = (ULONG)characters;
-    if (characters == 0) return RPC_S_OK;
-    if ((ULONG)characters > name->AnsiBufferLength) return EXRPC_ERROR_MORE_DATA;   /* Unicode said so already */
-    ansiBytes = ExCoreWideToAnsi(name->WideBuffer, characters, NULL, 0);
-    if (ansiBytes <= 0) return RPC_S_OK;                                 /* nothing that converts */
-    *reportedLength = (ULONG)ansiBytes;
-    if ((ULONG)ansiBytes > name->AnsiBufferLength) return EXRPC_ERROR_MORE_DATA;
-    ExCoreWideToAnsi(name->WideBuffer, characters, (LPSTR)name->AnsiBuffer, ansiBytes);
-    return RPC_S_OK;
-}
-
-RPC_STATUS WINAPI ExRpcrt4_RpcServerInqCallAttributesA(RPC_BINDING_HANDLE ClientBinding,
-                                                       PVOID RpcCallAttributes)
-{
-    EXRPC_CALL_ATTRIBUTES_V1_A *attributes = (EXRPC_CALL_ATTRIBUTES_V1_A *)RpcCallAttributes;
-    EXRPC_CALL_ATTRIBUTES_V1_W *wide = (EXRPC_CALL_ATTRIBUTES_V1_W *)RpcCallAttributes;
-    EXRPC_ANSI_NAME server, client;
-    ULONG serverWideBytes = 0, clientWideBytes = 0;
-    RPC_STATUS status, conversion;
-
-    if (attributes == NULL || IsBadReadPtr(attributes, (ULONG_PTR)sizeof(*attributes))) return RPC_S_INVALID_ARG;
-    if (!PrepareAnsiName(&client, (attributes->Flags & EXRPC_QUERY_CLIENT_PRINCIPAL_NAME) != 0,
-                         attributes->ClientPrincipalNameBufferLength, attributes->ClientPrincipalName))
-        return EXRPC_ERROR_OUTOFMEMORY;
-    if (!PrepareAnsiName(&server, (attributes->Flags & EXRPC_QUERY_SERVER_PRINCIPAL_NAME) != 0,
-                         attributes->ServerPrincipalNameBufferLength, attributes->ServerPrincipalName)) {
-        ReleaseAnsiName(&client);
-        return EXRPC_ERROR_OUTOFMEMORY;
-    }
-
-    /* The block lent to the Unicode call. */
-    if (server.Asked) {
-        wide->ServerPrincipalNameBufferLength = server.AnsiBufferLength * 2;
-        wide->ServerPrincipalName = server.WideBuffer;
-    }
-    if (client.Asked) {
-        wide->ClientPrincipalNameBufferLength = client.AnsiBufferLength * 2;
-        wide->ClientPrincipalName = client.WideBuffer;
-    }
-    status = ExRpcrt4_RpcServerInqCallAttributesW(ClientBinding, RpcCallAttributes);
-
-    /* And given back. */
-    if (client.Asked) {
-        clientWideBytes = wide->ClientPrincipalNameBufferLength;
-        attributes->ClientPrincipalNameBufferLength = client.AnsiBufferLength;
-        attributes->ClientPrincipalName = client.AnsiBuffer;
-    }
-    if (server.Asked) {
-        serverWideBytes = wide->ServerPrincipalNameBufferLength;
-        attributes->ServerPrincipalNameBufferLength = server.AnsiBufferLength;
-        attributes->ServerPrincipalName = server.AnsiBuffer;
-    }
-    if (status == RPC_S_OK || status == EXRPC_ERROR_MORE_DATA) {
-        if (server.Asked) {
-            conversion = ConvertAnsiName(&server, serverWideBytes, &attributes->ServerPrincipalNameBufferLength);
-            if (conversion != RPC_S_OK) status = conversion;
-        }
-        if (client.Asked) {
-            conversion = ConvertAnsiName(&client, clientWideBytes, &attributes->ClientPrincipalNameBufferLength);
-            if (conversion != RPC_S_OK) status = conversion;
-        }
-    }
-    ReleaseAnsiName(&server);
-    ReleaseAnsiName(&client);
-    return status;
-}
-
 /*===========================================================================
   RpcBindingSetAuthInfoExW -- set a binding's authentication information from an
   RPC_SECURITY_QOS block.
@@ -1843,7 +1551,7 @@ static void ExPauseMark(const char *s)
    from the per-RPC callback and -- crucially -- from the LoadLibrary hook below,
    so the engine module's import table is patched the instant it is mapped,
    before the module's own crypto-init code can resolve the key importer. */
-static void ExEnsureCryptRedirect(void)
+VOID ExRpcrt4EnsureCryptRedirect(VOID)
 {
     static const WCHAR kBcrypt[] = { 'B','c','r','y','p','t','.','d','l','l', 0 };
     static const WCHAR kObjs[]   = { 'o','s','p','p','o','b','j','s','.','d','l','l', 0 };
@@ -1895,10 +1603,10 @@ static void ExEnsureCryptRedirect(void)
     if (g_exEx2Proc == NULL) {                                       /* resolve our importer once */
         HANDLE bc = LoadLibraryW(kBcrypt);                           /* pins Bcrypt.dll loaded    */
         if (bc != NULL) g_exEx2Proc = GetProcAddress(bc, "ExRsaImportPublicKeyInfoEx2");
-        EXT_TRACE_HEX("ExEnsureCryptRedirect: g_exEx2Proc=", (ULONG)(ULONG_PTR)g_exEx2Proc);
+        EXT_TRACE_HEX("ExRpcrt4EnsureCryptRedirect: g_exEx2Proc=", (ULONG)(ULONG_PTR)g_exEx2Proc);
         if (g_exEx2Proc == NULL) return;                             /* retry next call           */
     }
-    EXT_TRACE_HEX("ExEnsureCryptRedirect: osppobjs handle=", (ULONG)(ULONG_PTR)GetModuleHandleW(kObjs));
+    EXT_TRACE_HEX("ExRpcrt4EnsureCryptRedirect: osppobjs handle=", (ULONG)(ULONG_PTR)GetModuleHandleW(kObjs));
     haveObjs = ExPatchGetProcSlot(GetModuleHandleW(kObjs));          /* the service crypto engine */
     haveCext = ExPatchGetProcSlot(GetModuleHandleW(kCext));          /* opportunistic, if present */
     (void)haveCext;
@@ -1921,7 +1629,7 @@ static void ExEnsureCryptRedirect(void)
   -- after our per-RPC callback has already fired. To patch the import table
   before that init runs, we hook osppsvc's own LoadLibraryW/LoadLibraryExW import
   slots: the wrapper first performs the real load (so the engine module is fully
-  mapped), then immediately runs ExEnsureCryptRedirect, which patches the engine
+  mapped), then immediately runs ExRpcrt4EnsureCryptRedirect, which patches the engine
   module's GetProcAddress slot the moment the module appears. This also traces
   every module osppsvc loads, which tells us exactly where and when the SPP
   engine is brought in. In-memory IAT substitution only; no binary patching.
@@ -1934,7 +1642,7 @@ static PFN_LoadLibraryExW ExRealLoadLibraryExW;
 static HANDLE WINAPI ExLoadLibraryWHook(const WCHAR *name){
     HANDLE h = ExRealLoadLibraryW ? ExRealLoadLibraryW(name) : LoadLibraryW(name);
     EXT_TRACE_W("LoadLibraryW: ", name);
-    ExEnsureCryptRedirect();            /* patch the engine module if it just appeared */
+    ExRpcrt4EnsureCryptRedirect();            /* patch the engine module if it just appeared */
     return h;
 }
 static HANDLE WINAPI ExLoadLibraryExWHook(const WCHAR *name, HANDLE file, DWORD flags){
@@ -1942,7 +1650,7 @@ static HANDLE WINAPI ExLoadLibraryExWHook(const WCHAR *name, HANDLE file, DWORD 
     EXT_TRACE_W("LoadLibraryExW: ", name);
     /* A data-file/resource-only mapping runs no code, so it can't be the engine
        resolving crypto; skip the (harmless but pointless) redirect attempt. */
-    if (!(flags & 0x00000002UL /*LOAD_LIBRARY_AS_DATAFILE*/)) ExEnsureCryptRedirect();
+    if (!(flags & 0x00000002UL /*LOAD_LIBRARY_AS_DATAFILE*/)) ExRpcrt4EnsureCryptRedirect();
     return h;
 }
 

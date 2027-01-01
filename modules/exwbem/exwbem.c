@@ -123,8 +123,6 @@ __declspec(dllimport) DWORD   WINAPI GetModuleFileNameW(HMODULE module, LPWSTR f
 __declspec(dllimport) UINT    WINAPI GetSystemDirectoryW(LPWSTR buffer, UINT size);
 __declspec(dllimport) DWORD   WINAPI ExpandEnvironmentStringsW(LPCWSTR source, LPWSTR destination, DWORD size);
 __declspec(dllimport) BOOL    WINAPI DisableThreadLibraryCalls(HMODULE module);
-__declspec(dllimport) PVOID   WINAPI InterlockedCompareExchange(PVOID volatile *destination, PVOID exchange,
-                                                                PVOID comparand);
 
 __declspec(dllimport) HRESULT WINAPI CoInitializeEx(PVOID reserved, DWORD apartment);
 __declspec(dllimport) VOID    WINAPI CoUninitialize(void);
@@ -290,7 +288,7 @@ static HMODULE PreviousServer(DWORD classIndex)
     if (!PreviousServerPath(&kTakenClasses[classIndex], path)) return NULL;
     loaded = LoadLibraryW(path);
     if (loaded == NULL) return NULL;
-    existing = (HMODULE)InterlockedCompareExchange((PVOID volatile *)&g_previousServers[classIndex], loaded, NULL);
+    existing = (HMODULE)(LONG_PTR)InterlockedCompareExchange((LONG volatile *)&g_previousServers[classIndex], (LONG)(LONG_PTR)loaded, 0);
     if (existing != NULL) {                    /* another thread loaded it first: keep one reference */
         FreeLibrary(loaded);
         return existing;

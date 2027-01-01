@@ -175,6 +175,9 @@ EXPORTS
     ;     modules. The lock itself is Windows 2000's (PEB->LoaderLock). ---
     LdrLockLoaderLock=ExNtdllLdrLockLoaderLock
     LdrUnlockLoaderLock=ExNtdllLdrUnlockLoaderLock
+    ; --- every module of the program, under that lock (exntdll_loadedmodules.c) ---
+    LdrEnumerateLoadedModules=ExNtdllLdrEnumerateLoadedModules
+    RtlNtPathNameToDosPathName=ExNtdllRtlNtPathNameToDosPathName
     ; --- Windows Vista's slim reader/writer locks, condition variables and
     ;     one-time initialization (exntdll_vistasync.c): Vista SP2's own
     ;     algorithms over the process's keyed event. The augmented ntdll

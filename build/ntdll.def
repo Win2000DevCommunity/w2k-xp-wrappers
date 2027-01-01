@@ -40,3 +40,6 @@ RtlDecodePointer@4
 DbgBreakPoint@0
 NtOpenFile@24
 NtDeviceIoControlFile@40
+    NtOpenThreadToken@16
+    NtQueryInformationToken@20
+    NtSetInformationThread@16

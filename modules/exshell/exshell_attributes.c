@@ -71,6 +71,7 @@ __declspec(dllimport) LONG   WINAPI InterlockedCompareExchange(LONG volatile *ta
                                                                LONG comparand);
 __declspec(dllimport) VOID   WINAPI Sleep(DWORD milliseconds);
 __declspec(dllimport) DWORD  WINAPI GetCurrentThreadId(void);
+__declspec(dllimport) DWORD  WINAPI GetTickCount(void);
 
 #define EXSH_SFGAO_FOLDER          0x20000000u
 #define EXSH_SFGAO_STREAM          0x00400000u   /* Windows 2000: SFGAO_CANMONIKER */
@@ -105,16 +106,6 @@ static EXSH_MODULE_VERDICT g_moduleVerdicts[EXSH_MODULE_VERDICTS];
 static ULONG               g_moduleVerdictCount, g_nextVerdictToReplace;
 static LONG volatile       g_moduleVerdictLock;
 
-static void LockSpin(LONG volatile *lock)
-{
-    while (InterlockedCompareExchange(lock, 1, 0) != 0) Sleep(0);
-}
-
-static void UnlockSpin(LONG volatile *lock)
-{
-    InterlockedExchange(lock, 0);
-}
-
 static BOOL ModuleIsWindowsComponent(HMODULE module)
 {
     WCHAR windowsDirectory[EXSH_MAX_PATH], modulePath[EXSH_MAX_PATH];
@@ -142,19 +133,19 @@ static BOOL CallerIsWindowsComponent(const void *returnAddress)
     module = (HMODULE)region.AllocationBase;
     if (module == NULL || module == (HMODULE)g_exShellInstance) return FALSE;
 
-    LockSpin(&g_moduleVerdictLock);
+    ExSpinLockAcquire(&g_moduleVerdictLock);
     for (i = 0; i < g_moduleVerdictCount; i++) {
         if (g_moduleVerdicts[i].module == module) {
             verdict = g_moduleVerdicts[i].windowsComponent;
-            UnlockSpin(&g_moduleVerdictLock);
+            ExSpinLockRelease(&g_moduleVerdictLock);
             return verdict;
         }
     }
-    UnlockSpin(&g_moduleVerdictLock);
+    ExSpinLockRelease(&g_moduleVerdictLock);
 
     verdict = ModuleIsWindowsComponent(module);          /* outside the lock: it reads the file name */
 
-    LockSpin(&g_moduleVerdictLock);
+    ExSpinLockAcquire(&g_moduleVerdictLock);
     if (g_moduleVerdictCount < EXSH_MODULE_VERDICTS) {
         i = g_moduleVerdictCount++;
     } else {
@@ -163,7 +154,7 @@ static BOOL CallerIsWindowsComponent(const void *returnAddress)
     }
     g_moduleVerdicts[i].module = module;
     g_moduleVerdicts[i].windowsComponent = verdict;
-    UnlockSpin(&g_moduleVerdictLock);
+    ExSpinLockRelease(&g_moduleVerdictLock);
     return verdict;
 }
 
@@ -180,11 +171,26 @@ static PFN_GetAttributesOf *volatile g_methodSlot[EXSH_FOLDER_CLASSES];
 /* Serving the classes binds folders, and a folder's own code may call
    SHGetDesktopFolder or SHBindToParent again on the same thread (My
    Documents' class does): the thread doing the work is remembered and its
-   nested calls go straight on; other threads wait for it to finish. The
-   desktop's method table is remembered once every class is served. */
+   nested calls go straight on. Other threads wait for it to finish, but not
+   longer than WAIT_FOR_THE_OTHER_MS: binding a folder can load a library, which
+   needs the loader's lock, and a thread that comes here from a DLL's DllMain has
+   it. Such a thread gets its folder as Windows 2000 has it; the classes are
+   served an instant later. The desktop's method table is remembered once every
+   class is served. */
+#define WAIT_FOR_THE_OTHER_MS 1000
 static LONG volatile        g_hookLock;
 static DWORD volatile       g_hookingThread;
 static const void *volatile g_servedDesktopTable;
+
+static BOOL BecomeTheServingThread(void)
+{
+    DWORD started = GetTickCount();
+    while (InterlockedExchange(&g_hookLock, 1) != 0) {
+        if (GetTickCount() - started >= WAIT_FOR_THE_OTHER_MS || ExCoreIsOnlyThread()) return FALSE;
+        Sleep(1);
+    }
+    return TRUE;
+}
 
 static HRESULT AnswerAsWindowsXp(ULONG folderClass, const void *returnAddress, EXSH_SHELLFOLDER *folder,
                                  UINT count, LPCITEMIDLIST *items, ULONG *attributes)
@@ -280,6 +286,18 @@ static void AnswerForNamedFolder(EXSH_SHELLFOLDER *desktop, LPWSTR name)
     }
 }
 
+/* The class of My Computer, which is the desktop's, too, gets Windows XP's delegate
+   folders (exshell_delegatefolders.c). Before its GetAttributesOf is served: the
+   routines there are behind the ones here. */
+static void ServeDelegateFoldersOf(EXSH_SHELLFOLDER *desktop, LPWSTR name)
+{
+    EXSH_SHELLFOLDER *folder = FolderNamed(desktop, name);
+    if (folder != NULL) {
+        ExShellServeDelegateFolders(folder);
+        folder->lpVtbl->Release(folder);
+    }
+}
+
 /* Serve every folder class a file-system item can be asked through, given
    the desktop. Once per shell32: a later call finds the desktop's method
    already ours and returns at once. */
@@ -296,9 +314,10 @@ static void AnswerAsWindowsXpFor(EXSH_SHELLFOLDER *desktop)
     thisThread = GetCurrentThreadId();
     if (g_hookingThread == thisThread) return;               /* nested in the work below */
 
-    LockSpin(&g_hookLock);
+    if (!BecomeTheServingThread()) return;
     if (desktop->lpVtbl != g_servedDesktopTable || !IsOurMethod(desktop->lpVtbl->GetAttributesOf)) {
         g_hookingThread = thisThread;
+        ServeDelegateFoldersOf(desktop, myComputer);
         AnswerForFolderClass(desktop);                      /* the desktop's own items */
         AnswerForNamedFolder(desktop, myComputer);          /* the drive roots */
         length = GetSystemWindowsDirectoryW(windowsDirectory, EXSH_MAX_PATH);
@@ -308,7 +327,7 @@ static void AnswerAsWindowsXpFor(EXSH_SHELLFOLDER *desktop)
         g_servedDesktopTable = desktop->lpVtbl;
         g_hookingThread = 0;
     }
-    UnlockSpin(&g_hookLock);
+    ExSpinLockRelease(&g_hookLock);
 }
 
 /*===========================================================================

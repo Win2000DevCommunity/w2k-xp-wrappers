@@ -116,3 +116,10 @@ EXPORTS
     SetWindowsHookExA=ExUserSetWindowsHookExA
     UnhookWindowsHookEx=ExUserUnhookWindowsHookEx
     UnhookWindowsHook=ExUserUnhookWindowsHook
+    ; --- icons by number that Windows XP's shell32.dll has and Windows 2000's has not
+    ;     (exuser_shellicons.c): user32's four routines for icons in files are repointed
+    ;     here, their originals at the aliases 1155 to 1158
+    PrivateExtractIconsW=ExUserPrivateExtractIconsW
+    PrivateExtractIconExW=ExUserPrivateExtractIconExW
+    PrivateExtractIconsA=ExUserPrivateExtractIconsA
+    PrivateExtractIconExA=ExUserPrivateExtractIconExA

@@ -84,6 +84,9 @@ VOID Sleep(DWORD milliseconds) { (void)milliseconds; }
 /* ExSpinLockAcquire's yield between rounds (include/excore.h): give the
    processor to any ready thread, as Windows' SwitchToThread does. */
 BOOL SwitchToThread(void) { return sched_yield() == 0; }
+/* ... and its question whether the lock's holder can still be there. (Weak: a
+   suite that links ExCore itself has ExCore's.) */
+__attribute__((weak)) BOOL ExCoreIsOnlyThread(void) { return 0; }
 
 /* ---- randomness (RtlGenRandom) ------------------------------------------ */
 BOOLEAN ExAdvapiSystemFunction036(PVOID buffer, ULONG length)

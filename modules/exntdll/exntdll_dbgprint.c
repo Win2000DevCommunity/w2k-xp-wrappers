@@ -149,7 +149,7 @@ static HANDLE volatile g_filterDevice = NULL;           /* opened once, kept    
 static LONG volatile   g_filterDeviceState = 0;         /* 0 untried, 1 tried     */
 static ULONG g_localWin2000Mask = 1;                     /* the copy (no device)   */
 static ULONG g_localComponentMasks[DBG_COMPONENT_COUNT];
-static LONG volatile g_localMasksLoaded = 0;             /* 0, 1 loading, 2 loaded */
+static LONG volatile g_localMasksLoaded;                 /* ExOnceBegin            */
 
 __declspec(dllimport) LONG WINAPI InterlockedCompareExchange(LONG volatile *target, LONG exchange, LONG comparand);
 
@@ -197,10 +197,7 @@ static void LoadLocalMasks(void)
     HANDLE key = NULL;
     SIZE_T index;
 
-    if (InterlockedCompareExchange(&g_localMasksLoaded, 1, 0) != 0) {
-        while (g_localMasksLoaded != 2) SwitchToThread();     /* another thread is loading them */
-        return;
-    }
+    if (!ExOnceBegin(&g_localMasksLoaded)) return;
     openKey = (PFN_NtOpenKey)ExCoreGetNtRoutine("NtOpenKey");
     queryValue = (PFN_NtQueryValueKey)ExCoreGetNtRoutine("NtQueryValueKey");
     closeHandle = (PFN_NtClose)ExCoreGetNtRoutine("NtClose");
@@ -239,7 +236,7 @@ static void LoadLocalMasks(void)
         }
         if (closeHandle != NULL) closeHandle(key);
     }
-    InterlockedCompareExchange(&g_localMasksLoaded, 2, 1);
+    ExOnceEnd(&g_localMasksLoaded);
 }
 
 /* The mask a component id names (the kernel's choice), or NULL. */

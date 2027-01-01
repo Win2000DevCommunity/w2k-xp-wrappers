@@ -39,7 +39,6 @@ __declspec(dllimport) DWORD WINAPI TlsAlloc(void);
 __declspec(dllimport) BOOL  WINAPI TlsFree(DWORD index);
 __declspec(dllimport) PVOID WINAPI TlsGetValue(DWORD index);
 __declspec(dllimport) BOOL  WINAPI TlsSetValue(DWORD index, PVOID value);
-__declspec(dllimport) LONG  WINAPI InterlockedCompareExchange(LONG *dst, LONG ex, LONG cmp);
 __declspec(dllimport) LONG  WINAPI InterlockedIncrement(LONG *addend);
 __declspec(dllimport) LONG  WINAPI InterlockedDecrement(LONG *addend);
 __declspec(dllimport) DWORD WINAPI GetCurrentThreadId(void);

@@ -80,6 +80,7 @@ VOID GetSystemTimeAsFileTime(LPFILETIME fileTime)
  * Scheduling.
  *--------------------------------------------------------------------------*/
 BOOL SwitchToThread(void) { sched_yield(); return TRUE; }
+__attribute__((weak)) BOOL ExCoreIsOnlyThread(void) { return FALSE; }       /* ExSpinLockAcquire asks it; no test ends its threads */
 
 VOID Sleep(DWORD milliseconds)
 {

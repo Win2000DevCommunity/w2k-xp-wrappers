@@ -459,6 +459,7 @@ GlobalAlloc@8
 GlobalLock@4
 GlobalUnlock@4
 GlobalFree@4
+GlobalSize@4
 FreeLibraryAndExitThread@8
 ; The power the machine runs on (test/xppaneltest.c)
 GetSystemPowerStatus@4
@@ -466,3 +467,4 @@ GetSystemPowerStatus@4
 PeekNamedPipe@24
 ; When this process is ended at a shutdown (modules/exwmiprv/exwmiprv.c)
 SetProcessShutdownParameters@8
+    SetEnvironmentVariableA@8

@@ -835,7 +835,13 @@ FORWARDERS = {
     "SHELL32.DLL": [(name, "ExShell." + name) for name in (
         "SHGetFolderPathAndSubDirW", "SHGetFolderPathAndSubDirA", "SHCreateShellItem",
         "SHTestTokenMembership", "SHSetLocalizedName")] + [
-        ("SHCreateFileExtractIconW", "ExShell.SHCreateFileExtractIconW", 743)],   # XP's ordinal
+        ("SHCreateFileExtractIconW", "ExShell.SHCreateFileExtractIconW", 743),    # XP's ordinal
+        # The portable devices of Windows Media Player 10 and 11 in Explorer
+        # (audiodev.dll, wpdshext.dll) import these by Windows XP's ordinals; XP
+        # exports 748 by its ordinal alone, and here it gets its name as well.
+        ("SHLimitInputEdit", "ExShell.SHLimitInputEdit", 747),
+        ("SHLimitInputCombo", "ExShell.SHLimitInputCombo", 748),
+        ("SHGetAttributesFromDataObject", "ExShell.SHGetAttributesFromDataObject", 750)],
     "URLMON.DLL": [(name, "ExUrlmon." + name) for name in (
         "CoInternetSetFeatureEnabled", "CoInternetIsFeatureEnabled", "CoInternetIsFeatureEnabledForUrl",
         "CoInternetFeatureSettingsChanged",
@@ -952,7 +958,16 @@ FORWARDERS = {
             # Windows XP's system service for one trace event
             # (exntdll_trace.c): advapi32's TraceMessage is its caller, and
             # Windows XP's system files that trace without advapi32.
-            "NtTraceEvent", "ZwTraceEvent")],
+            "NtTraceEvent", "ZwTraceEvent",
+            # Windows XP's walk over the program's modules, under the loader
+            # lock (exntdll_loadedmodules.c): ExComctl finds the common
+            # controls of both kinds in a program with it.
+            "LdrEnumerateLoadedModules",
+            # Windows XP's file names of programs made of the kernel's, and the
+            # growing buffers they are in (exntdll_ntpath.c, exntdll_strbuf.c):
+            # msoobci.dll, which installs Windows' optional components and comes
+            # with Windows Media Player 10's setup, imports the first two.
+            "RtlNtPathNameToDosPathName", "RtlpEnsureBufferSize", "RtlMultiAppendUnicodeStringBuffer")],
     # Media Player Classic - Home Cinema 1.7.13's crash reporter (CrashRpt.dll)
     # imports DisableProcessWindowsGhosting: Windows XP's opt-out of window
     # ghosting, which Windows 2000's window manager does not do (ExUser).
@@ -1307,11 +1322,17 @@ CRYPT32_REDIRECTS = ("CryptProtectData",)
 # member-hash index alone; Windows XP's opens each catalog its index names and
 # passes over one whose file is gone -- so a catalog that ExTrust's
 # CryptCATAdminRemoveCatalog removed while another process held the index open
-# is never returned (modules/extrust/extrust_catadmin.c). The original of entry
-# N stays reachable at ordinal WINTRUST_FIRST_ALIAS + N (Windows 2000's wintrust
-# uses ordinals 1..121).
+# is never returned (modules/extrust/extrust_catadmin.c). And its policy for
+# drivers refuses a package signed for Windows XP alone in a setup program that
+# was given Windows XP; ExTrust has it ask for the version the program sees too
+# (modules/extrust/extrust_driverpolicy.c), and keeps that version with each
+# catalog such a program adds, for Windows File Protection and whoever asks
+# later (modules/extrust/extrust_catalogversion.c). The original of entry N stays
+# reachable at ordinal WINTRUST_FIRST_ALIAS + N (Windows 2000's wintrust uses
+# ordinals 1..121), EXT_GENUINE_ROUTINE in modules/extrust/extrust_private.h.
+# Never reorder; append only.
 WINTRUST_FIRST_ALIAS = 1100
-WINTRUST_REDIRECTS = ("CryptCATAdminEnumCatalogFromHash",)
+WINTRUST_REDIRECTS = ("CryptCATAdminEnumCatalogFromHash", "DriverFinalPolicy", "CryptCATAdminAddCatalog")
 
 # winspool.drv's AddPrinterDriverExW and AddPrinterDriverExA, repointed at
 # ExSpool (modules/exspool/exspool_driver.c): Windows XP SP2's
@@ -1467,7 +1488,11 @@ USER32_REDIRECTS = ("SetLayeredWindowAttributes",
                     # a program's own low-level keyboard hooks while it reads the
                     # keyboard as raw input (exuser_keyhook.c)
                     "SetWindowsHookExW", "SetWindowsHookExA",
-                    "UnhookWindowsHookEx", "UnhookWindowsHook")
+                    "UnhookWindowsHookEx", "UnhookWindowsHook",
+                    # icons by number that Windows XP's shell32.dll has and
+                    # Windows 2000's has not (exuser_shellicons.c)
+                    "PrivateExtractIconsW", "PrivateExtractIconExW",
+                    "PrivateExtractIconsA", "PrivateExtractIconExA")
 
 # shell32's two ways to the shell's folder objects, repointed at ExShell
 # (modules/exshell/exshell_attributes.c), which on the first call -- before
@@ -1644,10 +1669,14 @@ WTSAPI32_REDIRECTS = ("WTSEnumerateSessionsW", "WTSEnumerateSessionsA",
 # an INF, and gives it the models section Windows XP would read -- most INFs
 # written since Windows XP have no other ("[Models.NTx86]",
 # modules/exsetup/exsetup_infview.c).
+# SetupDefaultQueueCallbackW, A and the name without a letter (aliases 1108..1110):
+# setupapi's own callback, which has to know Windows XP's two notices about the
+# modules an INF registers (modules/exsetup/exsetup_registration.c).
 SETUPAPI_FIRST_ALIAS = 1100
 SETUPAPI_REDIRECTS = ("pSetupSetGlobalFlags", "SetupInstallFromInfSectionW", "SetupInstallFromInfSectionA",
                       "SetupDiBuildDriverInfoList", "SetupDiCallClassInstaller", "SetupDiSelectDevice",
-                      "SetupDiSelectOEMDrv", "SetupDiGetWizardPage")
+                      "SetupDiSelectOEMDrv", "SetupDiGetWizardPage",
+                      "SetupDefaultQueueCallbackW", "SetupDefaultQueueCallbackA", "SetupDefaultQueueCallback")
 
 # winsrv.dll's console server initialisation, which csrss calls when it
 # starts: forwarded to the augmented ntdll's routine (above), which loads

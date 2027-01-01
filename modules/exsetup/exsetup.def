@@ -36,6 +36,12 @@ EXPORTS
     ;     Kaspersky Anti-Virus 2019's driver installer) ---
     SetupInstallFromInfSectionW=ExSetupSetupInstallFromInfSectionW
     SetupInstallFromInfSectionA=ExSetupSetupInstallFromInfSectionA
+    ; --- setupapi's own callback, which knows Windows XP's notices about the
+    ;     modules that are registered (exsetup_registration.c): setupapi's own
+    ;     names, repointed here ---
+    SetupDefaultQueueCallbackW=ExSetupSetupDefaultQueueCallbackW
+    SetupDefaultQueueCallbackA=ExSetupSetupDefaultQueueCallbackA
+    SetupDefaultQueueCallback=ExSetupSetupDefaultQueueCallback
     ; --- an install section's form for a system (exsetup_actualsection.c): the
     ;     co-installers of Microsoft's driver frameworks ---
     SetupDiGetActualSectionToInstallExW=ExSetupSetupDiGetActualSectionToInstallExW

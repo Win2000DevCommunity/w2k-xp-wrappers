@@ -390,6 +390,13 @@ EXCORE_API BOOL WINAPI ExCoreRedirectImport(HMODULE module, LPCSTR importedDllNa
 EXCORE_API LPCWSTR WINAPI ExCoreGetProcessImagePath(DWORD *lengthInCharacters);
 
 /*
+ * ExCoreIsOnlyThread
+ *   Is the calling thread the only one the process has (left)? So it is for the
+ *   thread that runs the DLLs' DLL_PROCESS_DETACH when the process ends.
+ */
+EXCORE_API BOOL WINAPI ExCoreIsOnlyThread(void);
+
+/*
  * ExCorePinModuleForProcessLifetime
  *   Keeps a module mapped until the process ends (its loader entry's count
  *   becomes 0xFFFF, as Windows XP's LdrAddRefDll(LDR_ADDREF_DLL_PIN) sets
@@ -454,34 +461,91 @@ EXCORE_API BOOL WINAPI ExCoreReadSessionUser(DWORD sessionId, struct _EXSESSION_
   lock ever needs on a multiprocessor; then gives its processor to any ready
   thread (SwitchToThread); and every sixteenth round sleeps one millisecond,
   which lets a holder of lower priority run.
+
+  THE END OF A PROCESS. ExitProcess ends all other threads wherever they are,
+  and the last one goes on into the DLLs' DLL_PROCESS_DETACH. A lock one of them
+  held stays taken: who waited for it there would wait for ever, and the process
+  would never be gone -- its window closed, still in the Task Manager. Windows'
+  own critical sections do not wait any more then, and neither does this lock:
+  the only thread left takes it over.
+
+  ExSpinWait -- one round of such a wait, for anything another thread does in a
+  few instructions. *rounds counts them and is 0 before the first. FALSE: this is
+  the only thread left, and who was to end the wait is gone.
+
+  ExOnceBegin / ExOnceEnd -- something a process makes once, on first use:
+
+      static LONG volatile g_tableState;          (EX_ONCE_NOT_MADE)
+      if (ExOnceBegin(&g_tableState)) {
+          ... make the table ...
+          ExOnceEnd(&g_tableState);
+      }
+      ... use the table ...
+
+  One thread makes it, the others wait until it is made, by the rules above. When
+  its maker was ended half way, the only thread left makes it again. Who only wants
+  to use the thing if it is there asks ExOnceIsMade: what is read after a TRUE answer
+  is what its maker wrote.
 ---------------------------------------------------------------------------*/
 #ifndef EXWRAPPER_KERNEL_MODE
 __declspec(dllimport) LONG __stdcall InterlockedExchange(LONG volatile *target, LONG value);
+__declspec(dllimport) LONG __stdcall InterlockedCompareExchange(LONG volatile *target, LONG exchange, LONG comparand);
 __declspec(dllimport) BOOL __stdcall SwitchToThread(void);
 __declspec(dllimport) VOID __stdcall Sleep(DWORD milliseconds);
 
 #define EX_SPIN_LOCK_SPINS_BEFORE_YIELD  64
 #define EX_SPIN_LOCK_YIELDS_BEFORE_SLEEP 16
 
+static __inline BOOL ExSpinWait(ULONG *rounds)
+{
+    ULONG round = ++*rounds;
+    if (round < EX_SPIN_LOCK_SPINS_BEFORE_YIELD) {
+        __asm__ __volatile__("pause");
+    } else if ((round - EX_SPIN_LOCK_SPINS_BEFORE_YIELD) % EX_SPIN_LOCK_YIELDS_BEFORE_SLEEP ==
+               EX_SPIN_LOCK_YIELDS_BEFORE_SLEEP - 1) {
+        if (ExCoreIsOnlyThread()) return FALSE;
+        Sleep(1);
+    } else {
+        SwitchToThread();
+    }
+    return TRUE;
+}
+
 static __inline void ExSpinLockAcquire(LONG volatile *lock)
 {
-    ULONG attempts = 0;
-    while (InterlockedExchange(lock, 1) != 0) {
-        attempts++;
-        if (attempts < EX_SPIN_LOCK_SPINS_BEFORE_YIELD) {
-            __asm__ __volatile__("pause");
-        } else if ((attempts - EX_SPIN_LOCK_SPINS_BEFORE_YIELD) % EX_SPIN_LOCK_YIELDS_BEFORE_SLEEP ==
-                   EX_SPIN_LOCK_YIELDS_BEFORE_SLEEP - 1) {
-            Sleep(1);
-        } else {
-            SwitchToThread();
-        }
-    }
+    ULONG rounds = 0;
+    while (InterlockedExchange(lock, 1) != 0)
+        if (!ExSpinWait(&rounds)) return;               /* its holder is gone, and the word says "taken": by us */
 }
 
 static __inline void ExSpinLockRelease(LONG volatile *lock)
 {
     InterlockedExchange(lock, 0);
+}
+
+#define EX_ONCE_NOT_MADE      0
+#define EX_ONCE_IN_THE_MAKING 1
+#define EX_ONCE_MADE          2
+
+static __inline BOOL ExOnceBegin(LONG volatile *state)
+{
+    ULONG rounds = 0;
+    for (;;) {
+        LONG seen = InterlockedCompareExchange(state, EX_ONCE_IN_THE_MAKING, EX_ONCE_NOT_MADE);
+        if (seen == EX_ONCE_NOT_MADE) return TRUE;
+        if (seen == EX_ONCE_MADE) return FALSE;
+        if (!ExSpinWait(&rounds)) return TRUE;
+    }
+}
+
+static __inline void ExOnceEnd(LONG volatile *state)
+{
+    InterlockedExchange(state, EX_ONCE_MADE);           /* published after everything it stands for */
+}
+
+static __inline BOOL ExOnceIsMade(LONG volatile *state)
+{
+    return __atomic_load_n(state, __ATOMIC_ACQUIRE) == EX_ONCE_MADE;
 }
 #endif /* !EXWRAPPER_KERNEL_MODE */
 

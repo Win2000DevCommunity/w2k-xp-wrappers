@@ -1,8 +1,8 @@
 ;============================================================================
 ; excomctl.def -- export table for ExComctl.dll (comctl32.dll additions)
 ;
-; Every export forwards to Windows 2000's own comctl32.dll, by the ordinal
-; comctl32 has always exported the function under (the same ordinal on
+; Every export but the last forwards to Windows 2000's own comctl32.dll, by the
+; ordinal comctl32 has always exported the function under (the same ordinal on
 ; Windows XP, which also gives it the name). See excomctl.c for why there is
 ; no implementation here. (lld-link writes "_comctl32.#n" for these;
 ; tools/fix_forwarders.py, run by build.sh, makes it "comctl32.#n".)
@@ -35,3 +35,5 @@ EXPORTS
     AddMRUStringW=comctl32.#401
     EnumMRUListW=comctl32.#403
     FreeMRUList=comctl32.#152
+    ; for ExKernel: the image lists of both common controls (excomctl_imagelists.h)
+    ExComctlStartup

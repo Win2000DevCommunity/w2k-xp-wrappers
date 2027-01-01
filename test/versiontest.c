@@ -41,9 +41,10 @@
   The checks:
     * exports (Windows 2000 + ExWrapper only): kernel32's five names lead to
       ExVersion.dll, the five aliases to kernel32's own code;
-    * policy (idem): the module entry "*" holds
-      "5.1.2600.3 product=14,49,6.0.5824" (ExCompatCfg /preset office2010,
-      then /preset chrome49, then /preset xpsep);
+    * policy (idem): the module entry "*" holds "5.1.2600.3 product=" and the
+      products of the installer's presets in their order: 14 (ExCompatCfg
+      /preset office2010), 49 (chrome49), 6.0.5824 (xpsep), 6.1.7600, 6.0.6001
+      and 6.0.6000 (umdf) and 10.0.0 (wmp10);
     * presets (idem): the installer's /preset adobecs4 gave Photoshop.exe
       "5.1.2600.3 product=11", Bridge.exe "5.1.2600.3 product=3",
       AfterFX.exe "5.1.2600.3 product=9" and Adobe Media Encoder.exe
@@ -707,14 +708,16 @@ static void CheckExports(void)
 }
 
 /* The module entry the installer's presets write: office2010 puts product
-   14 in it, chrome49 then adds product 49 to the list, xpsep then 6.0.5824. */
+   14 in it, chrome49 then adds product 49 to the list, xpsep then 6.0.5824,
+   umdf the builds of Microsoft's driver kits and wmp10 Windows Media Player
+   10's. */
 static void CheckPolicy(void)
 {
     static const WCHAR key[] = { 'S','O','F','T','W','A','R','E','\\','E','x','W','r','a','p','p','e','r','\\',
                                  'A','p','p','C','o','m','p','a','t', 0 };
     static const WCHAR name[] = { '*', 0 };
     HANDLE handle = NULL;
-    WCHAR  value[80];
+    WCHAR  value[128];
     DWORD  type = 0, size = sizeof(value) - sizeof(WCHAR);
     BOOL   present = FALSE;
 
@@ -726,7 +729,7 @@ static void CheckPolicy(void)
         }
         RegCloseKey(handle);
     }
-    Verdict(present && WideEqualsAscii(value, "5.1.2600.3 product=14,49,6.0.5824"), "policy", "");
+    Verdict(present && WideEqualsAscii(value, "5.1.2600.3 product=14,49,6.0.5824,6.1.7600,6.0.6001,6.0.6000,10.0.0"), "policy", "");
     Emit(" AppCompat * = ");
     if (present) EmitWide(value); else Emit("(none)");
     EndLine();

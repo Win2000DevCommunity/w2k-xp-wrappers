@@ -338,26 +338,15 @@ typedef struct _EXAES_KEY {
 
 static EXAES_OBJECT       *g_registryBuckets[EXAES_REGISTRY_BUCKETS];
 static EX_CRITICAL_SECTION g_registryLock;
-static LONG volatile       g_registryState;      /* 0 none, 1 initializing, 2 ready */
-
-/* Read the registry state with full-barrier (acquire) semantics: a thread
-   that sees "ready" is guaranteed to also see the initialized lock. (A
-   compare-exchange of 0 with 0 changes nothing and returns the current value.) */
-static LONG RegistryState(void)
-{
-    return InterlockedCompareExchange(&g_registryState, 0, 0);
-}
+static LONG volatile       g_registryState;      /* ExOnceBegin */
 
 /* Create the registry lock on first use (no DllMain dependency). */
 static void RegistryInitialize(void)
 {
-    if (RegistryState() == 2) return;
-    if (InterlockedCompareExchange(&g_registryState, 1, 0) == 0) {
+    if (ExOnceBegin(&g_registryState)) {
         InitializeCriticalSection(&g_registryLock);
-        InterlockedExchange(&g_registryState, 2);        /* publishes the lock */
-        return;
+        ExOnceEnd(&g_registryState);
     }
-    while (RegistryState() != 2) Sleep(0);
 }
 
 static DWORD BucketOf(ULONG_PTR handle)
@@ -387,7 +376,7 @@ static ULONG_PTR Publish(EXAES_OBJECT *object)
 static EXAES_OBJECT *Find(ULONG_PTR handle, ULONG kind, BOOL takeReference)
 {
     EXAES_OBJECT *object;
-    if (handle == 0 || RegistryState() != 2) return NULL;     /* nothing published yet */
+    if (handle == 0 || !ExOnceIsMade(&g_registryState)) return NULL;     /* nothing published yet */
     EnterCriticalSection(&g_registryLock);
     for (object = g_registryBuckets[BucketOf(handle)]; object != NULL; object = object->nextInBucket)
         if ((ULONG_PTR)object == handle && object->kind == kind) break;
@@ -400,7 +389,7 @@ static EXAES_OBJECT *Find(ULONG_PTR handle, ULONG kind, BOOL takeReference)
 static EXAES_OBJECT *Withdraw(ULONG_PTR handle, ULONG kind)
 {
     EXAES_OBJECT **link, *object = NULL;
-    if (handle == 0 || RegistryState() != 2) return NULL;
+    if (handle == 0 || !ExOnceIsMade(&g_registryState)) return NULL;
     EnterCriticalSection(&g_registryLock);
     for (link = &g_registryBuckets[BucketOf(handle)]; *link != NULL; link = &(*link)->nextInBucket) {
         if ((ULONG_PTR)*link == handle && (*link)->kind == kind) {

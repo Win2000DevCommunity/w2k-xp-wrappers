@@ -81,6 +81,10 @@ typedef enum _EX_NATIVE_USER32_ROUTINE {
     ExNativeSetWindowsHookExA,
     ExNativeUnhookWindowsHookEx,
     ExNativeUnhookWindowsHook,
+    ExNativePrivateExtractIconsW,             /* exuser_shellicons.c */
+    ExNativePrivateExtractIconExW,
+    ExNativePrivateExtractIconsA,
+    ExNativePrivateExtractIconExA,
     ExNativeUser32RoutineCount
 } EX_NATIVE_USER32_ROUTINE;
 

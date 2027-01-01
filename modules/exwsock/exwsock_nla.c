@@ -307,7 +307,6 @@ __declspec(dllimport) VOID   WINAPI EnterCriticalSection(EXWS_CRITICAL_SECTION *
 __declspec(dllimport) VOID   WINAPI LeaveCriticalSection(EXWS_CRITICAL_SECTION *section);
 __declspec(dllimport) LONG   WINAPI InterlockedIncrement(LONG volatile *value);
 __declspec(dllimport) LONG   WINAPI InterlockedDecrement(LONG volatile *value);
-__declspec(dllimport) PVOID  WINAPI InterlockedCompareExchange(PVOID *destination, PVOID exchange, PVOID comparand);
 __declspec(dllimport) VOID   WINAPI Sleep(DWORD milliseconds);
 __declspec(dllimport) BOOL   WINAPI SwitchToThread(void);
 __declspec(dllimport) DWORD  WINAPI GetLastError(void);
@@ -2177,12 +2176,6 @@ static INT WINAPI NlaGetServiceClassInfo(EXWS_GUID *providerId, DWORD *bufferSiz
   Start-up and clean-up.
 ---------------------------------------------------------------------------*/
 
-static LONG NlaCompareExchange(LONG volatile *target, LONG exchange, LONG comparand)
-{
-    return (LONG)(LONG_PTR)InterlockedCompareExchange((PVOID *)target, (PVOID)(LONG_PTR)exchange,
-                                                      (PVOID)(LONG_PTR)comparand);
-}
-
 /* NSPCleanup: the last one ends every open lookup and lets everything go. */
 static INT WINAPI NlaCleanup(EXWS_GUID *providerId)
 {
@@ -2196,11 +2189,20 @@ static INT WINAPI NlaCleanup(EXWS_GUID *providerId)
     }
     do {
         count = g_startupCount;
-    } while (NlaCompareExchange(&g_startupCount, count - 1, count) != count);
+    } while (InterlockedCompareExchange(&g_startupCount, count - 1, count) != count);
     if (count == 1) {
         EXWS_LIST_ENTRY *link;
-        while (g_callsInProgress > 1)              /* this call is one of them */
-            Sleep(0);
+        ULONG rounds = 0;
+        while (g_callsInProgress > 1) {            /* this call is one of them */
+            if (!ExSpinWait(&rounds)) {
+                /* The program ends, and WSACleanup was called in a DLL's DLL_PROCESS_DETACH: the
+                   threads of the other calls have been ended in them, and what the provider has
+                   goes with the process. */
+                NlaLeaveCall();
+                SetLastError(0);
+                return 0;
+            }
+        }
         link = g_lookups.Flink;
         while (link != &g_lookups) {
             NLA_LOOKUP *lookup = (NLA_LOOKUP *)link;
@@ -2228,6 +2230,7 @@ INT WINAPI ExWsockNSPStartup(EXWS_GUID *providerId, EXWS_NSP_ROUTINE *routines)
 {
     DWORD tableBytes;
     LONG count;
+    ULONG rounds = 0;
 
     if (providerId == NULL || !NlaGuidEqual(providerId, &kNlaProviderId)) {
         SetLastError(EXWS_WSASERVICE_NOT_FOUND);
@@ -2248,7 +2251,7 @@ INT WINAPI ExWsockNSPStartup(EXWS_GUID *providerId, EXWS_NSP_ROUTINE *routines)
     routines->dwMajorVersion = 1;
 
     for (;;) {
-        if (NlaCompareExchange(&g_startupCount, 0, -1) == -1) {
+        if (InterlockedCompareExchange(&g_startupCount, 0, -1) == -1) {
             /* The first start-up: everything the provider keeps. */
             g_heap = HeapCreate(0, 1, 0);
             if (g_heap == NULL) {
@@ -2273,9 +2276,13 @@ INT WINAPI ExWsockNSPStartup(EXWS_GUID *providerId, EXWS_NSP_ROUTINE *routines)
             g_startupCount = 1;
             break;
         }
-        while ((count = g_startupCount) == 0)      /* another thread is starting */
-            Sleep(0);
-        if (count != -1 && NlaCompareExchange(&g_startupCount, count + 1, count) == count)
+        while ((count = g_startupCount) == 0) {    /* another thread is starting */
+            if (!ExSpinWait(&rounds)) {            /* ... and was ended with the process */
+                SetLastError(EXWS_WSASYSNOTREADY);
+                return -1;
+            }
+        }
+        if (count != -1 && InterlockedCompareExchange(&g_startupCount, count + 1, count) == count)
             break;
     }
     routines->NSPCleanup = (PVOID)NlaCleanup;

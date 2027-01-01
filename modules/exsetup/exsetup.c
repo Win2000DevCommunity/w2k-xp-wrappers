@@ -37,6 +37,10 @@
                        Windows XP's choice of a manufacturer's models section
                        (GetDecoratedModelsSection, 779669AA), for the search for
                        drivers of Windows 2000's setupapi;
+    exsetup_registration.c
+                       pSetupInstallRegisterUnregisterDlls (7797DB2D): the
+                       modules an install section registers and unregisters, and
+                       the notices about them;
     exsetup_oeminf.c, exsetup_infsection.c, exsetup_computertype.c
                        (their own headers).
 
@@ -49,6 +53,7 @@
   the system).
 ===========================================================================*/
 #include "exsetup_private.h"
+#include "exsetup_registration.h"
 
 /* DRIVER_ACTION_VERIFY {F750E6C3-38EE-11D1-85E5-00C04FC295EE} (Windows XP's
    setupapi: DriverVerifyGuid, 7799EA30). */
@@ -283,6 +288,7 @@ BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
     if (reason == EXS_DLL_PROCESS_ATTACH) {
         ExCorePinModuleForProcessLifetime((HMODULE)instance);
         ExSetupReadInfsForThisWindows();
+        ExSetupRegisterModulesAsWindowsXp();
     }
     return TRUE;
 }

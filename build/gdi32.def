@@ -38,3 +38,5 @@ GdiGetBitmapBitsSize@4
     GetObjectW@12
 CreateFontW@56
 TextOutW@20
+CreateCompatibleBitmap@12
+SetDIBColorTable@16

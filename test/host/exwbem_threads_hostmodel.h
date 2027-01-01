@@ -165,7 +165,7 @@ BOOL CloseHandle(HANDLE handle)
 DWORD   GetCurrentThreadId(void)                { return (DWORD)gettid(); }
 LONG    InterlockedIncrement(LONG volatile *value) { return __atomic_add_fetch(value, 1, __ATOMIC_SEQ_CST); }
 LONG    InterlockedDecrement(LONG volatile *value) { return __atomic_sub_fetch(value, 1, __ATOMIC_SEQ_CST); }
-PVOID   InterlockedCompareExchange(PVOID volatile *destination, PVOID exchange, PVOID comparand)
+LONG    InterlockedCompareExchange(LONG volatile *destination, LONG exchange, LONG comparand)
 {
     __atomic_compare_exchange_n(destination, &comparand, exchange, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
     return comparand;

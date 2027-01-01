@@ -43,14 +43,9 @@ LONG WINAPI ExOleCoGetProcessIdentifier(EX_GUID16 *pProcessId)
         return E_INVALIDARG_;
 
     /* Mint the identifier on first use; later callers reuse the cached value. */
-    if (g_processIdState != 2) {
-        if (InterlockedCompareExchange(&g_processIdState, 1, 0) == 0) {
-            CoCreateGuid(&g_processId);
-            g_processIdState = 2;               /* publish the completed value */
-        } else {
-            while (g_processIdState != 2)        /* another thread is minting it */
-                Sleep(0);
-        }
+    if (ExOnceBegin(&g_processIdState)) {
+        CoCreateGuid(&g_processId);
+        ExOnceEnd(&g_processIdState);
     }
 
     pProcessId->dw[0] = g_processId.dw[0];

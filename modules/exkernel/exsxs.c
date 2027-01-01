@@ -1061,9 +1061,9 @@ void ExSxsEnsureProcessDefaultContext(void)
     if (InterlockedCompareExchange(&g_processDefaultState, EXSXS_DEFAULT_BUILDING,
                                    EXSXS_DEFAULT_NOT_BUILT) != EXSXS_DEFAULT_NOT_BUILT) {
         /* Built already, or being built: wait unless this thread is the builder. */
+        ULONG rounds = 0;
         while (g_processDefaultState == EXSXS_DEFAULT_BUILDING &&
-               g_processDefaultBuilder != GetCurrentThreadId())
-            Sleep(0);
+               g_processDefaultBuilder != GetCurrentThreadId() && ExSpinWait(&rounds)) { }
         return;
     }
     g_processDefaultBuilder = GetCurrentThreadId();
@@ -1136,9 +1136,9 @@ void ExSxsEnsureSystemDefaultContext(void)
 
     if (InterlockedCompareExchange(&g_systemDefaultState, EXSXS_DEFAULT_BUILDING,
                                    EXSXS_DEFAULT_NOT_BUILT) != EXSXS_DEFAULT_NOT_BUILT) {
+        ULONG rounds = 0;
         while (g_systemDefaultState == EXSXS_DEFAULT_BUILDING &&
-               g_systemDefaultBuilder != GetCurrentThreadId())
-            Sleep(0);
+               g_systemDefaultBuilder != GetCurrentThreadId() && ExSpinWait(&rounds)) { }
         return;
     }
     g_systemDefaultBuilder = GetCurrentThreadId();

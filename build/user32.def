@@ -123,6 +123,7 @@ MsgWaitForMultipleObjects@20
 LockWorkStation@0
 SetTimer@16
 KillTimer@8
+GetShellWindow@0
 LoadIconW@8
 MB_GetString@4
 CharLowerW@4
@@ -158,3 +159,8 @@ CloseWindowStation@4
 GetThreadDesktop@4
 GetUserObjectInformationW@20
 GetQueueStatus@4
+OpenClipboard@4
+CloseClipboard@0
+GetClipboardData@4
+SetClipboardData@8
+MessageBeep@4

@@ -50,6 +50,12 @@ EXPORTS
     ;     shell32 ordinal 743 = SHCreateFileExtractIconW) ---
     SHCreateShellItem=ExShellSHCreateShellItem
     SHCreateFileExtractIconW=ExShellSHCreateFileExtractIconW
+    ; --- Windows XP's questions about a data object's items and about a name's characters, for the
+    ;     portable devices of Windows Media Player 10 and 11 (AUDIODEV.DLL, WPDSHEXT.DLL: shell32
+    ;     ordinals 750 and 747; exshell_dataobject.c, exshell_limitinput.c) ---
+    SHGetAttributesFromDataObject=ExShellSHGetAttributesFromDataObject
+    SHLimitInputEdit=ExShellSHLimitInputEdit
+    SHLimitInputCombo=ExShellSHLimitInputCombo
     ; --- Windows XP's localized display names for files and folders (exshell_localizedname.c) ---
     SHSetLocalizedName=ExShellSHSetLocalizedName
     ; --- Windows XP's SFGAO_STREAM (exshell_attributes.c): the augmented shell32 repoints

@@ -3,15 +3,16 @@
 ; Windows 2000).
 ;
 ; The augmented wintrust (tools/augment_sysrepl_office.py, "WINTRUST.DLL")
-; forwards Windows XP's names to these, and repoints its own
-; CryptCATAdminEnumCatalogFromHash here (WINTRUST_REDIRECTS; the genuine
-; routine kept at the ordinal-only alias 1100); the right-hand side is the
-; module-internal implementation symbol.
+; forwards Windows XP's names to these, and repoints three of its own here
+; (WINTRUST_REDIRECTS; the genuine routines kept at ordinals from 1100); the
+; right-hand side is the module-internal implementation symbol.
 ;============================================================================
 LIBRARY ExTrust.dll
 EXPORTS
     ; --- The catalog administrator (extrust_catadmin.c) ---
     CryptCATAdminRemoveCatalog=ExTrustCryptCATAdminRemoveCatalog
     CryptCATAdminResolveCatalogPath=ExTrustCryptCATAdminResolveCatalogPath
-    ; --- Redirect of Windows 2000's own (original at wintrust alias 1100) ---
+    ; --- Redirects of Windows 2000's own (EXT_GENUINE_ROUTINE, extrust_private.h) ---
     CryptCATAdminEnumCatalogFromHash=ExTrustCryptCATAdminEnumCatalogFromHash
+    DriverFinalPolicy=ExTrustDriverFinalPolicy
+    CryptCATAdminAddCatalog=ExTrustCryptCATAdminAddCatalog

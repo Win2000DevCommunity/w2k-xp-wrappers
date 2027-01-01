@@ -71,6 +71,10 @@ static const char *const kUser32RoutineNames[] = {
     "SetWindowsHookExA",
     "UnhookWindowsHookEx",
     "UnhookWindowsHook",
+    "PrivateExtractIconsW",
+    "PrivateExtractIconExW",
+    "PrivateExtractIconsA",
+    "PrivateExtractIconExA",
 };
 typedef char kUser32RoutineNamesMatchTheEnumeration[
     (sizeof(kUser32RoutineNames) / sizeof(kUser32RoutineNames[0]) == ExNativeUser32RoutineCount) ? 1 : -1];

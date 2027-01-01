@@ -1,0 +1,5 @@
+LIBRARY INFREGT.DLL
+EXPORTS
+DllRegisterServer=RegisterServer
+DllUnregisterServer=UnregisterServer
+DllInstall=Install

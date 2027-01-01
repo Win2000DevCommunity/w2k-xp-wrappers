@@ -422,12 +422,8 @@ int ExWsockStatusToSocketError(NTSTATUS status)
 static PFN_WSPIOCTL       g_providerIoctl;      /* msafd's WSPIoctl, once wrapped      */
 static PFN_WSPSETSOCKOPT  g_providerSetSockOpt; /* msafd's WSPSetSockOpt, once wrapped */
 static PFN_WSPGETSOCKOPT  g_providerGetSockOpt; /* msafd's WSPGetSockOpt               */
-static LONG volatile      g_providerTableState; /* PROVIDER_TABLE_* below              */
+static LONG volatile      g_providerTableState; /* ExOnceBegin                        */
 static PFN_TRANSMITFILE   g_providerTransmitFile;
-
-#define PROVIDER_TABLE_UNSEEN     0
-#define PROVIDER_TABLE_RECORDING  1
-#define PROVIDER_TABLE_RECORDED   2
 
 static const WCHAR kMsafdName[] = { 'm','s','a','f','d','.','d','l','l', 0 };
 
@@ -474,19 +470,11 @@ int WINAPI ExWsockWSPSetSockOpt(EXWS_SOCKET s, int level, int optionName, const 
    the wrappers could not tell which provider a socket belongs to. */
 static void WrapProviderTable(EXWS_WSPPROC_TABLE *table)
 {
-    LONG state = InterlockedCompareExchange(&g_providerTableState, PROVIDER_TABLE_RECORDING,
-                                            PROVIDER_TABLE_UNSEEN);
-    if (state == PROVIDER_TABLE_UNSEEN) {
+    if (ExOnceBegin(&g_providerTableState)) {
         g_providerIoctl      = table->lpWSPIoctl;
         g_providerSetSockOpt = table->lpWSPSetSockOpt;
         g_providerGetSockOpt = table->lpWSPGetSockOpt;
-        InterlockedExchange(&g_providerTableState, PROVIDER_TABLE_RECORDED);
-    } else {
-        /* Another thread is recording (ws2_32 serialises provider loading,
-           so this does not happen in practice): wait for it. */
-        while (InterlockedCompareExchange(&g_providerTableState, PROVIDER_TABLE_RECORDED,
-                                          PROVIDER_TABLE_RECORDED) != PROVIDER_TABLE_RECORDED) {
-        }
+        ExOnceEnd(&g_providerTableState);
     }
     if (table->lpWSPIoctl != g_providerIoctl || table->lpWSPSetSockOpt != g_providerSetSockOpt ||
         table->lpWSPGetSockOpt != g_providerGetSockOpt)

@@ -9633,6 +9633,12 @@ static void DoInstall(void)
            Windows XP SP3 (excompatcfg.c says how each is told). Harmless before
            a driver that uses them is installed. */
         RunTool(L"ExCompatCfg.exe", L"/preset umdf", 20000);
+
+        /* Windows Media Player 10 for Windows XP, which its own setup installs
+           when it is started with "Run as newer NT": its library draws without
+           colours and with black squares for what is transparent when it sees
+           Windows 2000. Harmless before the player is installed. */
+        RunTool(L"ExCompatCfg.exe", L"/preset wmp10", 20000);
     }
     ProgressStep();
 

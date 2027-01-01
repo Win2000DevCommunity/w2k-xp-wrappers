@@ -80,7 +80,6 @@ __declspec(dllimport) BOOL   WINAPI LockFile(HANDLE h, DWORD offLo, DWORD offHi,
 __declspec(dllimport) BOOL   WINAPI UnlockFile(HANDLE h, DWORD offLo, DWORD offHi, DWORD nLo, DWORD nHi);
 __declspec(dllimport) LONG   WINAPI InterlockedIncrement(LONG *addend);
 __declspec(dllimport) LONG   WINAPI InterlockedDecrement(LONG *addend);
-__declspec(dllimport) LONG   WINAPI InterlockedCompareExchange(LONG *dest, LONG exch, LONG comp);
 __declspec(dllimport) DWORD  WINAPI TlsAlloc(void);
 __declspec(dllimport) BOOL   WINAPI TlsFree(DWORD index);
 __declspec(dllimport) PVOID  WINAPI TlsGetValue(DWORD index);

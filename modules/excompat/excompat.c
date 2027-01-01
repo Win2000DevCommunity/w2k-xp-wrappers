@@ -111,7 +111,7 @@
 #include "exgiven.h"
 #include "exlayers.h"           /* Windows XP's version layers and __COMPAT_LAYER rules */
 #include "exc_imageversion.h"   /* product version of a mapped image (AppCompat qualifier) */
-#include "exc_kernelimage.h"    /* the kernel image's version, as the presented Windows reports it */
+#include "exc_systemfiles.h"    /* the versions of Windows' files, as the presented Windows has them */
 #include "exc_registryversion.h" /* the kernel's service pack record, as the presented Windows keeps it */
 #include "../exversion/exversion_verify.h"   /* Windows XP's VerifyVersionInfo rules (shared with ExVersion) */
 
@@ -2523,8 +2523,8 @@ static void ExcInitializeSideBySide(const EXC_IMAGE_CONTEXT *ctx)
 }
 
 /*===========================================================================
-  The kernel image's version, as the presented Windows reports it
-  (exc_kernelimage.c, which explains why update.exe-based installers need it).
+  The versions of Windows' own files, as the presented Windows has them
+  (exc_systemfiles.c, which explains who asks for them).
 
   A process is presented when its PEB reports a newer Windows than the running
   system -- KUSER_SHARED_DATA's NtMajorVersion / NtMinorVersion, which the
@@ -2634,22 +2634,23 @@ BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
         if (spoof || relax || passesLayers)
             ExcInstallCreateProcessHook();
 
-        /* A presented process also reads the kernel image's version as the
-           presented Windows' kernel image (update.exe's W2K / XP payload
-           choice), and the registry's record of the service pack (Control\
-           Windows\CSDVersion, update.exe 6.3's service pack check) as the
-           presented Windows keeps it, in this process only. */
+        /* A presented process also reads the versions of kernel32.dll and of
+           the kernel image as the presented Windows' files have them (an
+           IExpress package's condition; update.exe's W2K / XP payload
+           choice), and what the registry says of the version (update.exe
+           6.3's service pack check; Windows Media Player 10's setup) as the
+           presented Windows has it, in this process only. */
         {
             EXC_PRESENTED_WINDOWS presented;
             if (ExcProcessIsPresented(&presented)) {
                 BYTE *peb = ExcCurrentPeb();
-                BOOL armed = ExcPresentKernelImageVersion(&presented);
-                EXC_TRACE(armed ? "attach: kernel image version presented"
-                                : "attach: kernel image version NOT presented", NULL,
+                BOOL armed = ExcPresentSystemFileVersions(&presented);
+                EXC_TRACE(armed ? "attach: system file versions presented"
+                                : "attach: system file versions NOT presented", NULL,
                           (ULONG)presented.build, 1);
-                armed = ExcPresentServicePackRecord(*(const USHORT *)(peb + PEB_OFF_OSCSDVERSION));
-                EXC_TRACE(armed ? "attach: service pack record presented"
-                                : "attach: service pack record NOT presented", NULL,
+                armed = ExcPresentRegistryVersion(&presented, *(const USHORT *)(peb + PEB_OFF_OSCSDVERSION));
+                EXC_TRACE(armed ? "attach: the registry's version presented"
+                                : "attach: the registry's version NOT presented", NULL,
                           (ULONG)presented.servicePack, 1);
                 (void)armed;
             }

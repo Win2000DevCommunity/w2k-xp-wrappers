@@ -2,13 +2,16 @@
   exkernel_moduleparts.c -- ExWrapper's part of a Windows DLL, started in the
                             programs that load that DLL.
 
-  Some of Windows XP's behaviour belongs into a DLL of Windows 2000 that few
-  programs use. The part of ExWrapper that supplies it is a DLL of its own, and
-  is loaded together with the DLL it belongs to:
+  Some of Windows XP's behaviour belongs into a DLL of Windows 2000 that not
+  every program uses. The part of ExWrapper that supplies it is a DLL of its
+  own, and is loaded together with the DLL it belongs to:
 
-      msi.dll    ExMsi.dll    Windows Installer's engine: a package is told the
-                              Windows version its program sees
-                              (modules/exmsi/exmsi_private.h)
+      msi.dll        ExMsi.dll      Windows Installer's engine: a package is told
+                                    the Windows version its program sees
+                                    (modules/exmsi/exmsi_private.h)
+      comctl32.dll   ExComctl.dll   image lists of Windows 2000's common controls
+                                    that Windows XP's can use, too
+                                    (modules/excomctl/excomctl_imagelists.h)
 
   The part's start routine gets the DLL's module handle and redirects what it
   has to in memory. It is called when the program starts, for a DLL the program
@@ -32,7 +35,8 @@ static const struct {
     LPCWSTR PartModule;
     LPCSTR  StartRoutine;
 } kModuleParts[] = {
-    { L"msi.dll", L"ExMsi.dll", "ExMsiEngineStartup" }
+    { L"msi.dll",      L"ExMsi.dll",    "ExMsiEngineStartup" },
+    { L"comctl32.dll", L"ExComctl.dll", "ExComctlStartup" }
 };
 #define EXKERNEL_PART_COUNT  (sizeof(kModuleParts) / sizeof(kModuleParts[0]))
 

@@ -624,6 +624,9 @@ EXCORE_API BOOL WINAPI ExCoreRedirectImport(HMODULE module, LPCSTR importedDllNa
     if (slot == NULL || replacement == NULL) return FALSE;
     if (*slot == replacement) return TRUE;                         /* already redirected */
     if (!VirtualProtect(slot, sizeof(PVOID), EXCORE_PAGE_READWRITE, &oldProtection)) return FALSE;
+    /* The replacement can be called by another thread as soon as the slot holds it, and then
+       needs the original: that is stored first. */
+    if (original != NULL) *original = *(PVOID volatile *)slot;
     previous = InterlockedExchange((LONG volatile *)slot, (LONG)(ULONG_PTR)replacement);
     VirtualProtect(slot, sizeof(PVOID), oldProtection, &oldProtection);
     if (original != NULL) *original = (PVOID)(ULONG_PTR)previous;
@@ -676,6 +679,24 @@ EXCORE_API LPCWSTR WINAPI ExCoreGetProcessImagePath(DWORD *lengthInCharacters)
     if (lengthInCharacters != NULL) *lengthInCharacters = lengthInBytes / sizeof(WCHAR);
     return (LPCWSTR)buffer;
 #endif
+}
+
+/*===========================================================================
+  ExCoreIsOnlyThread -- the kernel counts: NtQueryInformationThread's
+  ThreadAmILastThread, which ExitThread asks, too, before it ends the process
+  with its last thread.
+===========================================================================*/
+#define EXCORE_THREAD_AM_I_LAST_THREAD  12
+typedef NTSTATUS (WINAPI *EXCORE_PFN_NtQueryInformationThread)(HANDLE thread, ULONG informationClass, PVOID information,
+                                                               ULONG informationLength, ULONG *returnLength);
+
+EXCORE_API BOOL WINAPI ExCoreIsOnlyThread(void)
+{
+    EXCORE_PFN_NtQueryInformationThread queryThread =
+        (EXCORE_PFN_NtQueryInformationThread)ExCoreGetNtRoutine("NtQueryInformationThread");
+    ULONG isLast = 0;
+    return queryThread != NULL &&
+           queryThread((HANDLE)(LONG_PTR)-2, EXCORE_THREAD_AM_I_LAST_THREAD, &isLast, sizeof(isLast), NULL) >= 0 && isLast != 0;
 }
 
 /*===========================================================================

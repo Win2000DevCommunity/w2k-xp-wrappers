@@ -26,7 +26,7 @@
  * Both are pure user-mode logic over the process heap, so they behave
  * identically on every language edition of Windows 2000.
  *============================================================================*/
-#include "excore.h"
+#include "exntdll_strbuf.h"
 
 /* NTSTATUS codes used here (NTSTATUS itself comes from excore.h). */
 #define STATUS_SUCCESS_             ((NTSTATUS)0x00000000)
@@ -36,34 +36,6 @@
 
 /* Only bit 0 (skip the content copy when growing) is a defined flag. */
 #define RTL_ENSURE_BUFFER_NO_COPY   0x00000001u
-
-typedef unsigned char *EX_PUCHAR;
-
-/* UNICODE_STRING, as used across the ExNtdll module. */
-typedef struct _UNICODE_STRING {
-    USHORT Length;          /* bytes currently used (excludes any NUL)         */
-    USHORT MaximumLength;   /* bytes available in Buffer                       */
-    PWSTR  Buffer;          /* the character storage                          */
-} UNICODE_STRING, *PUNICODE_STRING;
-
-/*
- * RTL_BUFFER. RtlpEnsureBufferSize touches only the first four fields; the two
- * trailing reserved fields exist in the real structure and are carried here so
- * the layout matches native callers byte-for-byte.
- */
-typedef struct _RTL_BUFFER {
-    EX_PUCHAR Buffer;                     /* current data pointer              */
-    EX_PUCHAR StaticBuffer;               /* original caller-supplied area     */
-    SIZE_T    Size;                       /* usable bytes at Buffer            */
-    SIZE_T    StaticSize;                 /* bytes in StaticBuffer             */
-    SIZE_T    ReservedForAllocatedSize;   /* (unused here)                     */
-    PVOID     ReservedForIMalloc;         /* (unused here)                     */
-} RTL_BUFFER, *PRTL_BUFFER;
-
-typedef struct _RTL_UNICODE_STRING_BUFFER {
-    UNICODE_STRING String;
-    RTL_BUFFER     ByteBuffer;
-} RTL_UNICODE_STRING_BUFFER, *PRTL_UNICODE_STRING_BUFFER;
 
 /* Process-heap primitives (the allocation discipline used across ExNtdll). */
 __declspec(dllimport) PVOID WINAPI GetProcessHeap(void);
@@ -88,7 +60,6 @@ static void ExBufferCopy(EX_PUCHAR dst, const unsigned char *src, SIZE_T n)
  *
  * If the buffer is already large enough nothing happens. If the static area is
  * still in use and is itself large enough, only the recorded Size grows.
-
  * Otherwise a fresh process-heap block of RequiredSize bytes is allocated; the
  * existing contents are copied across (unless NO_COPY is set); any previous
  * heap block (i.e. not the static area) is released; and the buffer is

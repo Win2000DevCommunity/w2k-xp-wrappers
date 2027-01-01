@@ -196,3 +196,4 @@ AddAuditAccessAceEx@28
 AddAccessAllowedObjectAce@28
 AddAccessDeniedObjectAce@28
 AddAuditAccessObjectAce@36
+RegEnumKeyW@16

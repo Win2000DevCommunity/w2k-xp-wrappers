@@ -249,17 +249,13 @@ static BOOL g_rootDomainSidKnown;
 static BYTE g_rootDomainSid[EXS_SID_MAXIMUM_BYTES];
 
 static EXS_CRITICAL_SECTION g_tableLock;
-static LONG volatile g_tableLockState;          /* 0 none, 1 initializing, 2 ready */
+static LONG volatile g_tableLockState;          /* ExOnceBegin */
 
 static void AcquireTableLock(void)
 {
-    if (InterlockedCompareExchange(&g_tableLockState, 0, 0) != 2) {
-        if (InterlockedCompareExchange(&g_tableLockState, 1, 0) == 0) {
-            InitializeCriticalSection(&g_tableLock);
-            InterlockedExchange(&g_tableLockState, 2);      /* publishes the lock */
-        } else {
-            while (InterlockedCompareExchange(&g_tableLockState, 0, 0) != 2) Sleep(0);
-        }
+    if (ExOnceBegin(&g_tableLockState)) {
+        InitializeCriticalSection(&g_tableLock);
+        ExOnceEnd(&g_tableLockState);
     }
     EnterCriticalSection(&g_tableLock);
 }

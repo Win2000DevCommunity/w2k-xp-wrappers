@@ -47,8 +47,13 @@ TOOLS=../tools
 # Freestanding, Pentium-baseline compile flags (see the note on -march=i586:
 # it keeps codegen within the original Pentium instruction set so the binaries
 # run on every Windows 2000-capable CPU).
+# -fno-strict-aliasing: code for Windows looks at one piece of memory through
+# several types -- a structure as an array of DWORDs, a system structure by its
+# offsets -- and Microsoft's compiler, which it is written for, allows that. This
+# one would otherwise take a field written in one way and read in the other for
+# two fields, and leave the write out.
 CFLAGS="--target=i686-windows-msvc -march=i586 -c -Os -ffreestanding \
-        -fno-stack-protector -fno-builtin -fms-extensions -Wall -I$INC"
+        -fno-stack-protector -fno-builtin -fno-strict-aliasing -fms-extensions -Wall -I$INC"
 
 # Optional diagnostic switches for a one-off test build, e.g.
 #     EXWRAPPER_DIAGNOSTIC_DEFINES="-DEXADVAPI_CRYPTO_TRACE" ./build.sh
@@ -76,13 +81,13 @@ exshell:ExShell:0x5C180000
 exshlwap:ExShlwap:0x5C1C0000
 exsetup:ExSetup:0x5C200000:setupapi.lib,wintrust.lib,crypt32.lib
 exmsvcrt:ExMsvcrt:0x5C240000:msvcrt.lib
-excomctl:ExComctl:0x5C280000
+excomctl:ExComctl:0x5C280000:exntdll.lib
 exwsock:ExWsock:0x5C2C0000:msvcrt.lib
 exuser:ExUser:0x5C300000:ntdll.lib
 exole:ExOle:0x5C340000
 exsvcauth:ExW2kSvc:0x5C380000
 exuxtheme:uxtheme:0x5C3C0000
-exrpcrt4:ExRpcrt4:0x5C440000
+exrpcrt4:ExRpcrt4:0x5C440000:ntdll.lib
 exmsi:ExMsi:0x5C400000:exrpcrt4.lib
 exdnsapi:ExDnsapi:0x5C480000
 exbcrypt:Bcrypt:0x5C4C0000
@@ -97,7 +102,7 @@ exhid:ExHid:0x5C740000
 exwbem:ExWbem:0x5C780000:oleaut32.lib
 exwinlogon:ExWinlogon:0x5C7C0000:exntdll.lib
 exconsrv:ExConsrv:0x5C800000:ntdll.lib,csrsrv.lib
-extrust:ExTrust:0x5C840000:wintrust.lib
+extrust:ExTrust:0x5C840000:wintrust.lib,crypt32.lib
 exwmicookr:wmicookr:0x5C880000:oleaut32.lib
 exncobjapi:ncobjapi:0x5C8C0000:ntdll.lib
 "
@@ -595,6 +600,67 @@ lld-link $LDDLL /base:0x3F000000 /dll /noimplib vclsdll.obj vclsdll.res kernel32
 clang $CFLAGS -DVERSIONEDCLASS_MIXED -DVERSIONEDCLASS_LAZY ../test/versionedclasstest.c -o vclslazy.obj
 lld-link $LDEXE vclslazy.obj vclsmix.res kernel32.lib user32.lib cc6test_comctl32.lib /out:vclslazy.exe
 PES="$PES cc6test.exe cc5test.exe"
+
+echo "== processendtest.exe + .dll (on-target test: a process ends although one of its threads held a lock) =="
+# PENDTEST.EXE starts itself; the copy ends while a thread of it holds the spin
+# lock its DLL takes in DLL_PROCESS_DETACH (include/excore.h's ExSpinLockAcquire,
+# ExCoreIsOnlyThread; test/processendtest.c). Both import ExCore.
+clang $CFLAGS ../test/processendtest.c -o processendtest.obj
+clang $CFLAGS -DPROCESSEND_DLL ../test/processendtest.c -o processendtest_dll.obj
+printf 'LIBRARY PENDTEST.DLL\nEXPORTS\nPendTake\nPendRelease\nPendMake\n' > processendtest_dll.def
+lld-link $LDEXE processendtest.obj excore.lib kernel32.lib /out:processendtest.exe
+lld-link $LDDLL /base:0x3F100000 /dll /noimplib processendtest_dll.obj excore.lib kernel32.lib /def:processendtest_dll.def /out:processendtest.dll
+PES="$PES processendtest.exe processendtest.dll"
+
+echo "== infregistertest.exe + .dll (on-target test of the modules an INF section registers, as Windows XP does it) =="
+# INFREGT.EXE writes an INF, puts copies of INFREGT.DLL beside it and has
+# setupapi register and unregister them, with a callback and without
+# (modules/exsetup/exsetup_registration.c; test/infregistertest.c).
+clang $CFLAGS ../test/infregistertest.c -o infregistertest.obj
+clang $CFLAGS -DINFREGISTER_DLL ../test/infregistertest.c -o infregistertest_dll.obj
+printf 'LIBRARY INFREGT.DLL\nEXPORTS\nDllRegisterServer=RegisterServer\nDllUnregisterServer=UnregisterServer\nDllInstall=Install\n' > infregistertest_dll.def
+lld-link $LDEXE infregistertest.obj kernel32.lib /out:infregistertest.exe
+lld-link $LDDLL /base:0x3F200000 /dll /noimplib infregistertest_dll.obj kernel32.lib /def:infregistertest_dll.def /out:infregistertest.dll
+PES="$PES infregistertest.exe infregistertest.dll"
+
+echo "== driverpolicytest.exe (on-target test of packages signed for the Windows a setup program was given) =="
+# DRVPOLCY.EXE makes a catalog for Windows XP with the installer's own code and
+# asks the policy for drivers about it (modules/extrust/extrust_driverpolicy.c,
+# extrust_catalogversion.c; test/driverpolicytest.c).
+clang $CFLAGS -I../modules/exsetupgui ../test/driverpolicytest.c -o driverpolicytest.obj
+clang $CFLAGS -DEXCAT_WINDOWS_VERSION='"2:5.1"' ../modules/exsetupgui/excatalog.c -o driverpolicytest_catalog.obj
+clang $CFLAGS ../modules/exsetupgui/exlocaltrust.c -o driverpolicytest_trust.obj
+lld-link $LDEXE driverpolicytest.obj driverpolicytest_catalog.obj driverpolicytest_trust.obj excrypto.lib excore.lib kernel32.lib advapi32.lib /out:driverpolicytest.exe
+PES="$PES driverpolicytest.exe"
+
+echo "== shellitemstest.exe (on-target test of shell32's functions 747, 748 and 750) =="
+# SHITEMST.EXE: the attributes of the items in a data object, and edit controls
+# that take only what may be in a name (modules/exshell/exshell_dataobject.c,
+# exshell_limitinput.c; test/shellitemstest.c).
+clang $CFLAGS ../test/shellitemstest.c -o shellitemstest.obj
+lld-link $LDEXE shellitemstest.obj kernel32.lib /out:shellitemstest.exe
+PES="$PES shellitemstest.exe"
+
+echo "== delegatefoldertest.exe + .dll (on-target test of shell extensions whose items stand in My Computer) =="
+# DELGFLD.EXE names the two folders of DELGFLD.DLL below ...\NameSpace\DelegateFolders
+# and asks My Computer, the desktop, My Network Places and the Control Panel about their
+# items (modules/exshell/exshell_delegatefolders.c; test/delegatefoldertest.c).
+clang $CFLAGS ../test/delegatefoldertest.c -o delegatefoldertest.obj
+clang $CFLAGS -DDELEGATEFOLDER_DLL ../test/delegatefoldertest.c -o delegatefoldertest_dll.obj
+printf 'LIBRARY DELGFLD.DLL\nEXPORTS\nDllGetClassObject=GetClassObject\nDllCanUnloadNow=CanUnloadNow\nGetReport\n' > delegatefoldertest_dll.def
+lld-link $LDEXE delegatefoldertest.obj kernel32.lib advapi32.lib /out:delegatefoldertest.exe
+lld-link $LDDLL /base:0x3F300000 /dll /noimplib delegatefoldertest_dll.obj kernel32.lib /def:delegatefoldertest_dll.def /out:delegatefoldertest.dll
+PES="$PES delegatefoldertest.exe delegatefoldertest.dll"
+
+echo "== imageliststest.exe (on-target test of image lists for both libraries of common controls) =="
+# IMGLTEST starts with Windows' own comctl32.dll and loads Common Controls 6.0
+# under the context of its resource 123: lists of the one in the functions and
+# controls of the other (modules/excomctl/excomctl_imagelists.h;
+# test/imageliststest.c).
+llvm-rc /I ../test /FO imageliststest.res ../test/imageliststest.rc
+clang $CFLAGS ../test/imageliststest.c -o imageliststest.obj
+lld-link $LDEXE imageliststest.obj imageliststest.res kernel32.lib user32.lib gdi32.lib cc6test_comctl32.lib /out:imageliststest.exe
+PES="$PES imageliststest.exe"
 
 echo "== knowndlltest.exe (on-target test of Windows XP's rule that a process's activation contexts come before the Known DLLs) =="
 # KDLLTEST plays the creating process with ExNtos.sys's device request itself
@@ -1233,7 +1299,7 @@ echo "== ExNtos.sys (ExWrapper's kernel-mode part: Windows XP's processor featur
 # (modules/exntdll/exntdll_iptext.c, EXNTOS_KERNEL_BUILD): one code for ntdll
 # and the kernel, as on Windows XP.
 EXNTOS_CFLAGS="--target=i686-windows-msvc -march=i586 -mno-mmx -mno-sse -c -Os -ffreestanding \
-               -fno-stack-protector -fno-builtin -fms-extensions -fasync-exceptions -Wall -I../modules/exntos -I../include"
+               -fno-stack-protector -fno-builtin -fno-strict-aliasing -fms-extensions -fasync-exceptions -Wall -I../modules/exntos -I../include"
 EXNTOS_PARTS="exntos exntos_procinfo exntos_imagename exntos_handleinfo exntos_numa exntos_fastcall exntos_cookie \
               exntos_debugfilter exntos_exports exntos_exporttable exntos_pushlock exntos_queuedlock exntos_xpkernel exntos_wmi \
               exntos_memevents exntos_rundown exntos_psaccess exntos_xprtl exntos_obhandles exntos_services \
@@ -1563,6 +1629,13 @@ clang $CFLAGS ../test/rpcunregistertest.c -o rpcunregistertest.obj
 lld-link $LDEXE rpcunregistertest.obj kernel32.lib /out:rpcunregistertest.exe
 PES="$PES rpcunregistertest.exe"
 
+# RPCCALLR.EXE (test/rpccallertest.c): Windows XP's RpcServerInqCallAttributesW
+# and A (ExRpcrt4) -- an RPC server asks who calls it, over ncalrpc, over
+# loopback TCP with and without authentication, and in its security callback.
+clang $CFLAGS ../test/rpccallertest.c -o rpccallertest.obj
+lld-link $LDEXE rpccallertest.obj kernel32.lib /out:rpccallertest.exe
+PES="$PES rpccallertest.exe"
+
 # LOGONEXT.EXE (test/logonuserextest.c): Windows XP's LogonUserExW / LogonUserExA
 # (ExAdvapi, through the augmented advapi32) -- run as LocalSystem by a
 # temporary service of its own (Windows 2000's LSA serves TCB holders only):
@@ -1572,12 +1645,12 @@ clang $CFLAGS ../test/logonuserextest.c -o logonuserextest.obj
 lld-link $LDEXE logonuserextest.obj kernel32.lib /out:logonuserextest.exe
 PES="$PES logonuserextest.exe"
 
-# KRNLVER.EXE (test/kernelversiontest.c): ExCompat's kernel image version
-# presentation (modules/excompat/exc_kernelimage.c) -- not presented, the
-# kernel image's version block is the file's own byte for byte; presented as
-# Windows XP SP3 (/given, after ExCompatCfg /set KRNLVER.EXE xpsp3 or through
-# ExSpoof), it carries 5.1.2600.5512 by every name of the file, while a copy
-# of the file and kernel32.dll keep their own. Links user32 so AppInit_DLLs
+# KRNLVER.EXE (test/kernelversiontest.c): the versions of ntoskrnl.exe and
+# kernel32.dll in a presented process (modules/excompat/exc_systemfiles.c) --
+# not presented, their version blocks are the files' own byte for byte;
+# presented as Windows XP SP3 (/given, after ExCompatCfg /set KRNLVER.EXE xpsp3
+# or through ExSpoof), they carry 5.1.2600.5512 by every name of the file, while
+# a copy of the file and another system file keep their own. Links user32 so AppInit_DLLs
 # loads ExCompat into it.
 clang $CFLAGS ../test/kernelversiontest.c -o kernelversiontest.obj
 lld-link $LDEXE kernelversiontest.obj kernel32.lib user32.lib version.lib advapi32.lib /out:kernelversiontest.exe

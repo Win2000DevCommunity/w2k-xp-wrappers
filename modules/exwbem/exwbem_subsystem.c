@@ -39,7 +39,6 @@ __declspec(dllimport) HANDLE  WINAPI CreateThread(PVOID security, SIZE_T stackBy
                                                   PDWORD threadId);
 __declspec(dllimport) BOOL    WINAPI CloseHandle(HANDLE handle);
 __declspec(dllimport) DWORD   WINAPI GetCurrentThreadId(void);
-__declspec(dllimport) PVOID   WINAPI InterlockedCompareExchange(PVOID volatile *destination, PVOID exchange, PVOID comparand);
 __declspec(dllimport) HRESULT WINAPI CoInitializeEx(PVOID reserved, DWORD apartment);
 __declspec(dllimport) void    WINAPI CoUninitialize(void);
 
@@ -89,7 +88,7 @@ static ULONG WINAPI SubsystemRelease(EVENT_SUBSYSTEM *self)
     SUBSYSTEM_FRONT *front = (SUBSYSTEM_FRONT *)self;
     LONG remaining = InterlockedDecrement(&front->References);
     if (remaining == 0) {
-        InterlockedCompareExchange((PVOID volatile *)&g_front, NULL, front);
+        InterlockedCompareExchange((LONG volatile *)&g_front, 0, (LONG)(LONG_PTR)front);
         front->Own->Methods->Release(front->Own);
         DeleteCriticalSection(front->Lock);
         ExwbemFree(front);

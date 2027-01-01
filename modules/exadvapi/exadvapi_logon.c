@@ -414,13 +414,9 @@ static struct {
 
 static void AcquireLogonLock(void)
 {
-    if (InterlockedCompareExchange(&g_logon.LockState, 0, 0) != 2) {
-        if (InterlockedCompareExchange(&g_logon.LockState, 1, 0) == 0) {
-            InitializeCriticalSection(g_logon.LockStorage);
-            InterlockedCompareExchange(&g_logon.LockState, 2, 1);   /* publishes the lock */
-        } else {
-            while (InterlockedCompareExchange(&g_logon.LockState, 0, 0) != 2) Sleep(0);
-        }
+    if (ExOnceBegin(&g_logon.LockState)) {
+        InitializeCriticalSection(g_logon.LockStorage);
+        ExOnceEnd(&g_logon.LockState);
     }
     EnterCriticalSection(g_logon.LockStorage);
 }

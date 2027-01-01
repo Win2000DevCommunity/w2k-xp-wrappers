@@ -2582,8 +2582,8 @@ configuration descriptor gives each function of the device a name and a second o
 - *Composite devices.* Windows 2000 makes one device for each interface; Windows XP puts the interfaces of one function together. Where a function has exactly the interfaces of a Windows 2000 device -- MTP is one -- its identifiers count; where it has more of them, the devices stay as they were. Still Windows 2000's: a device that joins interfaces with an association descriptor (class EF/02/01) is for Windows 2000 a device with one
   function, where Windows XP sees its parts.
 
-**Tested.** `test/usbmsdescriptorstest.c` (MSDESC.EXE) with seven devices that are programs outside the machine (`harness/usb_test_devices.py`, for QEMU's USB redirection): one with names and settings, one that refuses the question, one that is confused by it until it is reset, one with two functions, one whose function has both interfaces, one with wrong descriptors, one that never answers: 117 of 117 on Windows 2000, the identifiers in their order, the settings,
-the registry, the search for a driver by these identifiers, and every device alive afterwards. On the build host `exntos_usbmsdescriptors_hosttest.py`: the module between a model of the hub driver and devices made by chance, good ones and broken ones (4000 runs, 30 million checks; each of 35 faults put into the code on purpose is noticed).
+**Tested.** `test/usbmsdescriptorstest.c` (MSDESC.EXE) with seven devices that are programs outside the machine (`harness/usb_test_devices.py`, for QEMU's USB redirection): one with names and settings, one that refuses the question, one that is confused by it until it is reset, one with two functions, one whose function has both interfaces, one with wrong descriptors, one that never answers: 125 of 125 on Windows 2000, 117 of 117 on Windows XP SP3 (the rest is about what Windows 2000 alone has), the identifiers in their order, the settings,
+the registry, the search for a driver by these identifiers, and every device alive afterwards. With Windows Media Player 10 a player that QEMU plays is found by `USB\MS_COMP_MTP` in Microsoft's own wpdmtp.inf, installed without a question and read (B60). On the build host `exntos_usbmsdescriptors_hosttest.py`: the module between a model of the hub driver and devices made by chance, good ones and broken ones (4000 runs, 30 million checks; each of 35 faults put into the code on purpose is noticed).
 
 ## B. Needs a USER-MODE low-level foundation (dispatcher/loader hook or a subsystem)
 
@@ -4173,7 +4173,9 @@ of the system), the value `CSDVersion` (case ignored), a REG_DWORD of 4 bytes, a
 (KeyValueFullInformation, KeyValuePartialInformation, KeyValuePartialInformationAlign64; enumeration's
 KeyValuePartialInformation names the value through a Basic query), replaces the data with the presented
 `PEB.OSCSDVersion`. Every other key, value, class and program is answered by Windows 2000 unchanged; the registry
-itself is not written.
+itself is not written. (Since 2027-01-01 the same is done for `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion`:
+`CurrentVersion`, `CurrentBuildNumber`, `CSDVersion` and `ProductName`, texts of another length than Windows 2000's, so
+that the lengths a caller is told change with them. Windows Media Player 10's setup takes the build from there, B60.)
 
 **Validation.** KRNLVER.EXE (`test/kernelversiontest.c`) reads the record six ways (RegOpenKeyExA ANSI and wide,
 another case of the key name, RegEnumValueW, the explicit `ControlSetNNN` from `SYSTEM\Select\Current`): plain,
@@ -4204,9 +4206,11 @@ time only.
 * **crypt32's CryptSIPRetrieveSubjectGuidForCatalogFile** (`excrypt_sip.c`, crypt32 77AEE94F): the subject package a
   catalog member is hashed with -- the PE package for a PE image, the cabinet package for "MSCF", the flat package
   for anything else (and for a file of fewer than 4 bytes) --, by name or by handle, XP's errors.
-* **rpcrt4's RpcServerInqCallAttributesA** (`exrpcrt4.c`, rpcrt4 77EBBFA1): XP's wrapper of the W form -- Unicode
-  buffers for the principal names asked for, the lengths given back, the names converted --; the W form now answers
-  RPC_S_NO_CALL_ACTIVE and RPC_S_INVALID_BINDING as XP's does.
+* **rpcrt4's RpcServerInqCallAttributesA** (`exrpcrt4_callattributes.c`, rpcrt4 77EBBFA1): XP's wrapper of the W form --
+  Unicode buffers for the principal names asked for, the lengths given back, the names converted --; the W form answers
+  RPC_S_NO_CALL_ACTIVE and RPC_S_INVALID_BINDING as XP's does, and since 2027-01-01 everything else, too (77EB9860): the
+  names with their lengths and ERROR_MORE_DATA, level and service of local calls and of connections, the null session
+  (B60; `test/rpccallertest.c`).
 * **setupapi's SetupUninstallOEMInfW / A** (`exsetup_oeminf.c`, setupapi 7794BD59): XP's checks (flags,
   Reserved, a path), the INF found in the INF folder, kept while a device uses it (pAnyDeviceUsingInf: SetupDi's
   device list, each device's driver key) unless SUOI_FORCEDELETE, its catalog removed from the catalog database
@@ -4311,7 +4315,7 @@ Windows XP's rules (1275846 checks). `test/host/exsvcauth_sessions_hosttest.py`:
 the kernel's sessions, eight threads, with and without memory and rights (26799 checks). Office's repair: `OFFICE_INSTALL.md`,
 8a.
 
-### B34. Windows XP's SetupInstallFromInfSection flags: SPINST_COPYINF and Windows XP's SPINST_ALL -- DONE (ExSetup, 2026-12-23); the callback-aware DLL registration OPEN
+### B34. Windows XP's SetupInstallFromInfSection flags: SPINST_COPYINF and Windows XP's SPINST_ALL -- DONE (ExSetup, 2026-12-23); the modules a section registers, by Windows XP's rules and with its callback -- DONE (2027-01-01)
 **Symptom:** with A23 in place Kaspersky Anti-Virus 2019's installation went on until its driver installer
 (drvins32.dll, the MSI's DriverAction) came to the file system filter: "reg_inf(...klif.inf) failed.
 SetupInstallFromInfSection() failed with error 0x3ec" (ERROR_INVALID_FLAGS), the MSI's InstallExecute failed and the
@@ -4344,18 +4348,23 @@ converts the section name as Windows XP does (CaptureAndConvertAnsiArg, the syst
 reproduced: the setupapi.log lines of the CopyINF step (Windows XP's logging is internal to setupapi).
 SPINST_REGISTERCALLBACKAWARE alone changes nothing in Windows XP either and is taken out.
 
-**OPEN:** SPINST_REGISTERCALLBACKAWARE together with SPINST_REGSVR / SPINST_UNREGSVR asks for Windows XP's
-callback-aware DLL registration (pSetupProcessRegSvrSection: the caller's callback told of each RegisterDlls entry
-before and after -- SPFILENOTIFY_STARTREGISTRATION / ENDREGISTRATION -- and its answer obeyed, with Windows XP's
-registration process and its time-outs). It is not ported; such a call gets Windows 2000's answer,
-ERROR_INVALID_FLAGS. No program met so far passes it.
+**The modules a section registers** (since 2027-01-01, `modules/exsetup/exsetup_registration.c`). Windows 2000's routines
+(778C2217, 778C1D5A) stop at the first module that cannot be registered or unregistered, and the whole section fails;
+Windows XP's (pSetupInstallRegisterUnregisterDlls 7797DB2D, pSetupProcessRegSvrSection 7797D051) log it and go on, and
+with SPINST_REGISTERCALLBACKAWARE they tell the caller's callback of each entry before and after
+(SPFILENOTIFY_STARTREGISTRATION / ENDREGISTRATION) and obey its answer. Packages for Windows XP count on the first:
+Windows Media Player 10's unregisters ten codecs, of which a system has some or none (B60). setupapi uses
+`_beginthreadex` for nothing else than the thread that registers a module; ExSetup takes this one import, in memory, does
+the entry's work by Windows XP's rules, and gives setupapi a thread that ends with the answer Windows XP goes on with. So
+every way into setupapi has them, the installation of a device too. Windows XP's look at a module's signature before it
+is registered is left out; by its default it registers it whatever the signature says. `test/infregistertest.c`: 21 of 21
+on Windows 2000 and on Windows XP SP3.
 
 **Validation.** KAVUTEST's new checks (test/kavusertest.c): an INF in the temporary folder whose DefaultInstall
 section adds a registry value and names a second INF in a CopyINF directive, installed with 0x3FF -- TRUE, the value
 written, the second INF copied into the INF folder (SetupCopyOEMInfW with SP_COPY_NOOVERWRITE then answers
 ERROR_FILE_EXISTS with its oem<N>.inf, removed again) --, the A form the same, ERROR_INVALID_FLAGS for 0x400 and
-for SPINST_SINGLESECTION with the registry, SPINST_REGISTERCALLBACKAWARE with the registry alone accepted; (INFO)
-with SPINST_REGSVR.
+for SPINST_SINGLESECTION with the registry, SPINST_REGISTERCALLBACKAWARE with the registry alone accepted.
 
 ### B35. Windows XP's 32-bpp alpha icons and cursors: CreateIconIndirect -- DONE (ExUser, 2026-12-24)
 **Symptom:** Adobe Photoshop CS4 ran, but every tool cursor over the canvas was a black square with the tool's
@@ -5693,6 +5702,7 @@ a library and a driver of its own, and setups of its own. Its list of what Windo
 | WudfPf.sys, WudfRd.sys, WUDFHost.exe, WudfSvc.dll, WUDFx.dll | changed, so that they load wk.sys and wudfw2k.dll | Microsoft's, with Microsoft's signature |
 | Windows XP as the answer to "which Windows is this?" | for every file that loads wudfw2k.dll | for the framework's own files, by name and product |
 | event tracing (WPP) | functions that do nothing | Windows XP's (B5, A24) |
+| numbers with limits (`[range]`) in the descriptions of remote calls | rewritten in the program's memory as numbers without limits | nothing to do: Windows 2000 SP4's rpcrt4 knows the type and refuses what is outside the limits, as Windows XP's does (NdrRangeUnmarshall, in the tables of both) |
 | Local Service for the driver hosts (LogonUserExW) | a token of the system | the real account with its profile (B25, B30) |
 | "LS" and "NS" in descriptors' texts | replaced before Windows 2000's function sees them | Windows XP's text, both ways (`exadvapi_sddl.c`) |
 | SetServiceStatus with Windows XP's controls | the new controls taken out | accepted, and the events delivered (B15) |
@@ -5722,6 +5732,83 @@ No file and no code of Microsoft's is changed.
 **Tested.** On the build host `exwmiprv_filterproxy_hosttest.py`: the module between models of Microsoft's proxy, with its locks as they are, and of the event system; up to four threads send events while listeners come and go, a process ends, and the event system builds itself anew. The model of Windows 2000 alone hangs in one of the first rounds, in both cases; with the module nobody waits, and everybody gets each event he asked for once. (The test found the wrong count by hanging itself.) `exwbem_keptevents_hosttest.py`: three providers give events to three filters while two threads change classes; the model of Windows 2000 alone loses hundreds, with the module none is lost and none overtakes another of its provider's; `exwbem_eventsystem_hosttest.py` has the same in the whole event system, with who may get what. On Windows 2000 XPWMIC.EXE `/changes`
 and `/decoupled changing`: events stream while classes come and go and the providers' process is ended fifteen times.
 
+### B58. An open folder window kept the processor busy for ever on a machine with Office 2010: Windows 2000's image lists were no image lists to Common Controls 6.0 -- FIXED: one list is good for both libraries, as on Windows XP (ExComctl.dll, `excomctl_list*.c`), 2027-01-01
+
+**What happened.** With SharePoint Workspace (Groove) Office 2010 puts a toolbar, "Folder Sync", into Explorer's windows. Its library GROOVEEX.DLL has a manifest and so gets Common Controls 6.0, in a program whose own lists come from Windows 2000's comctl32.dll. It asks for the toolbar's image list, adds its picture, and looks where the picture went. Explorer's list is one of 5.81's: to 6.0 it was none, adding failed, the library tried again, and this never ended. One processor was busy as long as a folder window was open. Nothing grew and nothing crashed. The RAM dump showed the thread in the loop, and REA showed the loop's condition.
+
+**What Windows XP does** (comctl32.dll 5.82 and 6.0, read with their symbols). An HIMAGELIST is the address of an object's IImageList interface, with the mark 'HIML' four bytes in front of it. Every ImageList_ function of both libraries checks the mark (`HIMAGELIST_QueryInterface`) and has the object do the work, so a list of one library is good in the other, and in its controls.
+
+**Windows 2000's list** is a structure of 0x5F8 bytes that begins with 'HIML', made in one place with LocalAlloc; 5.81's functions and controls read its fields, and 5.81 knows nothing of interfaces. (Both versions in use, 5.81.3502.6601 and 5.81.4916.400, have the same one.)
+
+**Both shapes in one place.** The first field of Windows XP's object is the address of its functions; the first field of Windows 2000's structure is 'HIML', the number 0x4C4D4948 -- an ordinary address in the middle of a program's memory. ExComctl puts IImageList's functions there, and 32 bytes with Windows XP's mark and a count of references in front of every list 5.81 makes (it gets the memory for its lists from ExComctl, by two of its imports, in memory). The handle a program has stays what it was, 5.81 uses its structure as ever, and 6.0 finds an object. What 5.81 has no code for -- pictures drawn scaled, grey or partly transparent, a mix with a list of 6.0's -- is done by 6.0 on a copy of the one image. None of it begins before both libraries are in the program; no library is changed.
+
+**Who brings them together.** ExKernel starts ExComctl when the second of the two has been loaded (`exkernel_moduleparts.c`); ExComctl finds them with `LdrEnumerateLoadedModules`, Windows XP's walk over a program's modules under the loader lock, which Windows 2000 lacked and ExNtdll has now (`exntdll_loadedmodules.c`).
+
+**Found on the way.** The first version lost some of its writes: the compiler took a field written as an `UINT` and read as a `DWORD` for two things. Microsoft's compiler does not, and code for Windows counts on it; every module, program and driver is now built with `-fno-strict-aliasing` (`build/build.sh`).
+
+**Tested.** `test/imageliststest.c` (IMGLTEST.EXE): counting, changing, drawing in every style, states and sizes, copies, mixes, the interface, streams, dragging, eight of 6.0's controls with a list of 5.81's, the shell's own icons, several threads. Windows 2000: 305 of 305; Windows XP SP3: 195 of 195 (its 6.0 does not draw 5.82's lists, which nobody misses there; the test judges those checks on Windows 2000 alone). Office 2010's toolbar in Explorer shows its picture, and the processor is idle.
+
+**Open.** The other direction: a list made by 6.0 and given to 5.81's functions or controls. Windows XP's 5.82 takes it, Windows 2000's 5.81 does not. No program is known that needs it.
+
+### B59. A program could stay in the Task Manager for ever after it was closed: a lock of ExWrapper's whose holder had been ended -- FIXED (ExCore's spin lock), 2027-01-01
+
+ExitProcess ends every other thread of the program where it stands, and the last one goes on into the DLLs' DLL_PROCESS_DETACH. When one of the others held a lock just then, and a DLL wants the same lock there, it waits for somebody who is gone: the window has closed, the process stays, and with it whatever it had open. Windows' critical sections know this (RtlpWaitForCriticalSection does not wait when the loader shuts down); `ExSpinLockAcquire` did not. It looks now, every sixteenth round, whether the thread is the only one that is left (`ExCoreIsOnlyThread`, NtQueryInformationThread's ThreadAmILastThread) and goes on without the lock. Sixteen more places had a loop of their own in which a thread waited for another one's few instructions: the record of modules with an activation context, which every loading and freeing of a DLL looks at, the tables several modules make on first use, and the network's name provider, which waited for calls on their way when WSACleanup was called in a DLL's DLL_PROCESS_DETACH. They all wait through excore.h now (`ExSpinWait`, `ExOnceBegin`), by the same rules; so none of them keeps the processor from a thread of lower priority it waits for, either. `test/processendtest.c` (PENDTEST.EXE): a thread holds a lock and another one is making something while the program ends, twenty times; each time the process is gone with its exit code. Before, the first one stayed.
+
+### B60. Windows Media Player 10 and portable media players (MTP): a setup for Windows XP only, and each of its steps needed something Windows 2000 does not have -- DONE: Microsoft's setup, player and drivers as they are (ExCompat, ExNtdll, ExTrust, ExSetup, ExRpcrt4, ExShell, the installer), 2027-01-01
+
+**What it is about.** A media player or a telephone that speaks the Media Transfer Protocol (MTP) is driven on Windows XP by Microsoft's first User-Mode Driver Framework, 1.0 (wdfmgr.exe, uWDF.exe), with the drivers wpdusb.sys and WpdMtpDr.dll. They came with Windows Media Player 10. The folder `mtp` of the project UMDF-W2K has these files run on Windows 2000, with an INF for one model and a setup of its own. Here **Microsoft's MP10Setup.exe, the one for Windows XP, is started with "Run as newer NT"**, and the rest is as on Windows XP: its ten packages are installed, the player runs, a player or telephone that is plugged in gets its driver without a question, and its files can be read. No file of Microsoft's is changed.
+
+**What stood in the way**, in the order the setup meets it, each found by reading the code on both systems:
+1. *"Only on a computer running Windows XP."* The package (an IExpress one) does not ask GetVersionEx, it looks at the version of kernel32.dll. A program that was given Windows XP now finds Windows XP's version in this file, too, not only in ntoskrnl.exe (`exc_systemfiles.c`).
+2. *Only the skins were installed, and setup said it had succeeded.* setup_wm.exe takes the version from GetVersionEx and the build from the registry (`Windows NT\CurrentVersion`): 5.1 with 2195 was an unknown Windows. Four values there now read as the program's Windows has them (`exc_registryversion.c`).
+3. *The packages' installer did not load*: msoobci.dll imports RtlNtPathNameToDosPathName and RtlpEnsureBufferSize from ntdll. Windows XP's code (`exntdll_ntpath.c`, `exntdll_strbuf.c`).
+4. *0x800B0003 for every package, or a question about a missing signature.* They are signed for Windows XP alone, and Windows 2000's policy for drivers says so as if nobody had signed them. A program that sees Windows XP has them judged for Windows XP; the signature, its chain and every file's hash are checked as before (`extrust_driverpolicy.c`).
+5. *"Files that are required for Windows to run properly have been replaced by unrecognized versions."* Windows File Protection lives in winlogon, which sees Windows 2000. The version a setup program saw is kept with the catalog it installs, and the policy asks for that version, too, when others ask later (`extrust_catalogversion.c`).
+6. *0x8007007E in the first package.* It unregisters ten codecs of earlier versions, and Windows 2000 gives the whole section up at the first that is not there. Windows XP's rules for the modules a section registers (`exsetup_registration.c`; B34).
+7. *"No device has been detected."* The framework's manager asks RPC who calls it, and opens a device for nobody else than the user it is told. RpcServerInqCallAttributesW had no name for a local caller and did not say how long it is; it answers as Windows XP's now (`exrpcrt4_callattributes.c`).
+8. *A grey player with black squares where a picture is transparent.* The player's library wmp.dll asks for the version in whichever program shows it. The module entry names the player's product, 10.0.0 (`ExCompatCfg /preset wmp10`, set by the installer).
+The player's folder for devices, audiodev.dll, needed shell32's SHGetAttributesFromDataObject (750; `exshell_dataobject.c`); SHLimitInputEdit and SHLimitInputCombo (747, 748; `exshell_limitinput.c`) are what Windows Media Player 11's asks for besides.
+
+**UMDF-W2K's list for media players, item by item.**
+
+| What was missing | UMDF-W2K | ExWrapper |
+|---|---|---|
+| a device without a class has no driver | an INF with the numbers of one model | the device says "MTP" itself (A36), and Microsoft's wpdmtp.inf has it |
+| the class of portable devices | made in that INF | Microsoft's own package (WPD10.inf) |
+| the paths of the framework's host and driver in the registry | written by hand in another type | as Microsoft's INF writes them |
+| the COM classes of the drivers were not registered | registered by the library inside the host | registered by Microsoft's setup |
+| `_snscanf` in msvcrt.dll | put into the library's memory in one process | exported by msvcrt.dll for every program, with Windows XP's code |
+| the identity of the framework's caller | the question answered by the library in front | RPC's own answer, for every server |
+| the player | not installed | installed by its own setup |
+
+**Tested.** `test/infregistertest.c` (INFREGT.EXE) 21 of 21 and `test/shellitemstest.c` (SHITEMST.EXE) 20 of 20 on Windows 2000 and on Windows XP SP3; `test/rpccallertest.c` (RPCCALLR.EXE: local calls, the security callback, TCP with and without authentication, both forms, wrong requests) 31 of 31 on both; `test/driverpolicytest.c` (DRVPOLCY.EXE: a catalog for Windows XP asked about by a plain program, by one that was given Windows XP, and after it was installed and removed) 14 of 14; `test/kernelversiontest.c` 57 of 57 in both roles. The player with a device that QEMU
+plays (usb-mtp): the same list on its Sync page as on Windows XP SP3 with the same setup, and every file of the device read through the framework, the largest 300,000 bytes, each with the right checksum.
+
+In My Computer the device stands, too, opens like a folder and takes and gives files: B61.
+
+**Open.** Windows XP asks what to do with a device that has been plugged in ("AutoPlay", a part of its shell); Windows 2000 does not.
+
+### B61. Shell extensions whose items stand among those of My Computer: Windows XP's delegate folders -- DONE (ExShell, ExUser), 2027-01-01
+**What it is about.** Windows XP shows a portable media player in My Computer. The player is not a folder that somebody entered in the registry, as the Control Panel is, but one item of a folder that puts *its* items among those of another: a class named one level deeper, under `Explorer\MyComputer\NameSpace\DelegateFolders` (Windows Media Player 10's audiodev.dll; scanners and cameras are shown so, too). The desktop, My Network Places and the Control Panel can have such folders as well. Windows 2000's shell does not know the key: the player showed the device, My Computer did not.
+
+**How Windows XP does it** (shell32 6.0.2900.5512, read with its symbols, class CRegFolder; its notices found by stopping it while a player was plugged in), and what ExWrapper does on Windows 2000:
+
+| | Windows XP | here |
+|---|---|---|
+| who answers | one class stands for all four folders; each of its methods looks first whether the item is a delegate's | the same class with the same methods; they are put into its table in the process's memory, shell32.dll is not changed (`exshell_delegatefolders.c`) |
+| an item | DELEGATEITEMID: the outer folder's mark, the delegate's part, a signature, the delegate's class; made by an allocator the delegate is given | the same, byte for byte |
+| the order | the registry's items, the delegates', the folder's own (the drives); compared by the delegate, or by class | the same |
+| names, attributes, menus, icons, data objects, columns, a new name, opening | the delegate's answer; several items together are its matter when they all are its own | the same. "Total Size" is the size of a file in Windows 2000 and a volume's capacity in Windows XP: a delegate's item is asked for both |
+| how long a delegate lives | one that may be used from every thread (IPersistFreeThreadedObject) is kept with the outer folder; any other is made, asked and let go | the same; the kept ones are found by what they are for |
+| a device comes or goes | the service "Shell Hardware Detection" tells the shell, which has My Computer shown anew 5 seconds later, for every device class under `Explorer\AutoplayHandlers\DeviceClasses` | in the shell's process a thread with a hidden window asks Plug and Play for the same notices, waits as long and says the same (`exshell_devicewatch.c`) |
+| the device's icon | shell32.dll's number 299 | Windows 2000's shell32.dll has no icon with the number. When it has none, user32 looks for the same number in ExShell.dll, which has a picture of ExWrapper's own (`exuser_shellicons.c`, `exshell.rc`, drawn by `tools/draw_shell_icons.py`) |
+
+**Two faults of the first version, found by comparing it with Windows XP step by step.** *It kept every delegate.* audiodev.dll closes the device when its last object is gone, so the device stayed open for as long as the window lived; when it was pulled out, its driver tried three times to reach it, each time Windows 2000's USB stack took three seconds to say that it was gone, and Plug and Play told nobody else before. Now the calls are Windows XP's: opened, asked and closed again within the enumeration, and the notices come at once. *It found a kept delegate by the address of the folder that had asked.* shell32 itself lets go of My Network Places last, where no one sees it, and the next Control Panel was at the same address: it got items with the other folder's mark.
+
+**Indirect texts.** A folder's comment in the registry can be "@file,-number" since Windows XP; the column showed it as it is. It is looked up now (SHLoadIndirectString), for every item of these four folders.
+
+**Tested.** `test/delegatefoldertest.c` (DELGFLD.EXE and DELGFLD.DLL, two small folders of the test's own) 34 of 34 on Windows 2000 and on Windows XP SP3; the icons in `test/alphaicontest.c`. With the player that QEMU plays and Windows Media Player 10: shown with its picture, type and size as on Windows XP, opened, its folders listed; files copied in both directions are the same byte for byte; a type it does not play is refused with Microsoft's message; gone from the open window after it was pulled out and back after it was plugged in.
+
 ## C. Implementable, but data- or UI-heavy (scheduled after the pure functions)
 
 Not blocked on a missing primitive, just larger:
@@ -5742,8 +5829,8 @@ On review these need no new foundation and will be implemented with the easy set
 2026-12-15 Windows XP's exact services -- the handle's PROCESS_SUSPEND_RESUME, the ending-process
 refusal, every thread's own result ignored -- forwarded by the augmented ntdll for Chrome 49's
 crash handler: `exntdll_suspendprocess.c`),
-LdrAddRefDll (LoadLibrary refcount), LdrEnumerateLoadedModules / LdrGetDllHandleEx
-(walk the PEB loader data), LdrFindResourceEx_U (resource directory walk),
+LdrAddRefDll (LoadLibrary refcount), LdrEnumerateLoadedModules (since 2027-01-01 Windows XP's,
+`exntdll_loadedmodules.c`) / LdrGetDllHandleEx (walk the PEB loader data), LdrFindResourceEx_U (resource directory walk),
 RtlComputeCrc32 (pure algorithm), RtlCaptureContext / RtlCaptureStackBackTrace
 (a short assembly stub).
 
@@ -6628,8 +6715,9 @@ providers of its own registered, one enabled in a trace session of its own (flag
 answer checked at each step -- Windows XP SP3: 25 of 25 (the session's logger id 2; XP's kernel keeps a GUID's
 entry listed for a while after its last registration is gone, which the test reports rather than judges).
 
-**The kernel image's version, as the presented Windows reports it** (`modules/excompat/exc_kernelimage.c`,
-ExCompat.dll). ExCompat and ExSpoof present an installer with Windows XP SP3 through its PEB, which GetVersion,
+**The kernel image's version, as the presented Windows reports it** (`modules/excompat/exc_systemfiles.c`,
+ExCompat.dll; since 2027-01-01 the same for kernel32.dll, by which IExpress packages such as Windows Media Player 10's tell the
+Windows they run on, B60). ExCompat and ExSpoof present an installer with Windows XP SP3 through its PEB, which GetVersion,
 GetVersionEx, RtlGetVersion and VerifyVersionInfo answer from; update.exe asks a second way, by the version resource
 of the kernel image. update.exe 6.2.29.0, the XPS pack's, reads it itself (its MyGetFileVersionInfo: CreateFileA,
 CreateFileMappingA, MapViewOfFileEx, FindResourceA on the view's base with the low bit set, LoadResource, then
@@ -6994,12 +7082,10 @@ and comparatively validated" rule holds.
 - **`advapi32` SaferiIsExecutableFileType** — delegates to a policy-list lookup
   (`FUN_77df98ec`) that consults the Software Restriction Policy executable-type
   list; policy-engine-coupled (see B6).
-- **`ntdll` RtlGetLengthWithoutLastFullDosOrNtPathElement /
-  RtlNtPathNameToDosPathName / RtlAppendPathElement** — all sit on a shared path
-  classifier (`FUN_7c920877` → `FUN_7c9149c4`) plus version-specific NT/DOS
-  namespace prefix strings held in ntdll's .data; the chain is three helpers deep
-  and the prefix data is build-specific, so a standalone reproduction cannot be
-  comparatively pinned. Deferred.
+- **`ntdll` RtlNtPathNameToDosPathName and RtlpEnsureBufferSize** -- DONE (2027-01-01, `exntdll_ntpath.c`,
+  `exntdll_strbuf.c`; Windows XP SP3's 7c9243fc, read with its symbols; B60). RtlGetLengthWithoutLastFullDosOrNtPathElement
+  and RtlAppendPathElement sit on the same path classifier (`FUN_7c920877` -> `FUN_7c9149c4`) and are still deferred; no
+  program is known that asks for them.
 - **`ntdll` RtlComputePrivatizedDllName_U** — DONE (shipped in
   `exntdll_privdll.c`; validated W2K == XP). Initially deferred as "path-
   dependent output, not pinnable", but the output IS pinnable: the comparative

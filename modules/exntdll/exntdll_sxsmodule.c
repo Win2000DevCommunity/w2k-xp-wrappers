@@ -165,21 +165,8 @@ static ULONG                             g_recordCount;
 static ULONG                             g_recordCapacity;
 static EXNT_PFN_MANIFEST_PROBER volatile g_manifestProber;
 
-static void AcquireRecordLock(void)
-{
-    while (InterlockedCompareExchange(&g_recordLock, 1, 0) != 0) {
-        /* yield the processor: Sleep(0) through ntdll's NtYieldExecution */
-        static NTSTATUS (WINAPI *yieldExecution)(void);
-        if (yieldExecution == NULL)
-            yieldExecution = (NTSTATUS (WINAPI *)(void))ExCoreGetNtRoutine("NtYieldExecution");
-        if (yieldExecution != NULL) yieldExecution();
-    }
-}
-
-static void ReleaseRecordLock(void)
-{
-    InterlockedCompareExchange(&g_recordLock, 0, 1);
-}
+static void AcquireRecordLock(void) { ExSpinLockAcquire(&g_recordLock); }      /* excore.h: also at the end of a process */
+static void ReleaseRecordLock(void) { ExSpinLockRelease(&g_recordLock); }
 
 /*---------------------------------------------------------------------------
   The loaded modules.
