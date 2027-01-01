@@ -130,11 +130,12 @@ static const char *const kServiceNames[SERVICE_COUNT] = {
     "NtOpenThread",
     "NtOpenThreadToken",
     "NtFilterToken",
+    "NtPlugPlayControl",
 };
 
 /* The bytes of arguments each of exntos_xpservices.c's services takes, as
    the kernel's table must say (EXN_XP_SERVICE order). */
-static const UCHAR kXpServiceArgumentBytes[EXN_XP_SERVICE_COUNT] = { 12, 12, 8, 20, 16, 8, 8, 16, 16, 24 };
+static const UCHAR kXpServiceArgumentBytes[EXN_XP_SERVICE_COUNT] = { 12, 12, 8, 20, 16, 8, 8, 16, 16, 24, 12 };
 
 #define SERVICE_UNKNOWN                      EXN_SERVICE_NUMBER_UNKNOWN
 static ULONG         g_serviceNumber[SERVICE_COUNT];    /* SERVICE_UNKNOWN until learned */

@@ -424,16 +424,6 @@ typedef struct _EXS_INF_SIGNER_INFO_A {
     CHAR  DigitalSignerVersion[EXS_MAX_PATH];
 } EXS_INF_SIGNER_INFO_A;
 
-/* SP_ALTPLATFORM_INFO (setupapi.h, version 1). */
-typedef struct _EXS_ALTPLATFORM_INFO {
-    DWORD cbSize;
-    DWORD Platform;
-    DWORD MajorVersion;
-    DWORD MinorVersion;
-    WORD  ProcessorArchitecture;
-    WORD  Reserved;
-} EXS_ALTPLATFORM_INFO;
-
 /* SP_ORIGINAL_FILE_INFO_W (setupapi.h). */
 typedef struct _EXS_ORIGINAL_FILE_INFO {
     DWORD cbSize;
@@ -506,7 +496,6 @@ __declspec(dllimport) HANDLE WINAPI CreateFileW(PCWSTR fileName, DWORD access, D
 __declspec(dllimport) BOOL   WINAPI CloseHandle(HANDLE object);
 __declspec(dllimport) PWSTR  WINAPI CharLowerW(PWSTR text);
 __declspec(dllimport) PWSTR  WINAPI CharNextW(PCWSTR text);
-__declspec(dllimport) PWSTR  WINAPI lstrcpyW(PWSTR destination, PCWSTR source);
 
 /* An SP_INF_INFORMATION for `infSpec` (a name to search for, or an open
    INF's handle), in setupapi's own allocation (MyFree); NULL with the last

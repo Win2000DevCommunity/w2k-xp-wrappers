@@ -2535,6 +2535,38 @@ front of a model of the service's queue that loses the answer when its own threa
 right one all the same (64264); and `test/host/exwbem_selfevents_hosttest.py`, WMI's events about itself given by six threads at
 once, some of which turn out not to have happened: the others come once, and in their order (32828).
 
+### A35. Microsoft's driver frameworks, the kernel's part: UMDF, KMDF and WinUSB as Microsoft made them for Windows XP -- DONE in KERNEL MODE (ExNtos.sys, 2027-01-01); the programs' part is B56
+
+Microsoft's User-Mode Driver Framework 1.9 (WudfPf.sys, WudfRd.sys), its Kernel-Mode Driver Framework 1.9 (Wdf01000.sys, WdfLdr.sys) and WinUSB (winusb.sys) are the basis of many drivers made since 2006. They are made for Windows XP and later.
+Their files stay as Microsoft signed them; what follows is what Windows XP's kernel has for them and Windows 2000's has not.
+
+**1. "Is this Windows new enough?" (`exntos_xpversion.c`).** Windows XP's kernel exports RtlVerifyVersionInfo and VerSetConditionMask to drivers; Windows 2000 has both in ntdll only. WudfPf.sys starts on 5.1 with Service Pack 2 up to 5.x and nowhere else, and both of the framework's
+drivers choose by the version how they work (from 6.0 on a driver host has a service account of its own, before that it is Local Service). The rules are the ones ExVersion has for programs, written once (`modules/exversion/exversion_verify.c`). A driver that imports
+the routine by name cannot run on a plain Windows 2000 at all, so it is asking which Windows XP this is, and it stands on Windows XP's kernel interface: it is told Windows XP SP3 (`ExnBindXpVersionCheck`, bound when such a driver is loaded). A driver that looks the routine up at run time --
+the Kernel-Mode Driver Framework -- has a path for Windows 2000 and is told the truth, like every driver that asks RtlGetVersion.
+
+**2. The accounts Local Service and Network Service in SeExports (`exntos_seexports.c`).** Drivers make their security descriptors from the kernel's table of well-known SIDs. Windows XP's has five members more at its end; in Windows 2000 another variable of the kernel follows there, and a driver built for Windows XP
+took it for a SID. The framework lets its driver hosts, which are Local Service, at its devices with a descriptor made of this member. The kernel's variable now leads to a copy of its table with the five members.
+
+**3. USB transfers of any length (`exntos_usbtransfer.c`, whose header has the details).** A driver describes each USB pipe with a field MaximumTransferSize. For Windows 2000 it is a limit, one page if the driver says nothing, and a longer transfer is refused. Windows XP does not look at it any more and cuts a long transfer into
+pieces of 64 KB. Drivers made since send what they like: the Kernel-Mode Driver Framework, WinUSB and every USB driver made with the User-Mode Driver Framework. On Windows 2000 each first transfer of more than 4096 bytes failed.
+- *Lifting the limit is not enough.* The first version did that, and a transfer of 4 MB stopped Windows with a blue screen on an OHCI controller (VirtualBox's USB 1.1 controller is one): openhci.sys makes its transfer descriptors 64 at a time, whatever the limit
+  says, and takes the next from an empty list. uhcd.sys counts a transfer's packets in 16 bits. 64 KB is what Windows 2000's own disk driver asks for, and what both are good at.
+- *So it is done as Windows XP does it*, in front of Windows 2000's drivers: bulk and interrupt pipes are opened with 64 KB (the "open endpoint" request of usbd.sys), and a longer transfer, which passes through usbhub.sys, goes to the controller's driver in pieces, one after the other, with the caller's own request and partial MDLs.
+  A short packet ends it, an error ends it, transfers of a pipe keep their order, waiting ones can be cancelled, and "abort pipe" ends them all. In memory only the address of IofCallDriver in the two drivers' import tables is another.
+- A USB 2.0 controller is not concerned: usbport.sys, which Service Pack 4 took from Windows XP, has Windows XP's rule.
+
+**4. A device whose driver has failed can be started again (`exntos_devicerestart.c`).** When a user-mode driver crashes, the framework reports its device as failed, and its service starts the device again, up to five times, with CM_Setup_DevNode: that makes the crash harmless. Windows XP gives a failed device problem code 43, which the Plug and Play service clears before it asks for
+the start. Windows 2000 gives it only the mark DN_PRIVATE_PROBLEM; its service does not know the mark, and the kernel passes over the device: the call succeeded and nothing happened until the next restart of Windows. Now the mark is cleared, with Windows 2000's own control for it, before such a device is started.
+What is left of the difference: while the device is out of use its status is Windows 2000's, because Windows 2000's Device Manager has a text for it and none for code 43; the framework's service waits up to three seconds for a problem code, and on Windows 2000 it waits all of them.
+
+**Tested**, with Microsoft's own unmodified packages, on Windows 2000 and on Windows XP SP3 with the same programs and the same answers (the packages, the samples of the driver kit and the USB board -- OSR's USB-FX2 learning board, played by a program behind QEMU's USB redirection -- are not in this repository):
+- *The FX2 sample* (user-mode driver over WinUSB over the Kernel-Mode Driver Framework): installed by Windows 2000's own "Found New Hardware" wizard from its INF, 38 of 38 checks on UHCI and on OHCI, transfers from 1 to 1,100,001 bytes, several at once, interrupts, cancelling; 30 of 30 with single USB requests of up to
+  2 MB; the board unplugged twenty times in the middle of transfers. (Only the number of the error differs then: 23 or 995 on Windows 2000, 31 on Windows XP.)
+- *The echo sample*: writes and reads of 1 to 40,000 bytes, 200 round trips; its driver host ended by force three times: the device comes back each time.
+- *In this repository*: `test/devicerestarttest.c` (DEVREST.EXE, with a driver whose device fails on request: 34 of 34); in XPKTEST.EXE's second driver `version-check-*` and `se-exports-*`; on the build host `exntos_usbtransfer_hosttest.py`, which plays the I/O manager, the hub's driver, the controller, the device and a second
+  processor: 40,000 runs by chance with 4.3 million transfers, 182 million checks; each of 25 faults put into the code on purpose is noticed, but for two that change nothing that can be seen.
+
 ## B. Needs a USER-MODE low-level foundation (dispatcher/loader hook or a subsystem)
 
 Buildable without a kernel driver, but each needs a non-trivial piece of
@@ -5616,6 +5648,43 @@ compares what it finds with the loader and MmGetSystemRoutineAddress (`exporttab
 the first installation before its restart; uninstall. On the build host `exntos_exporttable_hosttest.py` (31356 checks): modules made by chance, a loader that looks after every single store, a reader as strict as VirtualBox's, Windows 2000's way of freeing sections, and 39 kernels, HALs and libraries of
 Windows 2000 (SP4, Rollup 1 and later ones).
 **Not tested**: drag and drop, and a real VirtualBox (the lab machine is QEMU). VirtualBox's own programs of that version need a processor with SSE2: their setup ends with "has generated errors" on a Pentium III, with ExWrapper and without.
+
+### B56. Drivers made with Microsoft's driver frameworks could not be installed: UMDF, KMDF, WinUSB and their co-installers -- DONE: as Microsoft made them for Windows XP (ExAdvapi, ExSetup, ExCompat, ExVersion, the installer; the kernel's part is A35), 2027-01-01
+
+**What it is about.** A driver made with the User-Mode Driver Framework is a DLL in a process of its own, WUDFHost.exe, which runs as Local Service; a service, WudfSvc, looks after these processes. Phones and media players, scanners, sensors, card readers and many USB devices have such drivers, many more have one over WinUSB.
+Each brings Microsoft's co-installer, which installs the framework when it is not there yet. The project UMDF-W2K (https://github.com/Win2000DevCommunity/UMDF-W2K) has shown that the framework runs on Windows 2000, also on one without ExWrapper: with Microsoft's files changed to call
+a library and a driver of its own, and setups of its own. Its list of what Windows 2000 lacks was the checklist here. ExWrapper gives Windows itself what is missing, so that **the driver's own INF, its own co-installers and Microsoft's own signed files work unmodified**, through Device Manager or the "Found New Hardware" wizard.
+
+**What was missing**, in the order a driver's installation meets it, each read from Windows XP SP3's own code:
+1. *The INF has no device for Windows 2000* (`exsetup_infmodels.c`, `exsetup_infview.c`). In nearly every INF written since Windows XP the manufacturer's line says for which systems the models are (`%MSFT%=Microsoft,NTx86`), and they are in `[Microsoft.NTx86]`. Windows XP chooses the section by its version, processor and product; Windows 2000 reads
+   only `[Microsoft]`, which is often not there, and finds no driver. ExSetup chooses by Windows XP's rules, as if this were Windows XP, and gives setupapi a view of the INF in which the manufacturer's line names that section: the text and the compiled form (.PNF), in memory, in the process that installs. The file is not touched, and
+   its signature is checked on the file. An INF that is right for Windows 2000 as it is, all of Windows 2000's own among them, is left as it is.
+2. *SetupDiGetActualSectionToInstallExW / A* (`exsetup_actualsection.c`): the co-installer imports it.
+3. *"This version of Windows is not supported."* The co-installers, Microsoft's package installer inside them (update.exe), the framework's driver host and its service ask for the version. The preset `umdf` of `ExCompatCfg.exe`, which the installer sets, gives exactly these Windows XP SP3: the modules of Microsoft's driver kits by their product
+   version, WUDFHost.exe, `svchost.exe -k WudfServiceGroup` (the service host for this one group: a new form of an entry) and update.exe only in a package that holds the framework or WinUSB (`with=..\wudfcustom.dll,..\winusb.sys`: another new form). Every other program goes on seeing Windows 2000.
+4. *Security descriptors as text* (`exadvapi_sddl.c`): Windows 2000's ConvertStringSecurityDescriptorToSecurityDescriptor does not know the accounts "LS" and "NS", the groups "RD" and "NO" and the flags "AR" and "AI". The framework's setup makes its log folder with such a text and ended there. Both directions are Windows XP's now. Windows 2000's security configuration engine
+   keeps writing its own form, as its database may be read again without ExWrapper.
+5. *Windows XP's service host* (`exadvapi_servicehost.c`): WudfSvc ends with error 31 in a svchost.exe that does not hand it the table of the services' shared routines (SvchostPushServiceGlobals) and its stop callback. Windows 2000's svchost.exe now runs the service DLLs made for Windows XP's by Windows XP's rules: the table with its SIDs, the RPC server of the process and NetBIOS, the
+   callback, ServiceDllUnloadOnStop, and the report to the service controller when a DLL or its ServiceMain is not there, which Windows 2000's leaves waiting. Windows 2000's own services run as before.
+
+**UMDF-W2K's list, item by item.**
+
+| What the framework needs | UMDF-W2K | ExWrapper |
+|---|---|---|
+| kernel names Windows 2000 does not have | wk.sys: 14 of them, some answer without doing the work | every name, with Windows XP's code (A19, A21, A24, A31, A35) |
+| WudfPf.sys, WudfRd.sys, WUDFHost.exe, WudfSvc.dll, WUDFx.dll | changed, so that they load wk.sys and wudfw2k.dll | Microsoft's, with Microsoft's signature |
+| Windows XP as the answer to "which Windows is this?" | for every file that loads wudfw2k.dll | for the framework's own files, by name and product |
+| event tracing (WPP) | functions that do nothing | Windows XP's (B5, A24) |
+| Local Service for the driver hosts (LogonUserExW) | a token of the system | the real account with its profile (B25, B30) |
+| "LS" and "NS" in descriptors' texts | replaced before Windows 2000's function sees them | Windows XP's text, both ways (`exadvapi_sddl.c`) |
+| SetServiceStatus with Windows XP's controls | the new controls taken out | accepted, and the events delivered (B15) |
+| SetupDiGetActualSectionToInstallExW | calls Windows 2000's older function | Windows XP's code (`exsetup_actualsection.c`) |
+| the service's stop and its shared table | a service program of its own | Windows' svchost.exe by Windows XP's rules (`exadvapi_servicehost.c`) |
+| the installation | setups of its own, for the echo sample and a media player | Device Manager, for every driver; no folder, language or device assumed |
+
+**Tested**: SDDLTXT.EXE 190 of 190 (`test/sddltexttest.c`), DRVMODEL.EXE 76 of 76 (`test/drivermodelstest.c`), SVCHTEST.EXE 36 of 36 (`test/servicehosttest.c`, a group of services of its own for Windows' svchost.exe), each with the same answers on Windows XP SP3 and on Windows 2000; `infmodels_hosttest.py` (15544 checks) and
+`imageversion_hosttest.py` on the build host; the framework's echo and FX2 samples as A35 says, on a clean machine, after an upgrade, and after ExWrapper was removed and installed again. Without ExWrapper a driver made for Windows XP cannot run: after its removal such devices stop, and the event log says
+that the framework's service did not start (error 127); with ExWrapper back they work again.
 
 ## C. Implementable, but data- or UI-heavy (scheduled after the pure functions)
 

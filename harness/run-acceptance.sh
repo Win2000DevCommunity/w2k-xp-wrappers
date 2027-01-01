@@ -497,6 +497,22 @@ if wait_for_serial 'GAES3-XPHIDT-RC' 900; then
     log "Windows XP's HidNotifyPresence, DllInitialize and DllUnload of hidclass.sys (ExNtos.sys) test:"
     grep -a 'XPHIDT: FAIL\|XPHIDT: RESULT\|GAES3-XPHIDT' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 fi
+if wait_for_serial 'GAES3-DEVREST-RC' 400; then
+    log "Windows XP's restart of a device whose driver has reported a failure (ExNtos.sys) test:"
+    grep -a 'DEVREST: FAIL\|DEVREST: RESULT\|GAES3-DEVREST' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
+if wait_for_serial 'GAES3-DRVMODEL-RC' 400; then
+    log "The models section an INF has for Windows XP (ExSetup) test:"
+    grep -a 'DRVMODEL: FAIL\|DRVMODEL: RESULT\|GAES3-DRVMODEL' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
+if wait_for_serial 'GAES3-SDDLTXT-RC' 400; then
+    log "Windows XP's security descriptors as text (ExAdvapi) test:"
+    grep -a 'SDDLTXT: FAIL\|SDDLTXT: RESULT\|GAES3-SDDLTXT' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
+if wait_for_serial 'GAES3-SVCHTEST-RC' 400; then
+    log "Windows XP's service host (ExAdvapi in svchost.exe) test:"
+    grep -a 'SVCHTEST: FAIL\|SVCHTEST: RESULT\|GAES3-SVCHTEST' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
 if wait_for_serial 'GAES3-XPDVT-RC' 1200; then
     log "Windows XP's DualView, one adapter with two displays (ExNtos.sys) test$([ "${EXW_DUALVIEW:-0}" = 1 ] || echo ", skipped without the adapter (EXW_DUALVIEW=1)"):"
     grep -a 'XPDVT: FAIL\|XPDVT: RESULT\|GAES3-XPDVT' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"

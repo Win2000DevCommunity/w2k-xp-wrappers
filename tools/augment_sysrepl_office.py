@@ -146,6 +146,11 @@ tracing them on Windows 2000):
               (ExTrust, over Windows 2000's own catalog store; wintrust.dll
               joins the set)
 
+Functions Microsoft's User-Mode Driver Framework 1.9 imports that nothing above
+needed (B56; its drivers' kernel names are ExNtos.sys's, DEFERRED_LOWLEVEL.md A35):
+  setupapi  WUDFCoinstaller.dll: SetupDiGetActualSectionToInstallExW, the
+              section an INF has for a given Windows (ExSetup, with A)
+
 Functions AnyDesk (9.8.5) imports -- read from the import table its packer
 stub unpacks in memory, dumped on Windows XP:
   kernel32  ConvertFiberToThread (ExKernel: Windows XP's, with the TEB byte
@@ -260,7 +265,13 @@ functions that take an access mask (ADVAPI32_REGISTRY_REDIRECTS, aliases
 1140..) and ConvertStringSidToSidW/A (ADVAPI32_SIDSTRING_REDIRECTS, aliases
 1150..: Windows XP's SDDL two-letter SID strings, "WD", "BA", "SY", ...,
 which Windows 2000's conversion refuses -- Supermium 150 stopped on its check
-that "WD" converted) are repointed the same way, and so are SetServiceStatus and
+that "WD" converted -- and the conversions of whole security descriptors, whose
+text in Windows XP knows the service accounts, "LS" and "NS", and the flags "AI"
+and "AR"; the User-Mode Driver Framework's service describes its communication
+ports that way) are repointed the same way, and so are StartServiceCtrlDispatcherW
+(ADVAPI32_SERVICE_HOST_REDIRECTS, alias 1210: what Windows XP's svchost.exe does
+for the service DLLs made for it; modules/exadvapi/exadvapi_servicehost.c),
+SetServiceStatus and
 RegisterServiceCtrlHandlerExW/A (ADVAPI32_SERVICE_REDIRECTS, aliases 1160..:
 Windows XP's SERVICE_ACCEPT_SESSIONCHANGE, which Windows 2000's service
 controller refuses -- AnyDesk's service never left SERVICE_START_PENDING --
@@ -387,6 +398,17 @@ stay at the ordinal-only aliases 1300 and 1301, in the order of
 NTDLL_REDIRECTS below; ExNtdll does not call them. No program Windows 2000
 starts before the Win32 subsystem (smss, csrss, autochk) imports either
 name, so no native process loads ExNtdll through them.
+
+setupapi gets REDIRECTS: pSetupSetGlobalFlags, SetupInstallFromInfSectionW/A and
+the five functions behind which setupapi searches for drivers
+(SetupDiBuildDriverInfoList, SetupDiCallClassInstaller, SetupDiSelectDevice,
+SetupDiSelectOEMDrv, SetupDiGetWizardPage) are repointed at ExSetup
+(modules/exsetup/). With the last five ExSetup is there when setupapi reads an
+INF and gives it the models section Windows XP would read: an INF whose models
+are for "NTx86" alone -- most of those written for Windows XP and later, all of
+the User-Mode Driver Framework's samples -- has no device for Windows 2000 to
+find. The originals stay at the ordinal-only aliases 1100..1107, in the order of
+SETUPAPI_REDIRECTS below.
 
 ws2_32 gets NO redirects, and never may: WSAStartup -- Windows 2000's and
 XP's alike (CheckForHookersOrChainers) -- asks GetProcAddress for 106 of
@@ -988,10 +1010,14 @@ FORWARDERS = {
     # SetupUninstallOEMInfW / A and SetupVerifyInfFileW / A
     # (exsetup_oeminf.c): Kaspersky Anti-Virus 2019's driver installers
     # (drvins32.dll, drvinst.dll) and netcfg.exe import them statically.
+    # SetupDiGetActualSectionToInstallExW / A (exsetup_actualsection.c): the
+    # co-installer of Microsoft's User-Mode Driver Framework, WUDFCoinstaller.dll,
+    # imports the W form.
     "SETUPAPI.DLL": [(name, "ExSetup." + name) for name in (
         "pSetupVerifyCatalogFile", "pSetupInstallCatalog", "pSetupGetRealSystemTime", "pSetupModifyGlobalFlags",
         "SetupGetNonInteractiveMode", "SetupSetNonInteractiveMode", "pSetupIsUserAdmin",
-        "SetupUninstallOEMInfW", "SetupUninstallOEMInfA", "SetupVerifyInfFileW", "SetupVerifyInfFileA")],
+        "SetupUninstallOEMInfW", "SetupUninstallOEMInfA", "SetupVerifyInfFileW", "SetupVerifyInfFileA",
+        "SetupDiGetActualSectionToInstallExW", "SetupDiGetActualSectionToInstallExA")],
     # Windows XP SP3's own ordinals (activeds 5.1.2600.5512), both free in
     # the Windows 2000 table: InfoPath imports #30 by ordinal.
     "ACTIVEDS.DLL": [(name, "ExAds." + name, ordinal) for ordinal, name in (
@@ -1480,9 +1506,19 @@ ADVAPI32_REGISTRY_REDIRECTS = ("RegOpenKeyExW", "RegOpenKeyExA", "RegCreateKeyEx
 # numeric form with the original, which is XP's parser. The ORDER is a
 # contract with EXS_SIDSTRING_FIRST_ALIAS_ORDINAL in that file: the original
 # of entry N stays reachable at ordinal ADVAPI32_SIDSTRING_FIRST_ALIAS + N.
-# Never reorder; append only.
+# Never reorder; append only (1150..1159).
+#
+# The conversions of whole security descriptors (entries 2..5,
+# modules/exadvapi/exadvapi_sddl.c): Windows 2000's know neither the accounts
+# "LS" and "NS" nor the flags "AI" and "AR", and refuse a text that has one --
+# the User-Mode Driver Framework's, Office 2010's. The originals of entries 4
+# and 5 go on writing the text of Windows 2000's security configuration engine.
 ADVAPI32_SIDSTRING_FIRST_ALIAS = 1150
-ADVAPI32_SIDSTRING_REDIRECTS = ("ConvertStringSidToSidW", "ConvertStringSidToSidA")
+ADVAPI32_SIDSTRING_REDIRECTS = ("ConvertStringSidToSidW", "ConvertStringSidToSidA",
+                                "ConvertStringSecurityDescriptorToSecurityDescriptorW",
+                                "ConvertStringSecurityDescriptorToSecurityDescriptorA",
+                                "ConvertSecurityDescriptorToStringSecurityDescriptorW",
+                                "ConvertSecurityDescriptorToStringSecurityDescriptorA")
 
 # advapi32's service status and control-handler registration, repointed at
 # ExAdvapi (modules/exadvapi/exadvapi_svcsession.c): Windows XP's
@@ -1520,6 +1556,16 @@ ADVAPI32_SERVICE_REDIRECTS = ("SetServiceStatus", "RegisterServiceCtrlHandlerExW
 # CreateService. The same contract.
 ADVAPI32_SERVICE_QUERY_FIRST_ALIAS = 1200
 ADVAPI32_SERVICE_QUERY_REDIRECTS = ("QueryServiceConfigW", "QueryServiceConfigA")
+
+# advapi32's service dispatcher, repointed at ExAdvapi
+# (modules/exadvapi/exadvapi_servicehost.c): svchost.exe hands it the table of
+# the services it hosts, and a service DLL made for Windows XP's svchost.exe --
+# the User-Mode Driver Framework's WudfSvc -- is run by Windows XP's rules there:
+# SvchostPushServiceGlobals, stop callbacks, ServiceDllUnloadOnStop. The original
+# of entry N stays reachable at ordinal ADVAPI32_SERVICE_HOST_FIRST_ALIAS + N
+# (ORIGINAL_START_DISPATCHER in that file). Never reorder; append only.
+ADVAPI32_SERVICE_HOST_FIRST_ALIAS = 1210
+ADVAPI32_SERVICE_HOST_REDIRECTS = ("StartServiceCtrlDispatcherW",)
 
 # advapi32's account name <-> SID resolution, repointed at ExAdvapi
 # (modules/exadvapi/exadvapi_sid.c): Windows XP's LSA knows the service
@@ -1593,8 +1639,15 @@ WTSAPI32_REDIRECTS = ("WTSEnumerateSessionsW", "WTSEnumerateSessionsA",
 # ERROR_INVALID_FLAGS (Kaspersky Anti-Virus 2019's driver installer passes it;
 # modules/exsetup/exsetup_infsection.c): ExSetup installs the section in
 # Windows XP's order through the originals, at aliases 1101 and 1102.
+# The five functions behind which setupapi searches for drivers (aliases 1103..1107):
+# ExSetup passes the calls on; it is there, loaded with them, when setupapi reads
+# an INF, and gives it the models section Windows XP would read -- most INFs
+# written since Windows XP have no other ("[Models.NTx86]",
+# modules/exsetup/exsetup_infview.c).
 SETUPAPI_FIRST_ALIAS = 1100
-SETUPAPI_REDIRECTS = ("pSetupSetGlobalFlags", "SetupInstallFromInfSectionW", "SetupInstallFromInfSectionA")
+SETUPAPI_REDIRECTS = ("pSetupSetGlobalFlags", "SetupInstallFromInfSectionW", "SetupInstallFromInfSectionA",
+                      "SetupDiBuildDriverInfoList", "SetupDiCallClassInstaller", "SetupDiSelectDevice",
+                      "SetupDiSelectOEMDrv", "SetupDiGetWizardPage")
 
 # winsrv.dll's console server initialisation, which csrss calls when it
 # starts: forwarded to the augmented ntdll's routine (above), which loads
@@ -1616,6 +1669,8 @@ REDIRECTS = {"ADVAPI32.DLL": [(name, "ExAdvapi." + name, CRYPTOAPI_FIRST_ALIAS +
                               for index, name in enumerate(ADVAPI32_SERVICE_REDIRECTS)] +
                              [(name, "ExAdvapi." + name, ADVAPI32_SERVICE_QUERY_FIRST_ALIAS + index)
                               for index, name in enumerate(ADVAPI32_SERVICE_QUERY_REDIRECTS)] +
+                             [(name, "ExAdvapi." + name, ADVAPI32_SERVICE_HOST_FIRST_ALIAS + index)
+                              for index, name in enumerate(ADVAPI32_SERVICE_HOST_REDIRECTS)] +
                              [(name, "ExAdvapi." + name, ADVAPI32_ACCOUNT_FIRST_ALIAS + index)
                               for index, name in enumerate(ADVAPI32_ACCOUNT_REDIRECTS)] +
                              [(name, "ExAdvapi." + name, ADVAPI32_TRACE_FIRST_ALIAS + index)

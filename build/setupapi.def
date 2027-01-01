@@ -22,6 +22,7 @@ EXPORTS
     SetupOpenInfFileW@16
     SetupCloseInfFile@4
     SetupGetInfInformationW@20
+    SetupGetLineCountW@8
     SetupQueryInfFileInformationW@20
     SetupQueryInfOriginalFileInformationW@16
     InfIsFromOemLocation@8

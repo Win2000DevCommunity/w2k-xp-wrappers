@@ -24,6 +24,9 @@
  *                         driver that imports IoSetStartIoAttributes
  *   exntos_hidclass.c     HidRegisterMinidriver, in a HID minidriver that
  *                         imports HidNotifyPresence
+ *   exntos_xpversion.c    RtlVerifyVersionInfo, which Windows 2000's kernel
+ *                         does not have: a driver that imports it exists for
+ *                         Windows XP only, and is answered as on Windows XP
  *   exntos_dualview.c     VideoPortInitialize and the two registry routines,
  *                         in a display miniport that imports a name only
  *                         Windows XP's videoprt.sys has -- not by the header:
@@ -35,7 +38,8 @@
  *
  * Some of Windows 2000's own drivers are bound the same way: atapi.sys, by its
  * name, whose search for IDE drives waits seconds longer than Windows XP's
- * (exntos_idesearch.c); and every display miniport that is not bound by
+ * (exntos_idesearch.c); usbd.sys and usbhub.sys, for transfers that are longer
+ * than a limit Windows XP no longer has (exntos_usbtransfer.c); and every display miniport that is not bound by
  * exntos_dualview.c, by its import of VideoPortInitialize -- the routine does
  * what it always did, and then the requests about the adapter's displays are
  * looked at on their way, for a notebook's panel (exntos_brightness.c).
@@ -220,6 +224,7 @@ void ExnBindXpDriverImage(PVOID imageBase, ULONG imageSize)
         replaced += ExnBindXpWmiProvider(imageBase, imageSize);
         replaced += ExnBindXpStartIo(imageBase, imageSize);
         replaced += ExnBindXpHidMinidriver(imageBase, imageSize);
+        replaced += ExnBindXpVersionCheck(imageBase, imageSize);
     }
     if (replaced != 0 && InterlockedExchange(&g_driversBound, 1) == 0)
         ExnKeepLoadedUntilRestart();                        /* drivers now call into ExNtos.sys */
@@ -234,6 +239,8 @@ void ExnBindLoadedXpDrivers(void)
         const EXN_SYSTEM_MODULE *module = &list->Modules[index];
         ExnBindXpDriverImage(module->ImageBase, module->ImageSize);
         if (ExnIsModuleNamed(module, EXN_KEYBOARD_DRIVER)) ExnBindKeyboardDriver(module->ImageBase, module->ImageSize);
+        if (ExnIsModuleNamed(module, EXN_USB_DRIVER)) ExnBindUsbDriver(module->ImageBase, module->ImageSize);
+        if (ExnIsModuleNamed(module, EXN_USB_HUB_DRIVER)) ExnBindUsbHubDriver(module->ImageBase, module->ImageSize);
         if (!ExnIsModuleNamed(module, EXN_IDE_CHANNEL_DRIVER)) continue;
         ExnBindIdeChannelDriver(module->ImageBase, module->ImageSize);
         ExnBindAtaPassThrough(module->ImageBase, module->ImageSize);

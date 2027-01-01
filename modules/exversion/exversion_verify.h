@@ -17,8 +17,10 @@
     * ExvPackVersion         -- kernel32!GetVersion's packed DWORD.
   The caller supplies "the running Windows" (the OSVERSIONINFOEXW the caller
   of the version function is to see), so the same rules serve ExVersion.dll,
-  which answers XP-era modules Windows XP's version on Windows 2000, and
-  ExCompat.dll, which raises the version one whole program sees.
+  which answers XP-era modules Windows XP's version on Windows 2000,
+  ExCompat.dll, which raises the version one whole program sees, and the driver
+  ExNtos.sys, which gives drivers the kernel's RtlVerifyVersionInfo (Windows
+  XP's kernel has the same code as its ntdll).
 
   WHY WINDOWS XP'S RULES AND NOT WINDOWS 2000'S
   ---------------------------------------------
@@ -47,7 +49,7 @@
   places in it; ExvVerifyVersionInfo reads those exactly as Windows XP does.
 
   This unit makes no Win32 call and allocates nothing: it is compiled into
-  ExVersion.dll and ExCompat.dll, and natively into the host test
+  ExVersion.dll, ExCompat.dll and ExNtos.sys, and natively into the host test
   test/host/exversion_hosttest.py, which holds it to Windows XP's ntdll.dll
   run in an emulator.
 ===========================================================================*/

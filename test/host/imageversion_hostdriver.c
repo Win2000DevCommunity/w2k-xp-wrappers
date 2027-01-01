@@ -34,6 +34,12 @@
     imageversion_hostdriver version <text>
         Print "version=<major>.<minor>.<build>.<servicepack>" for
         ExcEntryVersion(<text>), or "none" when it refuses the text.
+    imageversion_hostdriver companions <text> <capacity>
+        Print "files=<file>[|<file>...]" for ExcEntryCompanion(<text>, 0, 1, ...)
+        with room for <capacity> characters, or "none" when the entry names none.
+    imageversion_hostdriver group <command line> <capacity>
+        Print "group=<text>" for ExcServiceHostGroup(<command line>) with room for
+        <capacity> characters, or "none".
 
   Built with gcc -m32 (the i386 data model the module is written for) under
   AddressSanitizer + UndefinedBehaviorSanitizer. The mapping buffer is
@@ -250,6 +256,45 @@ static int command_admits(const char *text, const char *productMS, const char *p
     return 0;
 }
 
+static void print_wide(const WCHAR *text)
+{
+    while (*text) putchar((int)*text++);
+}
+
+static int command_companions(const char *text, const char *capacity_text)
+{
+    ULONG  capacity = (ULONG)strtoul(capacity_text, NULL, 10), index;
+    WCHAR *wide = wide_copy(text);
+    WCHAR *file = (WCHAR *)malloc((capacity ? capacity : 1) * sizeof(WCHAR));     /* exact size */
+    if (wide == NULL || file == NULL) return 2;
+    for (index = 0; ExcEntryCompanion(wide, index, file, capacity); index++) {
+        printf(index ? "|" : "files=");
+        print_wide(file);
+    }
+    puts(index ? "" : "none");
+    free(file);
+    free(wide);
+    return 0;
+}
+
+static int command_group(const char *command_line, const char *capacity_text)
+{
+    ULONG  capacity = (ULONG)strtoul(capacity_text, NULL, 10);
+    WCHAR *wide = wide_copy(command_line);
+    WCHAR *group = (WCHAR *)malloc((capacity ? capacity : 1) * sizeof(WCHAR));    /* exact size */
+    if (wide == NULL || group == NULL) return 2;
+    if (ExcServiceHostGroup(wide, group, capacity)) {
+        printf("group=");
+        print_wide(group);
+        puts("");
+    } else {
+        puts("none");
+    }
+    free(group);
+    free(wide);
+    return 0;
+}
+
 static int command_version(const char *text)
 {
     size_t length = strlen(text), i;
@@ -277,7 +322,10 @@ int main(int argc, char **argv)
     if (argc == 3 && strcmp(argv[1], "version") == 0)    return command_version(argv[2]);
     if (argc == 3 && strcmp(argv[1], "product") == 0)    return command_product(argv[2]);
     if (argc == 5 && strcmp(argv[1], "admits") == 0)     return command_admits(argv[2], argv[3], argv[4]);
+    if (argc == 4 && strcmp(argv[1], "companions") == 0) return command_companions(argv[2], argv[3]);
+    if (argc == 4 && strcmp(argv[1], "group") == 0)      return command_group(argv[2], argv[3]);
     fprintf(stderr, "usage: %s image|fixed|subsystem|exportname <pe-file> | entry <text> | version <text> |"
-                    " product <text> | admits <entry> <productMS> <productLS>\n", argv[0]);
+                    " product <text> | admits <entry> <productMS> <productLS> |"
+                    " companions <entry> <capacity> | group <command line> <capacity>\n", argv[0]);
     return 2;
 }

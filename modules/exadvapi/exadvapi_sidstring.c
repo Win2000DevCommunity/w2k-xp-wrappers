@@ -63,10 +63,13 @@
  * its own. SID strings are invariant: the two letters compare without regard
  * to case over A-Z, as XP's _wcsnicmp does in the C locale, on every
  * language of Windows.
+ *
+ * Security descriptors written as text name their users and groups with the same
+ * table: exadvapi_sddl.c reads it through exadvapi_sidstring.h (the last part of
+ * this file).
  *============================================================================*/
 #include "excore.h"
-
-typedef PVOID PSID;
+#include "exadvapi_sidstring.h"
 
 /*---------------------------------------------------------------------------
   Win32 / NT values (SDK).
@@ -75,6 +78,7 @@ typedef PVOID PSID;
 #define EXS_ERROR_NOT_ENOUGH_MEMORY     8UL
 #define EXS_ERROR_INVALID_PARAMETER     87UL
 #define EXS_ERROR_PROC_NOT_FOUND        127UL
+#define EXS_ERROR_NONE_MAPPED           1332UL
 #define EXS_ERROR_INVALID_SID           1337UL
 #define EXS_LPTR                        0x0040U       /* LMEM_FIXED | LMEM_ZEROINIT */
 
@@ -85,10 +89,6 @@ typedef PVOID PSID;
 #define EXS_SID_REVISION                1
 #define EXS_SID_HEADER_BYTES            8
 #define EXS_SID_MAXIMUM_BYTES           68            /* 8 + 15 sub-authorities * 4 */
-/* An alias's SID: at most a domain SID (S-1-5-21-a-b-c, four sub-authorities)
-   plus the relative ID -- XP's entries hold 32 bytes. */
-#define EXS_ALIAS_SID_BYTES             32
-
 #define EXS_LDAP_PORT                   389
 #define EXS_LDAP_SCOPE_BASE             0
 #define EXS_LDAP_SIZE_LIMIT             10000
@@ -105,6 +105,7 @@ __declspec(dllimport) LONG   WINAPI InterlockedCompareExchange(LONG volatile *ta
 __declspec(dllimport) LONG   WINAPI InterlockedExchange(LONG volatile *target, LONG value);
 __declspec(dllimport) VOID   WINAPI Sleep(DWORD milliseconds);
 __declspec(dllimport) BOOL   WINAPI IsValidSid(PSID sid);
+__declspec(dllimport) BOOL   WINAPI EqualSid(PSID first, PSID second);
 __declspec(dllimport) DWORD  WINAPI GetLengthSid(PSID sid);
 
 typedef struct _EXS_CRITICAL_SECTION {          /* RTL_CRITICAL_SECTION, 24 bytes */
@@ -230,7 +231,9 @@ static const EXS_SID_ALIAS kSidAliases[] = {
     { {'R','D',0}, 555, ExsBuiltinDomain },     /* Remote Desktop Users (XP)      */
     { {'N','O',0}, 556, ExsBuiltinDomain },     /* Network Configuration Operators (XP) */
 };
-#define EXS_SID_ALIAS_COUNT (sizeof(kSidAliases) / sizeof(kSidAliases[0]))
+/* exadvapi_sidstring.h gives the number to its users: the same one. */
+typedef char EXS_SID_ALIAS_COUNT_IS_THE_TABLES[
+    EXS_SID_ALIAS_COUNT == sizeof(kSidAliases) / sizeof(kSidAliases[0]) ? 1 : -1];
 #define EXS_ALIAS_LETTERS   2
 
 /* Each entry's SID as last built; known == FALSE while its base is unknown
@@ -324,6 +327,20 @@ static HMODULE Advapi32(void)
     return GetModuleHandleW(kAdvapiDll);         /* loaded: ExAdvapi imports it */
 }
 
+/* The SID of an entry that has the same one on every machine. FALSE for an
+   entry that belongs to a domain or to this machine's accounts. */
+static BOOL BuildWellKnownSid(const EXS_SID_ALIAS *alias, BYTE *sid)
+{
+    switch (alias->base) {
+    case ExsWorldAuthority:   BuildAuthoritySid(sid, 1, 1, alias->relativeId, 0);  return TRUE;
+    case ExsLocalAuthority:   BuildAuthoritySid(sid, 2, 1, alias->relativeId, 0);  return TRUE;
+    case ExsCreatorAuthority: BuildAuthoritySid(sid, 3, 1, alias->relativeId, 0);  return TRUE;
+    case ExsNtAuthority:      BuildAuthoritySid(sid, 5, 1, alias->relativeId, 0);  return TRUE;
+    case ExsBuiltinDomain:    BuildAuthoritySid(sid, 5, 2, 32, alias->relativeId); return TRUE;
+    default:                  return FALSE;
+    }
+}
+
 /*===========================================================================
   InitializeSidLookupTable (Windows XP's acquire): every entry built again
   from its base, the domains' SIDs as LSA knows them now.
@@ -373,12 +390,9 @@ static void RebuildAliasTable(void)
         case ExsForestRootDomain:
             known = g_rootDomainSidKnown && BuildRelativeSid(sid, g_rootDomainSid, alias->relativeId);
             break;
-        case ExsWorldAuthority:   BuildAuthoritySid(sid, 1, 1, alias->relativeId, 0); break;
-        case ExsLocalAuthority:   BuildAuthoritySid(sid, 2, 1, alias->relativeId, 0); break;
-        case ExsCreatorAuthority: BuildAuthoritySid(sid, 3, 1, alias->relativeId, 0); break;
-        case ExsNtAuthority:      BuildAuthoritySid(sid, 5, 1, alias->relativeId, 0); break;
-        case ExsBuiltinDomain:    BuildAuthoritySid(sid, 5, 2, 32, alias->relativeId); break;
-        default:                  known = FALSE; break;
+        default:
+            known = BuildWellKnownSid(alias, sid);
+            break;
         }
         g_aliasSids[index].known = known;
     }
@@ -614,4 +628,149 @@ BOOL WINAPI ExAdvapiConvertStringSidToSidA(LPCSTR stringSid, PSID *sid)
     if (!converted) return FALSE;
     SetLastError(EXS_ERROR_SUCCESS);
     return converted;
+}
+
+/*===========================================================================
+  The table for the text of security descriptors (exadvapi_sddl.c; the
+  contract is in exadvapi_sidstring.h).
+
+  Windows XP asks LSA for the domains before every such conversion
+  (InitializeSidLookupTable). Here LSA is asked when a conversion first meets a
+  user or group that depends on the answer: the texts Windows and its drivers
+  use name well-known groups only, and they are also converted early in the
+  start of Windows, before there is an LSA to ask.
+===========================================================================*/
+void ExsBeginAliasUse(EXS_ALIAS_SIDS *aliases)
+{
+    ULONG index;
+
+    aliases->domainsLearned = aliases->forestRootSought = FALSE;
+    for (index = 0; index < EXS_SID_ALIAS_COUNT; index++)
+        aliases->known[index] = BuildWellKnownSid(&kSidAliases[index], aliases->sids[index]);
+}
+
+/* Every entry as LSA's answers give it now, once for a conversion. With
+   `forestRoot` -- a user or group of the forest's root domain is asked for --
+   that domain's SID is looked for first, unless it is known. */
+static void LearnDomainSids(EXS_ALIAS_SIDS *aliases, BOOL forestRoot)
+{
+    ULONG index;
+
+    if (aliases->domainsLearned && (!forestRoot || aliases->forestRootSought)) return;
+    if (forestRoot) {
+        BOOL rootKnown;
+        aliases->forestRootSought = TRUE;
+        AcquireTableLock();
+        rootKnown = g_rootDomainSidKnown && IsValidSid(g_rootDomainSid);
+        LeaveCriticalSection(&g_tableLock);
+        if (!rootKnown) FindForestRootDomainSid();
+    }
+    AcquireTableLock();
+    RebuildAliasTable();
+    for (index = 0; index < EXS_SID_ALIAS_COUNT; index++) {
+        aliases->known[index] = g_aliasSids[index].known;
+        if (g_aliasSids[index].known) CopyBytes(aliases->sids[index], g_aliasSids[index].sid, EXS_ALIAS_SID_BYTES);
+    }
+    LeaveCriticalSection(&g_tableLock);
+    aliases->domainsLearned = TRUE;
+}
+
+/* The table entry whose two letters `text` starts with; EXS_SID_ALIAS_COUNT
+   when there is none. */
+static ULONG AliasOfText(LPCWSTR text)
+{
+    ULONG index;
+    for (index = 0; index < EXS_SID_ALIAS_COUNT; index++)
+        if (StartsWithLetters(text, kSidAliases[index].letters)) break;
+    return index;
+}
+
+/*
+ * Where a numeric SID ("S-1-5-32-544") ends inside the text of a security
+ * descriptor, by Windows XP's rule (LocalConvertStringSidToSid): at the end of
+ * the text, a blank, a semicolon, a closing parenthesis, or where the next part
+ * of the descriptor begins ("D:", "G:", "O:" or "S:"). Any other character that
+ * is no part of a number belongs to the SID -- and makes it an invalid one.
+ */
+static LPCWSTR EndOfNumericSid(LPCWSTR text)
+{
+    for (; *text != 0 && *text != ' ' && *text != ';' && *text != ')'; text++)
+        if (text[1] == ':' && (*text == 'D' || *text == 'G' || *text == 'O' || *text == 'S')) break;
+    return text;
+}
+
+DWORD ExsSidFromText(EXS_ALIAS_SIDS *aliases, LPCWSTR text, PSID *sid, LPCWSTR *end)
+{
+    EXS_PFN_ConvertStringSidToSidW numericParser;
+    WCHAR *numericText;
+    ULONG  index, length;
+    DWORD  error;
+
+    *sid = NULL;
+    if (text[0] == 0 || text[1] == 0) return EXS_ERROR_NONE_MAPPED;
+
+    index = AliasOfText(text);
+    if (index < EXS_SID_ALIAS_COUNT) {
+        if (!aliases->known[index]) LearnDomainSids(aliases, kSidAliases[index].base == ExsForestRootDomain);
+        if (aliases->known[index]) {
+            length = GetLengthSid(aliases->sids[index]);
+            *sid = LocalAlloc(EXS_LPTR, length);
+            if (*sid == NULL) return EXS_ERROR_NOT_ENOUGH_MEMORY;
+            CopyBytes((BYTE *)*sid, aliases->sids[index], length);
+            *end = text + EXS_ALIAS_LETTERS;
+            return EXS_ERROR_SUCCESS;
+        }
+        /* A group of a domain this machine is not in: read on as a number, and
+           so refused, as Windows XP does. */
+    }
+
+    numericParser = NumericParser();
+    if (numericParser == NULL) return EXS_ERROR_PROC_NOT_FOUND;
+    *end = EndOfNumericSid(text);
+    length = (ULONG)(*end - text);
+    numericText = (WCHAR *)LocalAlloc(EXS_LPTR, (length + 1) * sizeof(WCHAR));
+    if (numericText == NULL) return EXS_ERROR_NOT_ENOUGH_MEMORY;
+    CopyBytes((BYTE *)numericText, (const BYTE *)text, length * sizeof(WCHAR));
+    error = EXS_ERROR_SUCCESS;
+    if (!numericParser(numericText, sid)) {
+        error = GetLastError();
+        if (error == EXS_ERROR_SUCCESS) error = EXS_ERROR_INVALID_SID;
+        *sid = NULL;
+    }
+    LocalFree(numericText);
+    return error;
+}
+
+/* The relative IDs of the forest root domain's groups: a SID that ends with one
+   of them makes Windows XP look for that domain. */
+static BOOL EndsLikeForestRootGroup(PSID sid)
+{
+    const BYTE *bytes = (const BYTE *)sid;
+    ULONG       subAuthorityCount = bytes[1], relativeId;
+
+    if (subAuthorityCount == 0) return FALSE;
+    relativeId = ((const ULONG *)(bytes + EXS_SID_HEADER_BYTES))[subAuthorityCount - 1];
+    return relativeId == kSidAliases[5].relativeId || relativeId == kSidAliases[6].relativeId;      /* SA, EA */
+}
+
+/* TRUE for S-1-5-21-...: a user or group of a domain or of a machine, the only
+   SIDs whose letters depend on what LSA says. */
+static BOOL IsAccountOfADomain(PSID sid)
+{
+    const BYTE *bytes = (const BYTE *)sid;
+    return bytes[1] > 1 && bytes[2] == 0 && bytes[3] == 0 && bytes[4] == 0 && bytes[5] == 0 && bytes[6] == 0 &&
+           bytes[7] == 5 && ((const ULONG *)(bytes + EXS_SID_HEADER_BYTES))[0] == 21;
+}
+
+BOOL ExsLettersOfSid(EXS_ALIAS_SIDS *aliases, PSID sid, WCHAR letters[EXS_ALIAS_LETTERS + 1])
+{
+    ULONG index, letter;
+
+    if (IsAccountOfADomain(sid)) LearnDomainSids(aliases, EndsLikeForestRootGroup(sid));
+    for (index = 0; index < EXS_SID_ALIAS_COUNT; index++) {
+        if (!aliases->known[index] || !EqualSid(sid, aliases->sids[index])) continue;
+        for (letter = 0; letter <= EXS_ALIAS_LETTERS; letter++) letters[letter] = kSidAliases[index].letters[letter];
+        return TRUE;
+    }
+    return FALSE;
 }

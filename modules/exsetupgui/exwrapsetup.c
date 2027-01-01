@@ -9619,6 +9619,14 @@ static void DoInstall(void)
            any entry the administrator already saved. Harmless before Creative
            Suite 4 is installed. */
         RunTool(L"ExCompatCfg.exe", L"/preset adobecs4", 20000);
+
+        /* Microsoft's User-Mode Driver Framework and WinUSB for Windows XP. A
+           driver brings them as a co-installer, which refuses anything older
+           than Windows XP SP2, and so do the framework's package, its service
+           and its driver hosts. The preset lets them, and nothing else, see
+           Windows XP SP3 (excompatcfg.c says how each is told). Harmless before
+           a driver that uses them is installed. */
+        RunTool(L"ExCompatCfg.exe", L"/preset umdf", 20000);
     }
     ProgressStep();
 

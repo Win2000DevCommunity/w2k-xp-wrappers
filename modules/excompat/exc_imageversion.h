@@ -26,6 +26,18 @@
   major number alone, 6, is also Internet Explorer 6's, whose modules must
   keep seeing Windows 2000.
 
+  A program whose version says nothing about what it is for is told by the files
+  it comes with, as Windows XP's application database tells programs (its
+  matching files):
+      update.exe  = "5.1.2600.3 with=..\wudfcustom.dll,..\winusb.sys"
+  Microsoft's package installer is the same program in every update; the entry
+  applies to the one whose package holds one of these files -- the User-Mode
+  Driver Framework's, WinUSB's -- seen from the program's own folder.
+
+  Windows' service host is one program for many services, so its entry is named by
+  the group of services it was started for, too:
+      svchost.exe -k WudfServiceGroup = "5.1.2600.3 product=5"
+
   The product version comes from the numeric VS_FIXEDFILEINFO block of the
   image's version resource, so the test is identical on every Windows 2000
   language. The image is examined where it is mapped -- ExCompat's own process
@@ -156,5 +168,27 @@ ULONG ExcFormatProduct(const EXC_PRODUCT *product, WCHAR text[EXC_PRODUCT_TEXT_C
    numbers are those of one of the list's products. Always, for an entry that
    names none. */
 BOOL ExcProductListAdmits(const EXC_PRODUCT_LIST *list, ULONG productVersionMS, ULONG productVersionLS);
+
+/*
+ * The files an AppCompat entry asks to lie with the program: the "with=" token
+ * that follows the version, one file or several separated by commas, each a path
+ * relative to the program's own folder ("..\wudfcustom.dll"). The entry applies
+ * when one of them is there; the caller looks. Copies the file of this index
+ * (from 0) into `file`, NUL-terminated; FALSE when the entry names no further one,
+ * or it needs more than `capacity` characters. An entry without the token names
+ * none.
+ */
+BOOL ExcEntryCompanion(const WCHAR *entry, ULONG index, WCHAR *file, ULONG capacity);
+
+/*
+ * The group of services a command line asks Windows' service host for:
+ * "WudfServiceGroup" for "C:\WINNT\system32\svchost.exe -k WudfServiceGroup".
+ * The command line is read as svchost.exe reads it, on Windows 2000 and Windows
+ * XP alike: the program's name ends at the first blank; then words separated by
+ * blanks; the word after "-k" or "/k" is the group, in quotation marks when it
+ * holds a blank. FALSE when it asks for none, or the group needs more than
+ * `capacity` characters with its NUL.
+ */
+BOOL ExcServiceHostGroup(const WCHAR *commandLine, WCHAR *group, ULONG capacity);
 
 #endif /* EXC_IMAGEVERSION_H */

@@ -625,6 +625,19 @@ rem     hidclass.sys (ExNtos.sys): the collections of a virtual HID device
 rem     that comes and goes while programs use them (XPHIDP.SYS)
 if exist %SRC%\XPHIDT.EXE %SRC%\XPHIDT.EXE
 if exist %SRC%\XPHIDT.EXE echo GAES3-XPHIDT-RC=%errorlevel% >COM1
+rem     What Microsoft's driver frameworks need of Windows XP: a failed device
+rem     that can be started again (ExNtos.sys; DEVREST.SYS's own device), the
+rem     models section of an INF for Windows XP (ExSetup), security descriptors
+rem     as text (ExAdvapi), and the service host's rules for services made for
+rem     Windows XP's (ExAdvapi; SVCHTST1.DLL, SVCHTST2.DLL)
+if exist %SRC%\DEVREST.EXE %SRC%\DEVREST.EXE
+if exist %SRC%\DEVREST.EXE echo GAES3-DEVREST-RC=%errorlevel% >COM1
+if exist %SRC%\DRVMODEL.EXE %SRC%\DRVMODEL.EXE
+if exist %SRC%\DRVMODEL.EXE echo GAES3-DRVMODEL-RC=%errorlevel% >COM1
+if exist %SRC%\SDDLTXT.EXE %SRC%\SDDLTXT.EXE
+if exist %SRC%\SDDLTXT.EXE echo GAES3-SDDLTXT-RC=%errorlevel% >COM1
+if exist %SRC%\SVCHTEST.EXE %SRC%\SVCHTEST.EXE
+if exist %SRC%\SVCHTEST.EXE echo GAES3-SVCHTEST-RC=%errorlevel% >COM1
 rem     Windows XP's DualView (ExNtos.sys): one adapter, two independent
 rem     displays (XPDVP.SYS, XPDVD.DLL), where the machine has the adapter; the
 rem     desktop is changed in every way, then under stress for a minute

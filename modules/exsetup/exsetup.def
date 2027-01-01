@@ -36,6 +36,18 @@ EXPORTS
     ;     Kaspersky Anti-Virus 2019's driver installer) ---
     SetupInstallFromInfSectionW=ExSetupSetupInstallFromInfSectionW
     SetupInstallFromInfSectionA=ExSetupSetupInstallFromInfSectionA
+    ; --- an install section's form for a system (exsetup_actualsection.c): the
+    ;     co-installers of Microsoft's driver frameworks ---
+    SetupDiGetActualSectionToInstallExW=ExSetupSetupDiGetActualSectionToInstallExW
+    SetupDiGetActualSectionToInstallExA=ExSetupSetupDiGetActualSectionToInstallExA
+    ; --- the functions behind which setupapi searches for drivers
+    ;     (exsetup_infview.c): setupapi's own names, repointed here so that the
+    ;     models sections of Windows XP's INFs are read ---
+    SetupDiBuildDriverInfoList=ExSetupSetupDiBuildDriverInfoList
+    SetupDiCallClassInstaller=ExSetupSetupDiCallClassInstaller
+    SetupDiSelectDevice=ExSetupSetupDiSelectDevice
+    SetupDiSelectOEMDrv=ExSetupSetupDiSelectOEMDrv
+    SetupDiGetWizardPage=ExSetupSetupDiGetWizardPage
     ; --- a co-installer of the device class Computer (exsetup_computertype.c):
     ;     ExWrapper follows a change of the computer type in Device Manager ---
     ExSetupComputerTypeCoInstaller

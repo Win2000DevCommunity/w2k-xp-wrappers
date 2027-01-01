@@ -72,6 +72,7 @@ RevertToSelf@0
 InitializeSecurityDescriptor@8
 GetLengthSid@4
 IsValidSid@4
+IsTextUnicode@12
 CopySid@12
 EqualSid@8
 GetSidSubAuthorityCount@4
@@ -189,3 +190,9 @@ WmiExecuteMethodW@28
 ConvertStringSecurityDescriptorToSecurityDescriptorW@16
 ConvertSidToStringSidW@8
 DuplicateTokenEx@24
+AddAccessAllowedAceEx@20
+AddAccessDeniedAceEx@20
+AddAuditAccessAceEx@28
+AddAccessAllowedObjectAce@28
+AddAccessDeniedObjectAce@28
+AddAuditAccessObjectAce@36

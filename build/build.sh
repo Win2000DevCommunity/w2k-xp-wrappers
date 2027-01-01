@@ -1078,6 +1078,29 @@ clang $CFLAGS ../test/sidstringtest.c -o sidstringtest.obj
 lld-link $LDEXE sidstringtest.obj kernel32.lib advapi32.lib /out:sidstringtest.exe
 PES="$PES sidstringtest.exe"
 
+echo "== sddltexttest.exe (on-target test of Windows XP's text form of security descriptors) =="
+# SDDLTXT.EXE: the four functions between a security descriptor and its text
+# (ExAdvapi's exadvapi_sddl.c through the augmented advapi32) against Windows
+# XP's answers for 134 texts, which the same program wrote on Windows XP
+# (test/sddltexttest_answers.h): the accounts LS and NS, the flags AI and AR,
+# object entries, rights as names and numbers, blanks, mistakes; parts, lists,
+# arguments, the ANSI forms, four threads at once. "SDDLTXT:" lines, console
+# and COM1.
+clang $CFLAGS ../test/sddltexttest.c -o sddltexttest.obj
+lld-link $LDEXE sddltexttest.obj kernel32.lib advapi32.lib /out:sddltexttest.exe
+PES="$PES sddltexttest.exe"
+
+echo "== drivermodelstest.exe (on-target test of Windows XP's choice of an INF's models section) =="
+# DRVMODEL.EXE: INF files written by the test, with the sections Windows XP
+# knows ([Manufacturer] with decorated names for a processor, a version, a kind
+# of system) -- which section the system's own setupapi.dll installs a driver
+# from, and SetupDiGetActualSectionToInstallEx (modules/exsetup/
+# exsetup_infmodels.c, exsetup_infview.c, exsetup_actualsection.c). The answers
+# are Windows XP SP3's.
+clang $CFLAGS ../test/drivermodelstest.c -o drivermodelstest.obj
+lld-link $LDEXE drivermodelstest.obj kernel32.lib setupapi.lib /out:drivermodelstest.exe
+PES="$PES drivermodelstest.exe"
+
 echo "== imagebasetest.exe (on-target test: every loaded DLL at the address it is linked for, as on Windows XP) =="
 # IMGBASE.EXE loads the system DLLs the installer augments (by name) and the
 # ExWrapper modules some XP functions forward to, then compares each loaded
@@ -1129,6 +1152,24 @@ echo "== servicejointest.exe (on-target test: the service controller serves prog
 clang $CFLAGS ../test/servicejointest.c -o servicejointest.obj
 lld-link $LDEXE servicejointest.obj kernel32.lib advapi32.lib /out:servicejointest.exe
 PES="$PES servicejointest.exe"
+
+echo "== servicehosttest.exe + two service DLLs (on-target test: Windows XP's service host) =="
+# SVCHTEST.EXE registers a group of services for Windows' own svchost.exe --
+# SVCHTST1.DLL exports SvchostPushServiceGlobals and is a service made for
+# Windows XP's host, SVCHTST2.DLL is the same source without that export -- and
+# looks at how the host runs them: the table of the process, the callback for a
+# service's end, the DLL that is unloaded, and the reason of a service that
+# cannot run (ExAdvapi's part of svchost.exe, exadvapi_servicehost.c). Windows
+# XP gives the same answers natively.
+clang $CFLAGS ../test/servicehosttest_service.c -o servicehosttest_service.obj
+lld-link $LDDLL /dll servicehosttest_service.obj kernel32.lib advapi32.lib /export:ServiceMain=_ServiceMain@8 \
+         /export:ServiceMainByAnotherName=_ServiceMainByAnotherName@8 \
+         /export:SvchostPushServiceGlobals=_SvchostPushServiceGlobals@4 /noimplib /out:servicehosttest_xp.dll
+lld-link $LDDLL /dll servicehosttest_service.obj kernel32.lib advapi32.lib /export:ServiceMain=_ServiceMain@8 \
+         /export:ServiceMainByAnotherName=_ServiceMainByAnotherName@8 /noimplib /out:servicehosttest_2000.dll
+clang $CFLAGS ../test/servicehosttest.c -o servicehosttest.obj
+lld-link $LDEXE servicehosttest.obj kernel32.lib advapi32.lib /out:servicehosttest.exe
+PES="$PES servicehosttest_xp.dll servicehosttest_2000.dll servicehosttest.exe"
 
 echo "== wtssessiontest.exe (on-target test: the local sessions through wtsapi32's WTSEnumerateSessions / WTSQuerySessionInformation) =="
 # WTSSESS.EXE dumps every answer of WTSEnumerateSessionsW/A and
@@ -1205,7 +1246,8 @@ EXNTOS_PARTS="exntos exntos_procinfo exntos_imagename exntos_handleinfo exntos_n
               exntos_partitionex exntos_biosdisks exntos_ctlcodes exntos_diskcodes \
               exntos_classlibrary exntos_classcodes exntos_cdromcodes exntos_aacscodes exntos_mountcodes \
               exntos_atacodes exntos_usbcodes exntos_securitycodes exntos_ipcodes exntos_diskwmi exntos_ndiswmi \
-              exntos_wmilib exntos_machinewmi exntos_keyboardwmi exntos_usbwmi exntos_brightness exntos_ldm exntos_dynamicdisks"
+              exntos_wmilib exntos_machinewmi exntos_keyboardwmi exntos_usbwmi exntos_brightness exntos_ldm exntos_dynamicdisks \
+              exntos_xpversion exntos_seexports exntos_usbtransfer exntos_devicerestart"
 for driver_source in $EXNTOS_PARTS; do
     clang $EXNTOS_CFLAGS ../modules/exntos/$driver_source.c -o $driver_source.obj
 done
@@ -1219,10 +1261,13 @@ for shared_source in $EXNTOS_SHARED; do
     clang $EXNTOS_CFLAGS -DEXNTOS_KERNEL_BUILD ../modules/exntdll/$shared_source.c -o exntos_$shared_source.obj
 done
 clang $EXNTOS_CFLAGS -DEXNTOS_KERNEL_BUILD -DEXFORMAT_NO_FLOATING_POINT ../core/exformat.c -o exntos_exformat.obj
+# Windows XP's rules for a version question are one code for programs and drivers
+# as well (exntos_xpversion.c): pure computation, no import.
+clang $EXNTOS_CFLAGS ../modules/exversion/exversion_verify.c -o exntos_exversion_verify.obj
 lld-link /driver /subsystem:native,5.00 /osversion:5.00 /entry:DriverEntry /nodefaultlib /release /Brepro \
          /base:0x10000 $(for part in $EXNTOS_PARTS; do printf '%s.obj ' $part; done) \
          $(for shared_source in $EXNTOS_SHARED; do printf 'exntos_%s.obj ' $shared_source; done) exntos_exformat.obj \
-         ntoskrnl.lib hal.lib /out:ExNtos.sys
+         exntos_exversion_verify.obj ntoskrnl.lib hal.lib /out:ExNtos.sys
 PES="$PES ExNtos.sys"
 
 # XPKTEST.SYS + XPKTEST.EXE (test/xpkexportstest_driver.c, test/xpkexportstest.c):
@@ -1381,6 +1426,17 @@ lld-link /driver /subsystem:native,5.00 /osversion:5.00 /entry:DriverEntry /node
 clang $CFLAGS ../test/xppnpdrivertest.c -o xppnpdrivertest.obj
 lld-link $LDEXE xppnpdrivertest.obj kernel32.lib advapi32.lib /out:xppnpdrivertest.exe
 PES="$PES xppnpdrivertest.sys xppnpdrivertest0.sys xppnpdrivertest.exe"
+
+# DEVREST.SYS + DEVREST.EXE (test/devicerestarttest_driver.c and .h,
+# test/devicerestarttest.c): Windows XP's restart of a device whose driver has
+# reported a failure (modules/exntos/exntos_devicerestart.c) -- the driver of a
+# device that fails on request, built for Windows 2000.
+clang $EXNTOS_CFLAGS ../test/devicerestarttest_driver.c -o devicerestarttest_driver.obj
+lld-link /driver /subsystem:native,5.00 /osversion:5.00 /entry:DriverEntry /nodefaultlib /release /Brepro \
+         /base:0x10000 devicerestarttest_driver.obj xpktest_ntoskrnl.lib /out:devicerestarttest.sys
+clang $CFLAGS ../test/devicerestarttest.c -o devicerestarttest.obj
+lld-link $LDEXE devicerestarttest.obj kernel32.lib advapi32.lib setupapi.lib /out:devicerestarttest.exe
+PES="$PES devicerestarttest.sys devicerestarttest.exe"
 
 # XPDRVSP.SYS + XPDRVST.EXE (test/xpdrvsettingstest_driver.c and .rc,
 # test/xpdrvsettingstest.c): the settings ExNtos.sys writes for a vendor's

@@ -8,6 +8,9 @@
 LIBRARY ntoskrnl.exe
 EXPORTS
 ; Windows XP's, under test
+RtlVerifyVersionInfo@16
+VerSetConditionMask@16
+SeExports DATA
 @HalExamineMBR@16
 @IoAssignDriveLetters@16
 @IoReadPartitionTable@16
@@ -80,3 +83,4 @@ memset
 ; a forwarded export (or the routine one forwards to), for the forwarder checks
 RtlMoveMemory@12
 RtlEqualUnicodeString@12
+MmIsAddressValid@4

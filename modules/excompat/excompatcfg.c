@@ -70,14 +70,24 @@
  *       restricted to the program's own CS4 product version (Photoshop.exe
  *       product 11, Bridge.exe product 3, ...). No module entry.
  *
- *   The module entry is shared: each preset adds its product to the entry's
+ *   ExCompatCfg /preset umdf
+ *       Microsoft's User-Mode Driver Framework for Windows XP, and WinUSB: the
+ *       products of Microsoft's driver kits -- 6.1.7600, 6.0.6001, 6.0.6000 --
+ *       in the module entry "*" (the co-installers a driver brings refuse
+ *       anything older than Windows XP SP2, in whichever program installs the
+ *       driver), an XP SP3 entry for the framework's driver host WUDFHost.exe
+ *       and for the service host of its service alone ("svchost.exe -k
+ *       WudfServiceGroup"), and one for update.exe, Microsoft's package
+ *       installer, only in a package that holds the framework or WinUSB.
+ *
+ *   The module entry is shared: each preset adds its products to the entry's
  *   list ("5.1.2600.3 product=14,49,6.0.5824") and keeps the products already
  *   there; a module entry giving another version is the administrator's own
  *   and is left alone.
  *
- *   ExCompatCfg /unpreset office2010 | chrome49 | xpsep | adobecs4
+ *   ExCompatCfg /unpreset office2010 | chrome49 | xpsep | adobecs4 | umdf
  *       Remove the preset's entries -- only those still holding exactly the
- *       value the preset writes -- and take its product out of the module
+ *       value the preset writes -- and take its products out of the module
  *       entry (which goes when no product is left).
  *
  *   ExCompatCfg /del <image.exe>
@@ -497,22 +507,43 @@ static int CmdDisable(void)
 /*===========================================================================
   Per-application entries (set / del / clear / status).
 ===========================================================================*/
-/* Append " product=N" -- the qualifier ExCompat honours (exc_imageversion.c)
-   -- to a stored version string. productArg must be a decimal number 1..65535
-   (a product version's major part is a WORD). Returns FALSE when it is not. */
+/* Append a text to a stored one; FALSE, and nothing changed, when it does not fit. */
+static BOOL AppendText(WCHAR *stored, DWORD storedChars, const char *text)
+{
+    ULONG pos = WLen(stored), i;
+
+    if (pos + AsciiLen(text) + 1 > storedChars) return FALSE;
+    for (i = 0; text[i] != 0; i++) stored[pos++] = (WCHAR)(BYTE)text[i];
+    stored[pos] = 0;
+    return TRUE;
+}
+
+/* Append " product=P[,P...]" -- the qualifier ExCompat honours
+   (exc_imageversion.c) -- to a stored version string. productArg holds one
+   product -- "14" or "6.0.5824" -- or several separated by commas, each with a
+   major number that is not 0. Returns FALSE when it does not. */
 static BOOL AppendProductQualifier(WCHAR *stored, DWORD storedChars, const WCHAR *productArg)
 {
-    static const char kQualifier[] = " product=";
-    EXC_PRODUCT product;
     WCHAR       productText[EXC_PRODUCT_TEXT_CHARS + 1];
-    ULONG       pos = WLen(stored), length, i;
+    EXC_PRODUCT product;
+    ULONG       pos, length, i;
 
-    /* one product -- "14" or "6.0.5824" -- whose major number is not 0 */
-    if (!ExcProductFromText(productArg, &product) || product.fields[0] == 0) return FALSE;
-    length = ExcFormatProduct(&product, productText);
-    if (pos + AsciiLen(kQualifier) + length + 1 > storedChars) return FALSE;
-    for (i = 0; kQualifier[i] != 0; i++) stored[pos++] = (WCHAR)kQualifier[i];
-    for (i = 0; i < length; i++) stored[pos++] = productText[i];
+    if (!AppendText(stored, storedChars, " product=")) return FALSE;
+    for (;;) {
+        for (length = 0; productArg[length] != 0 && productArg[length] != ','; length++) {
+            if (length >= EXC_PRODUCT_TEXT_CHARS) return FALSE;
+            productText[length] = productArg[length];
+        }
+        productText[length] = 0;
+        if (!ExcProductFromText(productText, &product) || product.fields[0] == 0) return FALSE;
+        pos = WLen(stored);
+        if (pos + length + 2 > storedChars) return FALSE;       /* a comma, or the end */
+        for (i = 0; i < length; i++) stored[pos++] = productText[i];
+        if (productArg[length] == 0) break;
+        stored[pos++] = ',';
+        stored[pos] = 0;
+        productArg += length + 1;
+    }
     stored[pos] = 0;
     return TRUE;
 }
@@ -597,10 +628,12 @@ static int CmdDel(const WCHAR *image)
 /* One program a preset saves an entry for: its file name, and the product
    version its entry is restricted to -- NULL for the preset's own product
    (one product for a whole family, as Office 2010's 14), or the program's own
-   where a suite's programs have each their own (Creative Suite 4's). */
+   where a suite's programs have each their own (Creative Suite 4's) --, or,
+   for a program whose version does not tell it, the files it is told by. */
 typedef struct _EXCC_PRESET_PROGRAM {
     const char *name;
     const char *product;
+    const char *companions;     /* NULL: none; else "file[,file...]", seen from the program's folder */
 } EXCC_PRESET_PROGRAM;
 
 static const EXCC_PRESET_PROGRAM kOffice2010Programs[] = {
@@ -700,9 +733,36 @@ static const EXCC_PRESET_PROGRAM kAdobeCs4Programs[] = {
     { "Adobe Media Encoder.exe",         "4"  },   /* Adobe Media Encoder CS4       */
 };
 
-/* One preset: its name, the product it is for (NULL where each program has
+/*---------------------------------------------------------------------------
+  umdf -- Microsoft's User-Mode Driver Framework 1.x and WinUSB, as the driver
+  kits for Windows Vista and Windows 7 (builds 6000, 6001 and 7600) give them
+  to the drivers of Windows XP. Every part asks for Windows XP SP2 or later:
+    * the co-installers a driver brings (WUDFUpdate_01009.dll, winusb-
+      coinstaller2.dll, ...), which setupapi loads into whichever program
+      installs the driver -- error 1150, "requires a newer version of Windows",
+      below it. They, and the framework's other modules, carry the driver kit's
+      build as their product version, which the module entry names. (The
+      Kernel-Mode Driver Framework's co-installer, which runs on Windows 2000,
+      has a version of its own, 1.9, and goes on seeing Windows 2000);
+    * Microsoft's package installer update.exe, which the co-installer starts
+      from the package it unpacks. It is the same program in every update of
+      every Windows; its entry applies in the packages that hold the
+      framework's or WinUSB's own files;
+    * the framework's platform library WUDFPlatform.dll, which asks ntdll, so
+      that the whole process must see Windows XP: the driver host WUDFHost.exe,
+      a process for the framework's drivers alone, and the service host of the
+      framework's one service -- the group WudfServiceGroup of svchost.exe --,
+      while every other group of services goes on seeing Windows 2000.
+---------------------------------------------------------------------------*/
+static const EXCC_PRESET_PROGRAM kUserModeDriverPrograms[] = {
+    { "WUDFHost.exe",                    "6", NULL },   /* 6.0.6000 to 6.1.7600          */
+    { "svchost.exe -k WudfServiceGroup", "5", NULL },   /* Windows 2000's own svchost.exe */
+    { "update.exe", NULL, "..\\wudfcustom.dll,..\\winusb.sys" },
+};
+
+/* One preset: its name, the products it is for (NULL where each program has
    its own), the programs that get an entry of their own (none for a preset
-   that relies on the module entry alone), and whether it puts its product in
+   that relies on the module entry alone), and whether it puts its products in
    the module entry "*". */
 typedef struct _EXCC_PRESET {
     const char                *name;
@@ -715,6 +775,7 @@ typedef struct _EXCC_PRESET {
 static const WCHAR kOffice2010Product[]          = { '1','4', 0 };
 static const WCHAR kChrome49Product[]            = { '4','9', 0 };
 static const WCHAR kXpsEssentialsPackProduct[]   = { '6','.','0','.','5','8','2','4', 0 };
+static const WCHAR kDriverKitProducts[]          = L"6.1.7600,6.0.6001,6.0.6000";
 
 static const EXCC_PRESET kPresets[] = {
     { "office2010", kOffice2010Product,        kOffice2010Programs,
@@ -723,6 +784,8 @@ static const EXCC_PRESET kPresets[] = {
     { "xpsep",      kXpsEssentialsPackProduct, NULL, 0, TRUE },
     { "adobecs4",   NULL,                      kAdobeCs4Programs,
       sizeof(kAdobeCs4Programs) / sizeof(kAdobeCs4Programs[0]), FALSE },
+    { "umdf",       kDriverKitProducts,        kUserModeDriverPrograms,
+      sizeof(kUserModeDriverPrograms) / sizeof(kUserModeDriverPrograms[0]), TRUE },
 };
 #define EXCC_PRESET_COUNT (sizeof(kPresets) / sizeof(kPresets[0]))
 
@@ -735,7 +798,7 @@ static BOOL PresetVersion(WCHAR *stored, DWORD storedChars)
 }
 
 /* The value a preset writes into the module entry "*": XP SP3, restricted to
-   the preset's product. FALSE for a preset without one. */
+   the preset's products. FALSE for a preset without one. */
 static BOOL PresetValue(const EXCC_PRESET *preset, WCHAR *stored, DWORD storedChars)
 {
     return preset->productArg != NULL && PresetVersion(stored, storedChars) &&
@@ -743,13 +806,17 @@ static BOOL PresetValue(const EXCC_PRESET *preset, WCHAR *stored, DWORD storedCh
 }
 
 /* The value a preset writes for one of its programs: XP SP3, restricted to
-   the program's own product, or to the preset's when the row names none. */
+   the files the row names, or to the program's own product, or to the preset's
+   products when the row names neither. */
 static BOOL PresetProgramValue(const EXCC_PRESET *preset, const EXCC_PRESET_PROGRAM *program,
                                WCHAR *stored, DWORD storedChars)
 {
     WCHAR ownProduct[EXC_PRODUCT_TEXT_CHARS + 1];
     ULONG i;
 
+    if (program->companions != NULL)
+        return PresetVersion(stored, storedChars) && AppendText(stored, storedChars, " with=") &&
+               AppendText(stored, storedChars, program->companions);
     if (program->product == NULL) return PresetValue(preset, stored, storedChars);
     for (i = 0; program->product[i] != 0 && i < EXC_PRODUCT_TEXT_CHARS; i++)
         ownProduct[i] = (WCHAR)program->product[i];
@@ -794,19 +861,19 @@ static BOOL SameEntryVersion(const WCHAR *a, const WCHAR *b)
            first.build == second.build && first.servicePack == second.servicePack;
 }
 
-/* Put the preset's product in the module entry "*" (remove == FALSE) or take
-   it out (remove == TRUE). The entry is shared by the presets: the products
+/* Put the preset's products in the module entry "*" (remove == FALSE) or take
+   them out (remove == TRUE). The entry is shared by the presets: the products
    other presets put there stay. An entry that gives another version than the
    preset's is the administrator's own and is left alone. Counts what changed
    and what was kept. */
-static void UpdateModuleEntry(HANDLE key, const EXCC_PRESET *preset, const WCHAR *presetValue, BOOL remove,
-                              ULONG *changed, ULONG *kept)
+static void UpdateModuleEntry(HANDLE key, const WCHAR *presetValue, BOOL remove, ULONG *changed, ULONG *kept)
 {
     WCHAR            existing[128], updated[128];
     EXC_PRODUCT_LIST products, presetProducts;
-    ULONG            i, at;
+    ULONG            own, i, at;
+    BOOL             differs = FALSE;
 
-    ExcEntryProducts(presetValue, &presetProducts);         /* the preset's own product, one */
+    ExcEntryProducts(presetValue, &presetProducts);         /* the preset's own products */
     if (!ReadSz(key, kModuleEntryName, existing, 128)) {
         if (!remove && WriteSz(key, kModuleEntryName, presetValue)) (*changed)++;
         return;
@@ -815,27 +882,27 @@ static void UpdateModuleEntry(HANDLE key, const EXCC_PRESET *preset, const WCHAR
         (*kept)++;                                          /* the administrator's own module entry */
         return;
     }
-    if (presetProducts.count == 0) return;                  /* (a preset always names its product) */
     ExcEntryProducts(existing, &products);
-    for (at = 0; at < products.count; at++)
-        if (ExcProductsEqual(&products.products[at], &presetProducts.products[0])) break;
-
-    if (!remove) {
-        if (at < products.count) return;                    /* the product is there already */
-        if (products.count >= EXC_ENTRY_PRODUCTS_MAX) { (*kept)++; return; }
-        products.products[products.count++] = presetProducts.products[0];
-    } else {
-        if (at == products.count) return;                   /* not there: nothing to take out */
-        for (i = at; i + 1 < products.count; i++) products.products[i] = products.products[i + 1];
-        products.count--;
-        if (products.count == 0) {
-            if (RegDeleteValueW(key, kModuleEntryName) == 0) (*changed)++;
-            return;
+    for (own = 0; own < presetProducts.count; own++) {
+        for (at = 0; at < products.count; at++)
+            if (ExcProductsEqual(&products.products[at], &presetProducts.products[own])) break;
+        if (!remove) {
+            if (at < products.count) continue;              /* the product is there already */
+            if (products.count >= EXC_ENTRY_PRODUCTS_MAX) { (*kept)++; break; }
+            products.products[products.count++] = presetProducts.products[own];
+        } else {
+            if (at == products.count) continue;             /* not there: nothing to take out */
+            for (i = at; i + 1 < products.count; i++) products.products[i] = products.products[i + 1];
+            products.count--;
         }
+        differs = TRUE;
     }
-    if (FormatModuleEntry(existing, &products, updated, 128) && WriteSz(key, kModuleEntryName, updated))
+    if (!differs) return;
+    if (products.count == 0) {
+        if (RegDeleteValueW(key, kModuleEntryName) == 0) (*changed)++;
+    } else if (FormatModuleEntry(existing, &products, updated, 128) && WriteSz(key, kModuleEntryName, updated)) {
         (*changed)++;
-    (void)preset;
+    }
 }
 
 /* /preset <name> (remove == FALSE) or /unpreset <name> (remove == TRUE). */
@@ -849,7 +916,7 @@ static int CmdPreset(const WCHAR *presetName, BOOL remove)
     for (i = 0; presetName != NULL && i < EXCC_PRESET_COUNT; i++)
         if (WEqualAsciiI(presetName, kPresets[i].name)) preset = &kPresets[i];
     if (preset == NULL) {
-        PrintA("ExCompatCfg: unknown preset (known: office2010, chrome49, xpsep, adobecs4).\r\n");
+        PrintA("ExCompatCfg: unknown preset (known: office2010, chrome49, xpsep, adobecs4, umdf).\r\n");
         return 1;
     }
     if (!PresetVersion(version, 64) || (preset->moduleEntry && !PresetValue(preset, moduleValue, 64))) {
@@ -878,7 +945,7 @@ static int CmdPreset(const WCHAR *presetName, BOOL remove)
             changed++;
         }
     }
-    if (preset->moduleEntry) UpdateModuleEntry(key, preset, moduleValue, remove, &changed, &kept);
+    if (preset->moduleEntry) UpdateModuleEntry(key, moduleValue, remove, &changed, &kept);
     if (!ReadSz(key, kModuleEntryName, moduleEntry, 128)) moduleEntry[0] = 0;
     RegCloseKey(key);
     /* e.g. "preset office2010: 37 entries saved as 5.1.2600.3 product=14, 2 existing kept;
@@ -1047,6 +1114,9 @@ static void Usage(void)
            "  /preset adobecs4          the Creative Suite 4 programs built on Adobe's OWL\r\n"
            "                            (Photoshop CS4, Bridge CS4, ...: XP SP3, each for\r\n"
            "                            its own CS4 product version)\r\n"
+           "  /preset umdf              the User-Mode Driver Framework and WinUSB for\r\n"
+           "                            Windows XP: their installers, their service and their\r\n"
+           "                            driver hosts see XP SP3\r\n"
            "  /unpreset <preset>        remove that preset's entries\r\n"
            "  /del <image.exe>          remove one saved entry\r\n"
            "  /clear                    remove all saved entries\r\n"

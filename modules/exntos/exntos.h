@@ -919,6 +919,7 @@ typedef struct _EXN_OSVERSIONINFOEXW {
 } EXN_OSVERSIONINFOEXW;
 void    ExnLearnServicePackVersion(void);               /* exntos_xprtl.c, DriverEntry      */
 NTSTATUS __stdcall ExnRtlGetVersion(EXN_OSVERSIONINFOEXW *versionInformation);
+void    ExnExtendSeExports(void);                       /* exntos_seexports.c, DriverEntry  */
 void    ExnStartProcessAccessors(void);                 /* exntos_psaccess.c, DriverEntry   */
 void    ExnStartSystemServices(void);                   /* exntos_services.c, DriverEntry   */
 BOOLEAN ExnEnsureSystemServicesKnown(void);             /* exntos_services.c, on first need */
@@ -1011,6 +1012,8 @@ typedef enum _EXN_XP_SERVICE {
     EXN_XP_SERVICE_OPEN_THREAD,                 /* NtOpenThread                  16 */
     EXN_XP_SERVICE_OPEN_THREAD_TOKEN,           /* NtOpenThreadToken             16 */
     EXN_XP_SERVICE_FILTER_TOKEN,                /* NtFilterToken                 24 */
+    EXN_XP_SERVICE_PLUG_PLAY_CONTROL,           /* NtPlugPlayControl             12: not an export, but
+                                                   exntos_devicerestart.c's */
     EXN_XP_SERVICE_COUNT
 } EXN_XP_SERVICE;
 
@@ -1197,6 +1200,7 @@ void    ExnBindLoadedXpDrivers(void);
 ULONG   ExnBindXpWmiProvider(PVOID imageBase, ULONG imageSize);         /* exntos_wmiprovider.c */
 ULONG   ExnBindXpStartIo(PVOID imageBase, ULONG imageSize);             /* exntos_startio.c     */
 ULONG   ExnBindXpHidMinidriver(PVOID imageBase, ULONG imageSize);       /* exntos_hidclass.c    */
+ULONG   ExnBindXpVersionCheck(PVOID imageBase, ULONG imageSize);        /* exntos_xpversion.c   */
 ULONG   ExnBindXpVideoMiniport(PVOID imageBase, ULONG imageSize);       /* exntos_dualview.c    */
 
 /* Windows XP's quick search for the drives of an IDE channel, given to
@@ -1207,6 +1211,17 @@ void    ExnBindIdeChannelDriver(PVOID imageBase, ULONG imageSize);
 /* Windows XP's ATA pass-through for the same driver (exntos_atacodes.c), at the
    same time. */
 void    ExnBindAtaPassThrough(PVOID imageBase, ULONG imageSize);
+
+/* Windows XP's rule for a device whose driver has reported a failure: it can be
+   started again (exntos_devicerestart.c). Called once the system's files can be read. */
+void    ExnStartDeviceRestartRule(void);
+
+/* Windows XP's transfers of any length on a USB pipe, for Windows 2000's USB 1.1
+   drivers (exntos_usbtransfer.c): called when usbd.sys and usbhub.sys are loaded. */
+#define EXN_USB_DRIVER          "usbd.sys"
+#define EXN_USB_HUB_DRIVER      "usbhub.sys"
+void    ExnBindUsbDriver(PVOID imageBase, ULONG imageSize);
+void    ExnBindUsbHubDriver(PVOID imageBase, ULONG imageSize);
 
 /* Windows XP's device control codes for Windows 2000's drivers
    (exntos_ctlcodes.c): the drivers that have started; and one of them whose

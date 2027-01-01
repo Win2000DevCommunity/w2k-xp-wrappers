@@ -308,6 +308,7 @@ static void __stdcall ExnFinishStartWithSystemFiles(PVOID driverObject, PVOID co
     (void)count;
     ExnEnsureSystemServicesKnown();         /* ntdll's service numbers, if no caller needed them yet */
     ExnEnsureThreadContextRoutines();       /* so that a first call at APC_LEVEL finds them too */
+    ExnStartDeviceRestartRule();            /* XP's rule: a device that failed can be started again */
     ExnStartXpBootDrivers();                /* the boot drivers built for Windows XP the loader left out */
     ExnServeControlCodes();                 /* Windows XP's device control codes for Windows 2000's drivers */
     ExnStartMachineWmi(driverObject);       /* what the firmware says about the machine, for WMI */
@@ -333,6 +334,7 @@ NTSTATUS __stdcall DriverEntry(PVOID driverObject, PVOID registryPath)
     ExnLearnTraceLogger();                  /* Windows 2000's trace logger, read from its code */
     ExnStartEventLogger();                  /* XP's process, thread and image events for WMI */
     ExnLearnServicePackVersion();           /* RtlGetVersion's service pack */
+    ExnExtendSeExports();                   /* SeExports with XP's accounts Local and Network Service */
     ExnStartProcessAccessors();             /* the layout, notify arrays and token type they need */
     ExnStartSystemServices();               /* ntdll's service numbers: read on first need */
     ExnStartRegistryCallbacks();            /* the key type and the service table, checked */

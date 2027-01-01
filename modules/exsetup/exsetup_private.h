@@ -84,6 +84,13 @@ typedef struct _EXS_GUID {                     /* GUID                         *
    flags (exsetup_infsection.c); their originals stay at the next aliases. */
 #define EXSETUP_ORIGINAL_INSTALL_FROM_INF_SECTION_W (EXSETUP_FIRST_ALIAS_ORDINAL + 1u)
 #define EXSETUP_ORIGINAL_INSTALL_FROM_INF_SECTION_A (EXSETUP_FIRST_ALIAS_ORDINAL + 2u)
+/* The functions behind which setupapi searches for drivers, repointed at ExSetup so that
+   it is there when INFs are read (exsetup_infview.c); their originals. */
+#define EXSETUP_ORIGINAL_BUILD_DRIVER_INFO_LIST (EXSETUP_FIRST_ALIAS_ORDINAL + 3u)
+#define EXSETUP_ORIGINAL_CALL_CLASS_INSTALLER   (EXSETUP_FIRST_ALIAS_ORDINAL + 4u)
+#define EXSETUP_ORIGINAL_SELECT_DEVICE          (EXSETUP_FIRST_ALIAS_ORDINAL + 5u)
+#define EXSETUP_ORIGINAL_SELECT_OEM_DRIVER      (EXSETUP_FIRST_ALIAS_ORDINAL + 6u)
+#define EXSETUP_ORIGINAL_GET_WIZARD_PAGE        (EXSETUP_FIRST_ALIAS_ORDINAL + 7u)
 
 /* Windows 2000's setupapi's own exports ExSetup builds on (build/setupapi.def). */
 __declspec(dllimport) DWORD WINAPI pSetupGetGlobalFlags(void);
@@ -125,6 +132,23 @@ __declspec(dllimport) BOOL   WINAPI SetupQueryInfFileInformationW(PVOID infInfor
                                                                  DWORD *requiredSize);
 __declspec(dllimport) DWORD  WINAPI GetFullPathNameW(PCWSTR fileName, DWORD bufferLength, PWSTR buffer,
                                                     PWSTR *filePart);
+
+/* Make setupapi read every INF with the models section meant for this Windows, in this
+   process (exsetup_infview.c). */
+VOID ExSetupReadInfsForThisWindows(void);
+
+/* SP_ALTPLATFORM_INFO (setupapi.h, version 1): another system than the running one. Windows
+   XP's version 2 goes on with the first version of Windows whose signatures count. */
+typedef struct _EXS_ALTPLATFORM_INFO {
+    DWORD cbSize;
+    DWORD Platform;                            /* VER_PLATFORM_...             */
+    DWORD MajorVersion;
+    DWORD MinorVersion;
+    WORD  ProcessorArchitecture;               /* PROCESSOR_ARCHITECTURE_...   */
+    WORD  Reserved;
+} EXS_ALTPLATFORM_INFO;
+#define EXS_ALTPLATFORM_INFO_SIZE_1         sizeof(EXS_ALTPLATFORM_INFO)
+#define EXS_ALTPLATFORM_INFO_SIZE_2         (sizeof(EXS_ALTPLATFORM_INFO) + 2u * sizeof(DWORD))
 
 /* An SP_INF_INFORMATION for `infSpec` (a name to search for, or an open
    INF's handle), in setupapi's own allocation (MyFree); NULL with the last
@@ -192,6 +216,7 @@ __declspec(dllimport) VOID  WINAPI SetLastError(DWORD error);
 __declspec(dllimport) VOID  WINAPI GetSystemTime(SYSTEMTIME *systemTime);
 __declspec(dllimport) UINT  WINAPI GetSystemDirectoryW(PWSTR buffer, UINT size);
 __declspec(dllimport) PWSTR WINAPI lstrcpynW(PWSTR destination, PCWSTR source, INT maximum);
+__declspec(dllimport) PWSTR WINAPI lstrcpyW(PWSTR destination, PCWSTR source);
 __declspec(dllimport) INT   WINAPI lstrlenW(PCWSTR string);
 
 __declspec(dllimport) LONG WINAPI RegOpenKeyExW(EXS_HKEY key, PCWSTR subKey, DWORD options, DWORD access,

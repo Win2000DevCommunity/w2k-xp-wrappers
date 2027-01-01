@@ -435,6 +435,17 @@
 #   XPHIDP.SYS         DllInitialize and DllUnload of hidclass.sys
 #                      (ExNtos.sys): the driver, built for Windows XP, is the
 #                      minidriver of a virtual HID device that comes and goes
+#   DEVREST.EXE        on-target test of Windows XP's restart of a device whose
+#   DEVREST.SYS        driver has reported a failure (ExNtos.sys): the driver of
+#                      a device that fails on request
+#   DRVMODEL.EXE       on-target test of the models section an INF has for
+#                      Windows XP, and of SetupDiGetActualSectionToInstallEx
+#                      (ExSetup): INFs of its own, text and compiled
+#   SDDLTXT.EXE        on-target test of Windows XP's security descriptors as
+#                      text, both ways (ExAdvapi)
+#   SVCHTEST.EXE       on-target test of Windows XP's service host (ExAdvapi in
+#   SVCHTST1.DLL       svchost.exe): a group of services of its own, one made
+#   SVCHTST2.DLL       for Windows XP's host, one as Windows 2000 has them
 #   XPDVT.EXE          on-target test of Windows XP's DualView
 #   XPDVP.SYS          (VideoPortCreateSecondaryDisplay, ExNtos.sys): miniport
 #   XPDVD.DLL          and display driver of QEMU's bochs-display, one adapter
@@ -778,6 +789,20 @@ XP_HID_PRESENCE_TEST_BINARY="$REPO_DIR/build/xphidpresencetest.exe"
 [ -f "$XP_HID_PRESENCE_TEST_BINARY" ] || fail "missing $XP_HID_PRESENCE_TEST_BINARY (run build/build.sh)"
 XP_HID_PRESENCE_TEST_DRIVER="$REPO_DIR/build/xphidpresencetest.sys"
 [ -f "$XP_HID_PRESENCE_TEST_DRIVER" ] || fail "missing $XP_HID_PRESENCE_TEST_DRIVER (run build/build.sh)"
+DEVICE_RESTART_TEST_BINARY="$REPO_DIR/build/devicerestarttest.exe"
+[ -f "$DEVICE_RESTART_TEST_BINARY" ] || fail "missing $DEVICE_RESTART_TEST_BINARY (run build/build.sh)"
+DEVICE_RESTART_TEST_DRIVER="$REPO_DIR/build/devicerestarttest.sys"
+[ -f "$DEVICE_RESTART_TEST_DRIVER" ] || fail "missing $DEVICE_RESTART_TEST_DRIVER (run build/build.sh)"
+DRIVER_MODELS_TEST_BINARY="$REPO_DIR/build/drivermodelstest.exe"
+[ -f "$DRIVER_MODELS_TEST_BINARY" ] || fail "missing $DRIVER_MODELS_TEST_BINARY (run build/build.sh)"
+SDDL_TEXT_TEST_BINARY="$REPO_DIR/build/sddltexttest.exe"
+[ -f "$SDDL_TEXT_TEST_BINARY" ] || fail "missing $SDDL_TEXT_TEST_BINARY (run build/build.sh)"
+SERVICE_HOST_TEST_BINARY="$REPO_DIR/build/servicehosttest.exe"
+[ -f "$SERVICE_HOST_TEST_BINARY" ] || fail "missing $SERVICE_HOST_TEST_BINARY (run build/build.sh)"
+SERVICE_HOST_TEST_XP_SERVICE="$REPO_DIR/build/servicehosttest_xp.dll"
+[ -f "$SERVICE_HOST_TEST_XP_SERVICE" ] || fail "missing $SERVICE_HOST_TEST_XP_SERVICE (run build/build.sh)"
+SERVICE_HOST_TEST_W2K_SERVICE="$REPO_DIR/build/servicehosttest_2000.dll"
+[ -f "$SERVICE_HOST_TEST_W2K_SERVICE" ] || fail "missing $SERVICE_HOST_TEST_W2K_SERVICE (run build/build.sh)"
 XP_DUALVIEW_TEST_BINARY="$REPO_DIR/build/xpdualviewtest.exe"
 [ -f "$XP_DUALVIEW_TEST_BINARY" ] || fail "missing $XP_DUALVIEW_TEST_BINARY (run build/build.sh)"
 XP_DUALVIEW_TEST_MINIPORT="$REPO_DIR/build/xpdualviewtest.sys"
@@ -1000,6 +1025,13 @@ mcopy -o -i "$FAT_TARGET" "$XP_DRIVER_SETTINGS_TEST_BINARY"  "::/XPDRVST.EXE"
 mcopy -o -i "$FAT_TARGET" "$XP_DRIVER_SETTINGS_TEST_DRIVER"  "::/XPDRVSP.SYS"
 mcopy -o -i "$FAT_TARGET" "$XP_HID_PRESENCE_TEST_BINARY"     "::/XPHIDT.EXE"
 mcopy -o -i "$FAT_TARGET" "$XP_HID_PRESENCE_TEST_DRIVER"     "::/XPHIDP.SYS"
+mcopy -o -i "$FAT_TARGET" "$DEVICE_RESTART_TEST_BINARY"      "::/DEVREST.EXE"
+mcopy -o -i "$FAT_TARGET" "$DEVICE_RESTART_TEST_DRIVER"      "::/DEVREST.SYS"
+mcopy -o -i "$FAT_TARGET" "$DRIVER_MODELS_TEST_BINARY"       "::/DRVMODEL.EXE"
+mcopy -o -i "$FAT_TARGET" "$SDDL_TEXT_TEST_BINARY"           "::/SDDLTXT.EXE"
+mcopy -o -i "$FAT_TARGET" "$SERVICE_HOST_TEST_BINARY"        "::/SVCHTEST.EXE"
+mcopy -o -i "$FAT_TARGET" "$SERVICE_HOST_TEST_XP_SERVICE"    "::/SVCHTST1.DLL"
+mcopy -o -i "$FAT_TARGET" "$SERVICE_HOST_TEST_W2K_SERVICE"   "::/SVCHTST2.DLL"
 mcopy -o -i "$FAT_TARGET" "$XP_DUALVIEW_TEST_BINARY"         "::/XPDVT.EXE"
 mcopy -o -i "$FAT_TARGET" "$XP_DUALVIEW_TEST_MINIPORT"       "::/XPDVP.SYS"
 mcopy -o -i "$FAT_TARGET" "$XP_DUALVIEW_TEST_DISPLAY_DRIVER" "::/XPDVD.DLL"

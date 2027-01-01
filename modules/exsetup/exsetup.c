@@ -29,7 +29,16 @@
                        verification and installation that obey setupapi's
                        global flags;
     exsetup_policy.c   pSetupGetRealSystemTime (779890B1): Windows XP's
-                       driver-signing policy channel.
+                       driver-signing policy channel;
+    exsetup_actualsection.c
+                       SetupDiGetActualSectionToInstallExW / A (7794B3CD,
+                       7794EC92): an install section's form for a system;
+    exsetup_infmodels.c, exsetup_infview.c
+                       Windows XP's choice of a manufacturer's models section
+                       (GetDecoratedModelsSection, 779669AA), for the search for
+                       drivers of Windows 2000's setupapi;
+    exsetup_oeminf.c, exsetup_infsection.c, exsetup_computertype.c
+                       (their own headers).
 
   They work on Windows 2000's setupapi itself: its global flags word (read
   through its own pSetupGetGlobalFlags and stored through its original
@@ -263,9 +272,17 @@ BOOL WINAPI ExSetuppSetupIsUserAdmin(void)
 
 /*===========================================================================
   DllEntry.
+
+  setupapi calls into ExSetup from now on (exsetup_infview.c), so ExSetup stays for
+  the life of the process, and setupapi, which it imports, with it.
 ===========================================================================*/
+#define EXS_DLL_PROCESS_ATTACH 1u
 BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
 {
-    (void)instance; (void)reason; (void)reserved;
+    (void)reserved;
+    if (reason == EXS_DLL_PROCESS_ATTACH) {
+        ExCorePinModuleForProcessLifetime((HMODULE)instance);
+        ExSetupReadInfsForThisWindows();
+    }
     return TRUE;
 }

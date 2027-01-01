@@ -241,6 +241,11 @@ static const EXN_XP_EXPORT g_xpKernelExports[] = {
     { EXN_EXPORT_FROM_KERNEL, "RtlClearBit",          (PVOID)ExnRtlClearBit,              NULL },
     { EXN_EXPORT_FROM_KERNEL, "RtlTestBit",           (PVOID)ExnRtlTestBit,               NULL },
 
+    /* Is this Windows new enough (exntos_xpversion.c)? Microsoft's User-Mode
+       Driver Framework asks; its two drivers import both. */
+    { EXN_EXPORT_FROM_KERNEL, "RtlVerifyVersionInfo", (PVOID)ExnRtlVerifyVersionInfo,     NULL },
+    { EXN_EXPORT_FROM_KERNEL, "VerSetConditionMask",  (PVOID)ExnVerSetConditionMask,      NULL },
+
     /* The debug print with a component and a level, through Windows XP's
        debug-print filter (exntos_dbgprint.c, exntos_debugfilter.c). Adobe
        Drive CS4's file-system driver, ADFS.SYS, imports DbgPrintEx. */
@@ -810,6 +815,9 @@ static void __stdcall KernelImageLoaded(UNICODE_STRING *fullImageName, HANDLE pr
     }
     /* A keyboard's type for WMI (exntos_keyboardwmi.c). */
     if (PathNamesFile(fullImageName, EXN_KEYBOARD_DRIVER)) ExnBindKeyboardDriver(imageInfo->ImageBase, imageInfo->ImageSize);
+    /* Windows XP's USB transfers of any length (exntos_usbtransfer.c). */
+    if (PathNamesFile(fullImageName, EXN_USB_DRIVER)) ExnBindUsbDriver(imageInfo->ImageBase, imageInfo->ImageSize);
+    if (PathNamesFile(fullImageName, EXN_USB_HUB_DRIVER)) ExnBindUsbHubDriver(imageInfo->ImageBase, imageInfo->ImageSize);
     /* Windows XP's control codes for a driver that starts later than the
        disks' (exntos_ctlcodes.c). */
     ExnServedDriverLoaded(fullImageName);

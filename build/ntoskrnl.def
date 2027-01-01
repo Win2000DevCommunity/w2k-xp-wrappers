@@ -149,6 +149,7 @@ _aullrem
 ; The video port's buffers, DMA adapters and registry flush
 ; (exntos_videoprt.c).
 IoAllocateMdl@20
+IoBuildPartialMdl@16
 MmProbeAndLockPages@12
 IoGetDmaAdapter@12
 ZwFlushKey@4
@@ -227,6 +228,9 @@ IoCancelIrp@4
 SeQueryInformationToken@12
 MmMapIoSpace@16
 MmUnmapIoSpace@8
+MmUnmapLockedPages@8
 ; A driver's WMI blocks (exntos_diskwmi.c, exntos_ndiswmi.c, exntos_machinewmi.c, exntos_keyboardwmi.c)
 IoWMIRegistrationControl@8
 RtlMultiByteToUnicodeN@20
+; The table of well-known SIDs and privileges (exntos_seexports.c)
+SeExports DATA

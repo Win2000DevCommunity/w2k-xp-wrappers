@@ -40,6 +40,11 @@ void      __stdcall ExnRtlSetBit(PVOID bitMapHeader, ULONG bitNumber);
 void      __stdcall ExnRtlClearBit(PVOID bitMapHeader, ULONG bitNumber);
 BOOLEAN   __stdcall ExnRtlTestBit(PVOID bitMapHeader, ULONG bitNumber);
 
+/* exntos_xpversion.c */
+NTSTATUS  __stdcall ExnRtlVerifyVersionInfo(const EXN_OSVERSIONINFOEXW *versionInformation, ULONG typeMask,
+                                            ULONGLONG conditionMask);
+ULONGLONG __stdcall ExnVerSetConditionMask(ULONGLONG conditionMask, ULONG typeMask, UCHAR condition);
+
 /* exntos_dbgprint.c: the debug print with a component and a level (the
    arguments block is the i386 va_list, a pointer into the caller's stack). */
 ULONG     __cdecl   ExnDbgPrintEx(ULONG componentId, ULONG level, const char *format, ...);

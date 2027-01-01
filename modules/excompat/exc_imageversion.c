@@ -300,24 +300,23 @@ BOOL ExcEntryVersion(const WCHAR *entry, EXC_VERSION *version)
     return TRUE;
 }
 
-/* Where the "product=" token of an entry starts its numbers, or NULL. A token
-   starts the entry or follows a separator (space, tab, comma, semicolon); the
-   key is matched without regard to case. */
-static const WCHAR *ExcEntryProductNumbers(const WCHAR *entry)
+/* Where the value of an entry's token `key` ("product=", "with=") starts, or NULL
+   when the entry has none. A token starts the entry or follows a separator
+   (space, tab, comma, semicolon); the key is matched without regard to case. */
+static const WCHAR *ExcEntryTokenValue(const WCHAR *entry, const char *key)
 {
-    static const char kProductKey[] = "product=";
     ULONG i, j;
 
     for (i = 0; entry[i] != 0; i++) {
         if (i > 0 && entry[i - 1] != ' ' && entry[i - 1] != '\t' &&
             entry[i - 1] != ',' && entry[i - 1] != ';')
             continue;
-        for (j = 0; kProductKey[j] != 0; j++) {
+        for (j = 0; key[j] != 0; j++) {
             WCHAR c = entry[i + j];
             if (c >= 'A' && c <= 'Z') c = (WCHAR)(c + ('a' - 'A'));
-            if (c != (WCHAR)kProductKey[j]) break;
+            if (c != (WCHAR)key[j]) break;
         }
-        if (kProductKey[j] == 0) return &entry[i + j];
+        if (key[j] == 0) return &entry[i + j];
     }
     return NULL;
 }
@@ -365,7 +364,7 @@ void ExcEntryProducts(const WCHAR *entry, EXC_PRODUCT_LIST *list)
 
     list->count = 0;
     if (entry == NULL) return;
-    cursor = ExcEntryProductNumbers(entry);
+    cursor = ExcEntryTokenValue(entry, "product=");
     if (cursor == NULL) return;
     for (;;) {
         EXC_PRODUCT product;
@@ -431,4 +430,65 @@ BOOL ExcProductListAdmits(const EXC_PRODUCT_LIST *list, ULONG productVersionMS, 
         if (k == product->fieldCount) return TRUE;  /* every number it gives is the image's */
     }
     return FALSE;
+}
+
+static BOOL ExcIsBlank(WCHAR character)
+{
+    return character == ' ' || character == '\t';
+}
+
+/* Copy the characters [first, end) into `text`, NUL-terminated. FALSE when there
+   are none, or they need more than `capacity` characters with the NUL. */
+static BOOL ExcCopyText(const WCHAR *first, const WCHAR *end, WCHAR *text, ULONG capacity)
+{
+    ULONG length = (ULONG)(end - first), i;
+
+    if (length == 0 || length >= capacity) return FALSE;
+    for (i = 0; i < length; i++) text[i] = first[i];
+    text[length] = 0;
+    return TRUE;
+}
+
+BOOL ExcEntryCompanion(const WCHAR *entry, ULONG index, WCHAR *file, ULONG capacity)
+{
+    const WCHAR *first, *end;
+
+    if (entry == NULL) return FALSE;
+    first = ExcEntryTokenValue(entry, "with=");
+    while (first != NULL) {
+        for (end = first; *end != 0 && *end != ',' && !ExcIsBlank(*end); end++) {}
+        if (index == 0) return ExcCopyText(first, end, file, capacity);
+        if (*end != ',') break;                         /* the last one */
+        first = end + 1;
+        index--;
+    }
+    return FALSE;
+}
+
+BOOL ExcServiceHostGroup(const WCHAR *commandLine, WCHAR *group, ULONG capacity)
+{
+    const WCHAR *cursor = commandLine, *first;
+    BOOL         groupIsNext = FALSE;
+
+    if (commandLine == NULL) return FALSE;
+    while (*cursor != 0 && !ExcIsBlank(*cursor)) cursor++;          /* the program */
+    for (;;) {
+        while (ExcIsBlank(*cursor)) cursor++;
+        if (*cursor == 0) return FALSE;
+        if ((*cursor == '-' || *cursor == '/') && cursor[1] != 0) {
+            /* an option: one letter, "k" among all others */
+            if (cursor[1] == 'k' || cursor[1] == 'K') groupIsNext = TRUE;
+            cursor += 2;
+            continue;
+        }
+        if (*cursor == '"' && cursor[1] != 0) {
+            first = ++cursor;
+            while (*cursor != 0 && *cursor != '"') cursor++;
+        } else {
+            first = cursor;
+            while (*cursor != 0 && !ExcIsBlank(*cursor)) cursor++;
+        }
+        if (groupIsNext) return ExcCopyText(first, cursor, group, capacity);
+        if (*cursor != 0) cursor++;                                 /* a word nobody asked for */
+    }
 }

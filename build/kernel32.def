@@ -426,6 +426,8 @@ SleepEx@8
     AreFileApisANSI@0
     lstrcmpA@8
     IsDBCSLeadByteEx@8
+    GetCPInfo@8
+    lstrcpyW@8
     ReadConsoleA@20
     ReadConsoleInputA@16
     MoveFileW@8

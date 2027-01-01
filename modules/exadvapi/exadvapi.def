@@ -45,6 +45,13 @@ EXPORTS
     ;     form; the augmented advapi32 repoints its own names here ---
     ConvertStringSidToSidW=ExAdvapiConvertStringSidToSidW
     ConvertStringSidToSidA=ExAdvapiConvertStringSidToSidA
+    ; --- security descriptors as text, with Windows XP's accounts ("LS", "NS")
+    ;     and inheritance flags ("AI", "AR") (exadvapi_sddl.c); repointed here
+    ;     like the two above ---
+    ConvertStringSecurityDescriptorToSecurityDescriptorW=ExAdvapiConvertStringSecurityDescriptorToSecurityDescriptorW
+    ConvertStringSecurityDescriptorToSecurityDescriptorA=ExAdvapiConvertStringSecurityDescriptorToSecurityDescriptorA
+    ConvertSecurityDescriptorToStringSecurityDescriptorW=ExAdvapiConvertSecurityDescriptorToStringSecurityDescriptorW
+    ConvertSecurityDescriptorToStringSecurityDescriptorA=ExAdvapiConvertSecurityDescriptorToStringSecurityDescriptorA
     ; --- Windows XP's SERVICE_ACCEPT_SESSIONCHANGE (exadvapi_svcsession.c):
     ;     the augmented advapi32 repoints these here (ADVAPI32_SERVICE_
     ;     REDIRECTS; the originals stay at advapi32 ordinals 1160..1162).
@@ -60,6 +67,11 @@ EXPORTS
     QueryServiceConfigA=ExAdvapiQueryServiceConfigA
     StartServiceW=ExAdvapiStartServiceW
     StartServiceA=ExAdvapiStartServiceA
+    ; --- Windows XP's service host in Windows 2000's svchost.exe
+    ;     (exadvapi_servicehost.c): the table of routines its services share,
+    ;     their stop callbacks, the unloading of their DLLs; the original stays
+    ;     at advapi32 ordinal 1210 ---
+    StartServiceCtrlDispatcherW=ExAdvapiStartServiceCtrlDispatcherW
     ; --- the service controller serves programs while it is still starting the
     ;     automatic services (exadvapi_servicestart.c): called by ExCompat in
     ;     services.exe before its own code runs ---

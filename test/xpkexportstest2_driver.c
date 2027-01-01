@@ -60,6 +60,13 @@
                     miniport's device are only bound)
     scsiport-*      ScsiPortQuerySystemTime; PortNotification is
                     ScsiPortNotification
+    version-check-* VerSetConditionMask's bits; RtlVerifyVersionInfo about
+                    Windows XP SP3, which a driver built for Windows XP that
+                    imports it is told on Windows 2000 too: as new as that, not
+                    newer, and what it answers to a question without a type
+    se-exports-*    SeExports: members Windows 2000 has as well, and Windows XP's
+                    after them (Local Service, Network Service, three
+                    privileges)
     forwarder-*     the libraries' forwarded exports (VideoPortMoveMemory,
                     NdisEqualString, ScsiPortReadPortUchar) still bound to the
                     kernel's and the HAL's routines they forward to
@@ -729,6 +736,106 @@ static void TestTokensAndSecurity(void)
     if (event != NULL) ZwClose(event);
 }
 
+/*--------------------------------------------------------------------------
+  "Is this Windows new enough?" (exntos_xpversion.c), and the kernel's table of
+  well-known SIDs and privileges (exntos_seexports.c).
+---------------------------------------------------------------------------*/
+__declspec(dllimport) ULONGLONG __stdcall VerSetConditionMask(ULONGLONG conditionMask, ULONG typeMask, UCHAR condition);
+__declspec(dllimport) NTSTATUS  __stdcall RtlVerifyVersionInfo(const EXN_OSVERSIONINFOEXW *requested, ULONG typeMask,
+                                                               ULONGLONG conditionMask);
+#define VER_MINORVERSION_               0x01UL
+#define VER_MAJORVERSION_               0x02UL
+#define VER_BUILDNUMBER_                0x04UL
+#define VER_SERVICEPACKMAJOR_           0x20UL
+#define VER_EQUAL_                      1
+#define VER_GREATER_EQUAL_              3
+#define VER_LESS_                       4
+#define STATUS_REVISION_MISMATCH_       ((NTSTATUS)0xC0000059L)
+
+/* The answer about one version and service pack, all four members compared by `condition`. */
+static NTSTATUS AskVersion(ULONG major, ULONG minor, ULONG build, USHORT servicePack, UCHAR condition)
+{
+    static const ULONG types[] = { VER_MAJORVERSION_, VER_MINORVERSION_, VER_BUILDNUMBER_, VER_SERVICEPACKMAJOR_ };
+    EXN_OSVERSIONINFOEXW requested;
+    ULONGLONG conditions = 0;
+    ULONG typeMask = 0, index;
+    memset(&requested, 0, sizeof(requested));
+    requested.dwOSVersionInfoSize = sizeof(requested);
+    requested.dwMajorVersion = major;
+    requested.dwMinorVersion = minor;
+    requested.dwBuildNumber = build;
+    requested.wServicePackMajor = servicePack;
+    for (index = 0; index < sizeof(types) / sizeof(types[0]); index++) {
+        conditions = VerSetConditionMask(conditions, types[index], condition);
+        typeMask |= types[index];
+    }
+    return RtlVerifyVersionInfo(&requested, typeMask, conditions);
+}
+
+static void TestVersionCheck(void)
+{
+    ULONGLONG mask = VerSetConditionMask(0, VER_MAJORVERSION_, VER_GREATER_EQUAL_);
+    NTSTATUS status;
+    Check(mask == 0x8000000000000018ULL, "version-check-mask", (ULONG)mask);
+    mask = VerSetConditionMask(mask, VER_SERVICEPACKMAJOR_, VER_LESS_);
+    Check(mask == 0x8000000000020018ULL, "version-check-mask-of-two", (ULONG)mask);
+    Check(VerSetConditionMask(mask, 0, VER_EQUAL_) == 0, "version-check-mask-without-type", 0);
+
+    status = AskVersion(5, 1, 2600, 3, VER_EQUAL_);
+    Check(status == STATUS_SUCCESS, "version-check-is-xp-sp3", (ULONG)status);
+    status = AskVersion(5, 1, 2600, 2, VER_GREATER_EQUAL_);
+    Check(status == STATUS_SUCCESS, "version-check-xp-sp2-or-later", (ULONG)status);
+    status = AskVersion(5, 0, 2195, 4, VER_GREATER_EQUAL_);
+    Check(status == STATUS_SUCCESS, "version-check-2000-sp4-or-later", (ULONG)status);
+    status = AskVersion(6, 0, 6000, 0, VER_LESS_);
+    Check(status == STATUS_SUCCESS, "version-check-before-vista", (ULONG)status);
+    status = AskVersion(6, 0, 6000, 0, VER_GREATER_EQUAL_);
+    Check(status == STATUS_REVISION_MISMATCH_, "version-check-not-vista", (ULONG)status);
+    status = AskVersion(5, 1, 2600, 4, VER_GREATER_EQUAL_);
+    Check(status == STATUS_REVISION_MISMATCH_, "version-check-no-later-pack", (ULONG)status);
+    {
+        EXN_OSVERSIONINFOEXW requested;
+        memset(&requested, 0, sizeof(requested));
+        requested.dwOSVersionInfoSize = sizeof(requested);
+        status = RtlVerifyVersionInfo(&requested, 0, 0);
+        Check(status == STATUS_INVALID_PARAMETER, "version-check-without-type", (ULONG)status);
+    }
+}
+
+/* SE_EXPORTS (ntifs.h): 23 privileges, then the SIDs; Windows XP's members are at its end. */
+__declspec(dllimport) extern UCHAR *SeExports;
+#define SE_CREATE_TOKEN_PRIVILEGE_      0x000
+#define SE_TCB_PRIVILEGE_               0x028
+#define SE_WORLD_SID_                   0x0BC
+#define SE_LOCAL_SERVICE_SID_           0x128
+#define SE_NETWORK_SERVICE_SID_         0x12C
+#define SE_MANAGE_VOLUME_PRIVILEGE_     0x130
+#define SE_IMPERSONATE_PRIVILEGE_       0x138
+#define SE_CREATE_GLOBAL_PRIVILEGE_     0x140
+
+static BOOLEAN PrivilegeIs(ULONG offset, ULONG value)
+{
+    const ULONG *luid = (const ULONG *)(SeExports + offset);
+    return luid[0] == value && luid[1] == 0;
+}
+/* A SID with one sub-authority. */
+static BOOLEAN SidIs(ULONG offset, UCHAR authority, ULONG subAuthority)
+{
+    const UCHAR *sid = *(const UCHAR *const *)(SeExports + offset);
+    return MmIsAddressValid((PVOID)sid) && sid[0] == 1 && sid[1] == 1 && sid[2] == 0 && sid[6] == 0 && sid[7] == authority &&
+           *(const ULONG *)(sid + 8) == subAuthority;
+}
+static void TestSecurityExports(void)
+{
+    Check(PrivilegeIs(SE_CREATE_TOKEN_PRIVILEGE_, 2) && PrivilegeIs(SE_TCB_PRIVILEGE_, 7), "se-exports-privileges", 0);
+    Check(SidIs(SE_WORLD_SID_, 1, 0), "se-exports-everyone", 0);
+    Check(SidIs(SE_LOCAL_SERVICE_SID_, 5, 19), "se-exports-local-service", 0);
+    Check(SidIs(SE_NETWORK_SERVICE_SID_, 5, 20), "se-exports-network-service", 0);
+    Check(PrivilegeIs(SE_MANAGE_VOLUME_PRIVILEGE_, 28), "se-exports-manage-volume", 0);
+    Check(PrivilegeIs(SE_IMPERSONATE_PRIVILEGE_, 29), "se-exports-impersonate", 0);
+    Check(PrivilegeIs(SE_CREATE_GLOBAL_PRIVILEGE_, 30), "se-exports-create-global", 0);
+}
+
 /*---------------------------------------------------------------------------
   NDIS.
 ---------------------------------------------------------------------------*/
@@ -921,6 +1028,8 @@ static NTSTATUS __stdcall DispatchDeviceControl(PVOID deviceObject, PVOID irp)
         TestSecurityRoutines();
         TestJobsAndServices();
         TestTokensAndSecurity();
+        TestVersionCheck();
+        TestSecurityExports();
         TestNdis();
         TestVideoPort();
         TestScsiPort();

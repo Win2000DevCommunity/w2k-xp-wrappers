@@ -20,6 +20,9 @@ Windows 2000. This suite checks:
     misbehave (AddressSanitizer + UndefinedBehaviorSanitizer, 32-bit build);
   * the "product=" qualifier parser, and the entry's version parser
     (ExcEntryVersion, which ExCompat and ExVersion share);
+  * the "with=" qualifier -- the files that tell one package's installer from
+    another's -- and the group of services Windows' service host was started for,
+    read from its command line as svchost.exe reads it;
   * optionally, real binaries: if EXC_IMAGE_SAMPLES names one or more
     directories (separated by ':') of PE files -- e.g. an Office 2010 install
     and a Windows 2000 system32, which are not redistributed with this
@@ -440,6 +443,52 @@ def entry_cases():
         check(run("version", text) == expected, "entry version %r -> %s" % (text, expected))
 
 
+def companion_cases():
+    """The files an entry asks to lie with the program ("with=")."""
+    installer = r"5.1.2600.3 with=..\wudfcustom.dll,..\winusb.sys,..\wudfupdate.inf"
+    expectations = [
+        # (entry, room in characters, answer)
+        (installer, 260, r"files=..\wudfcustom.dll|..\winusb.sys|..\wudfupdate.inf"),
+        (r"5.1.2600.3 with=one.dll", 260, "files=one.dll"),
+        (r"5.1.2600.3 WITH=One.DLL", 260, "files=One.DLL"),                    # the key in any case, the file as written
+        (r"5.1.2600.3 product=6 with=a.sys,b.sys", 260, "files=a.sys|b.sys"),
+        (r"5.1.2600.3 with=a.sys,b.sys product=6", 260, "files=a.sys|b.sys"),
+        ("5.1.2600.3\twith=a.sys\tproduct=6", 260, "files=a.sys"),
+        ("5.1.2600.3 product=14", 260, "none"), ("5.1.2600.3", 260, "none"), ("", 260, "none"),
+        ("5.1.2600.3 with=", 260, "none"), ("5.1.2600.3 with= a.sys", 260, "none"),
+        ("5.1.2600.3 xwith=a.sys", 260, "none"),                               # another word
+        ("5.1.2600.3 with=a.sys,", 260, "files=a.sys"),                        # nothing after the comma
+        # room: a file needs its characters and the NUL
+        ("5.1.2600.3 with=abcd.sys", 9, "files=abcd.sys"), ("5.1.2600.3 with=abcd.sys", 8, "none"),
+        ("5.1.2600.3 with=abcd.sys", 0, "none"),
+    ]
+    for text, capacity, expected in expectations:
+        check(run("companions", text, str(capacity)) == expected, "companions of %r -> %s" % (text, expected))
+
+
+def service_group_cases():
+    """The group of services in the service host's command line."""
+    expectations = [
+        # (command line, room in characters, answer)
+        (r"C:\WINNT\system32\svchost.exe -k WudfServiceGroup", 64, "group=WudfServiceGroup"),
+        (r"D:\WINDOWS\System32\svchost.exe  -k\tnetsvcs".replace(r"\t", "\t"), 64, "group=netsvcs"),
+        (r"svchost.exe /K rpcss", 64, "group=rpcss"),
+        (r'svchost -k "my services"', 64, "group=my services"),
+        (r"svchost -knetsvcs", 64, "group=netsvcs"),                           # svchost reads on right after the letter
+        (r"svchost -k netsvcs -x", 64, "group=netsvcs"),
+        (r"svchost -x -k netsvcs", 64, "group=netsvcs"),                       # other options mean nothing to it
+        (r"svchost word -k netsvcs", 64, "group=netsvcs"),
+        (r"svchost", 64, "none"), (r"svchost ", 64, "none"), ("", 64, "none"),
+        (r"svchost -k", 64, "none"), (r"svchost -k  ", 64, "none"), (r"svchost -", 64, "none"),
+        (r"svchost netsvcs", 64, "none"),
+        # room: the group and its NUL
+        (r"svchost -k netsvcs", 8, "group=netsvcs"), (r"svchost -k netsvcs", 7, "none"),
+        (r"svchost -k netsvcs", 0, "none"),
+    ]
+    for text, capacity, expected in expectations:
+        check(run("group", text, str(capacity)) == expected, "service group of %r -> %s" % (text, expected))
+
+
 def sample_cases():
     roots = [d for d in os.environ.get("EXC_IMAGE_SAMPLES", "").split(":") if d]
     if not roots:
@@ -519,6 +568,8 @@ def main():
     export_name_cases()
     fuzz_cases(pe_image(seed))
     entry_cases()
+    companion_cases()
+    service_group_cases()
     sample_cases()
     return report()
 

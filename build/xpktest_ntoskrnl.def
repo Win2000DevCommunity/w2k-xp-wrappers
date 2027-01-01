@@ -193,3 +193,10 @@ KeInitializeTimer@4
 KeSetTimerEx@20
 PoCallDriver@8
 PoStartNextPowerIrp@4
+; Windows 2000's, for test/devicerestarttest_driver.c (DEVREST.SYS)
+IoAttachDeviceToDeviceStack@8
+IoDetachDevice@4
+IoInvalidateDeviceState@4
+IoRegisterDeviceInterface@16
+IoSetDeviceInterfaceState@8
+RtlFreeUnicodeString@4

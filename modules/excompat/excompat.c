@@ -77,8 +77,11 @@
  *          data : "major.minor.build.servicepack"  e.g. "5.1.2600.3",
  *                 optionally followed by " product=N": the entry then applies
  *                 only to an image whose version resource gives product
- *                 version N.x (see "The product qualifier" below), e.g.
- *                 "5.1.2600.3 product=14" for the Office 2010 programs.
+ *                 version N.x (see "The qualifiers" below), e.g.
+ *                 "5.1.2600.3 product=14" for the Office 2010 programs, or by
+ *                 " with=FILE": only to an image that lies with that file.
+ *        value: svchost.exe -k <group>: the service host for that group of
+ *               services alone.
  *   2. The fcwin2k / Microsoft application-compatibility "Layers" store, so a
  *      compatibility saved with fcwin2k itself is honoured too:
  *        HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers
@@ -126,6 +129,10 @@ __declspec(dllimport) BOOL    WINAPI GetVersionExW(void *lpVersionInformation);
 __declspec(dllimport) void    WINAPI SetLastError(DWORD err);
 /* Windows XP's layers travel in the environment variable __COMPAT_LAYER. */
 __declspec(dllimport) DWORD   WINAPI GetEnvironmentVariableW(LPCWSTR name, LPWSTR buffer, DWORD size);
+/* What an entry asks for besides the image's name: files beside it, and the group
+   of services Windows' service host was started for. */
+__declspec(dllimport) DWORD   WINAPI GetFileAttributesW(LPCWSTR path);
+__declspec(dllimport) LPWSTR  WINAPI GetCommandLineW(void);
 __declspec(dllimport) BOOL    WINAPI SetEnvironmentVariableW(LPCWSTR name, LPCWSTR value);
 __declspec(dllimport) UINT    WINAPI GetSystemDirectoryW(LPWSTR buffer, UINT size);
 /* The Layers store is keyed by a program's long path (as Windows XP looks it up). */
@@ -459,41 +466,6 @@ static void ExcLayerToVersion(const EX_VERSION_LAYER *layer, EXC_VERSION *ver)
 }
 
 /*===========================================================================
-  The product qualifier of an AppCompat entry.
-
-  An entry may name, after its version, the product -- or the products -- it
-  is meant for ("5.1.2600.3 product=14", "5.1.2600.3 product=14,49,6.0.5824");
-  it then applies only to an image whose version resource carries one of
-  those product versions (a product names the leading numbers of a product
-  version: 14 is every 14.x, 6.0.5824 only 6.0.5824.x). The parser lives in
-  exc_imageversion.c (pure computation, host-tested); this module asks it about
-  its own process image here, and about a freshly created child's image in the
-  CreateProcessW hook below (ExcChildImageIsProduct).
-===========================================================================*/
-/*
- * Whether this process's own image satisfies an entry's product qualifier
- * (always, for an entry without one). The image's product version is read once.
- */
-static BOOL ExcEntryAppliesToThisImage(const WCHAR *entry)
-{
-    static BOOL              productKnown = FALSE, productReadable = FALSE;
-    static EXC_FIXED_VERSION imageVersion;
-    EXC_PRODUCT_LIST         required;
-
-    ExcEntryProducts(entry, &required);
-    if (required.count == 0) return TRUE;
-    if (!productKnown) {
-        /* GetModuleHandleW(NULL) is the process's own image. DllEntry runs under
-           the loader lock, so this one-time initialisation is not raced. */
-        productReadable = ExcImageFixedVersion(ExcReadMappedImage, NULL,
-                                               (const BYTE *)GetModuleHandleW(NULL), &imageVersion);
-        productKnown = TRUE;
-    }
-    return productReadable &&
-           ExcProductListAdmits(&required, imageVersion.productVersionMS, imageVersion.productVersionLS);
-}
-
-/*===========================================================================
   Per-process decisions, taken from one gathering of this process's identity.
 
   ExCompat loads into every process, so the NT-registry resolution and the
@@ -600,12 +572,87 @@ static BOOL ExcDeriveStemName(const WCHAR *name, WCHAR *stemOut, ULONG stemChars
 
 /* Whether an entry is a choice of the user's for a program -- "remember this
    program", in ExSpoofGui -- and not one of ExWrapper's own for a product:
-   those name the product (ExCompatCfg's presets). */
+   those name the product, or the files it comes with (ExCompatCfg's presets). */
 static BOOL ExcEntryIsUsersChoice(const WCHAR *entry)
 {
     EXC_PRODUCT_LIST products;
+    WCHAR            companion[MAX_PATH];
+
     ExcEntryProducts(entry, &products);
-    return products.count == 0;
+    return products.count == 0 && !ExcEntryCompanion(entry, 0, companion, MAX_PATH);
+}
+
+/*===========================================================================
+  The qualifiers of an AppCompat entry.
+
+  An entry may name, after its version, the product -- or the products -- it
+  is meant for ("5.1.2600.3 product=14", "5.1.2600.3 product=14,49,6.0.5824");
+  it then applies only to an image whose version resource carries one of
+  those product versions (a product names the leading numbers of a product
+  version: 14 is every 14.x, 6.0.5824 only 6.0.5824.x). It may also name files
+  that come with the program it means ("5.1.2600.3 with=..\wudfcustom.dll"),
+  and then applies only when one of them lies there, seen from the image's own
+  folder. The parsers live in exc_imageversion.c (pure computation,
+  host-tested); this module asks them about its own process image here, and
+  about the product of a freshly created child's image in the CreateProcessW
+  hook below (ExcChildImageIsProduct).
+===========================================================================*/
+
+/* Whether one of the files an entry names lies with this process's image (always,
+   for an entry that names none). */
+static BOOL ExcCompanionLiesWithThisImage(const EXC_IMAGE_CONTEXT *ctx, const WCHAR *entry)
+{
+    WCHAR companion[MAX_PATH], path[2 * MAX_PATH];
+    ULONG folderLength = (ULONG)(ctx->baseName - ctx->imagePath), index, i;
+
+    for (index = 0; ExcEntryCompanion(entry, index, companion, MAX_PATH); index++) {
+        for (i = 0; i < folderLength; i++) path[i] = ctx->imagePath[i];      /* with its backslash */
+        for (i = 0; companion[i] != 0; i++) path[folderLength + i] = companion[i];
+        path[folderLength + i] = 0;
+        if (GetFileAttributesW(path) != 0xFFFFFFFFUL /* INVALID_FILE_ATTRIBUTES */) return TRUE;
+    }
+    return index == 0;
+}
+
+/*
+ * Whether this process's own image satisfies an entry's qualifiers (always, for
+ * an entry without one). The image's product version is read once.
+ */
+static BOOL ExcEntryAppliesToThisImage(const EXC_IMAGE_CONTEXT *ctx, const WCHAR *entry)
+{
+    static BOOL              productKnown = FALSE, productReadable = FALSE;
+    static EXC_FIXED_VERSION imageVersion;
+    EXC_PRODUCT_LIST         required;
+
+    if (!ExcCompanionLiesWithThisImage(ctx, entry)) return FALSE;
+    ExcEntryProducts(entry, &required);
+    if (required.count == 0) return TRUE;
+    if (!productKnown) {
+        /* GetModuleHandleW(NULL) is the process's own image. DllEntry runs under
+           the loader lock, so this one-time initialisation is not raced. */
+        productReadable = ExcImageFixedVersion(ExcReadMappedImage, NULL,
+                                               (const BYTE *)GetModuleHandleW(NULL), &imageVersion);
+        productKnown = TRUE;
+    }
+    return productReadable &&
+           ExcProductListAdmits(&required, imageVersion.productVersionMS, imageVersion.productVersionLS);
+}
+
+/*
+ * Windows' service host is the same program for every group of services; the store
+ * can name one group, "svchost.exe -k WudfServiceGroup", so that the services of
+ * that group see another Windows and all others the running one. Builds that name
+ * for this process; FALSE when it is no service host.
+ */
+#define EXC_SERVICE_HOST_IMAGE  "svchost.exe"
+static BOOL ExcServiceHostEntryName(const EXC_IMAGE_CONTEXT *ctx, WCHAR *name, ULONG capacity)
+{
+    static const char kNameStart[] = EXC_SERVICE_HOST_IMAGE " -k ";
+    ULONG length;
+
+    if (!ExcImageIsNamed(ctx, EXC_SERVICE_HOST_IMAGE) || capacity <= sizeof(kNameStart)) return FALSE;
+    for (length = 0; kNameStart[length] != 0; length++) name[length] = (WCHAR)(unsigned char)kNameStart[length];
+    return ExcServiceHostGroup(GetCommandLineW(), name + length, capacity - length);
 }
 
 /*
@@ -626,12 +673,22 @@ static BOOL ExcDecideVersion(const EXC_IMAGE_CONTEXT *ctx, EXC_VERSION *ver, BOO
     *isUsersChoice = FALSE;
     if (!ctx->valid) return FALSE;
 
+    /* (0) The service host for one group of services. */
+    if (ExcServiceHostEntryName(ctx, stem, MAX_PATH) &&
+        ExcReadStringValue(ctx->ntOpenKey, ctx->ntQueryValueKey, ctx->ntClose,
+                           kExcAppCompatKey, stem, value, 128) &&
+        ExcEntryVersion(value, ver) && ExcEntryAppliesToThisImage(ctx, value)) {
+        *isUsersChoice = ExcEntryIsUsersChoice(value);
+        return TRUE;
+    }
+
     /* (1) ExWrapper's explicit store, keyed by base name (e.g. "setup.exe").
-       An entry restricted to a product (see "The product qualifier") applies
-       only when this image is of that product; otherwise the search goes on. */
+       An entry restricted to a product or to what comes with certain files (see
+       "The qualifiers") applies only when this image is that; otherwise the
+       search goes on. */
     if (ExcReadStringValue(ctx->ntOpenKey, ctx->ntQueryValueKey, ctx->ntClose,
                            kExcAppCompatKey, ctx->baseName, value, 128) &&
-        ExcEntryVersion(value, ver) && ExcEntryAppliesToThisImage(value)) {
+        ExcEntryVersion(value, ver) && ExcEntryAppliesToThisImage(ctx, value)) {
         *isUsersChoice = ExcEntryIsUsersChoice(value);
         return TRUE;
     }
@@ -642,7 +699,7 @@ static BOOL ExcDecideVersion(const EXC_IMAGE_CONTEXT *ctx, EXC_VERSION *ver, BOO
     if (ExcDeriveStemName(ctx->baseName, stem, MAX_PATH) &&
         ExcReadStringValue(ctx->ntOpenKey, ctx->ntQueryValueKey, ctx->ntClose,
                            kExcAppCompatKey, stem, value, 128) &&
-        ExcEntryVersion(value, ver) && ExcEntryAppliesToThisImage(value)) {
+        ExcEntryVersion(value, ver) && ExcEntryAppliesToThisImage(ctx, value)) {
         *isUsersChoice = ExcEntryIsUsersChoice(value);
         return TRUE;
     }
@@ -1387,6 +1444,8 @@ static BOOL ExcChildNeedsShim(LPCWSTR appName, LPCWSTR cmdLine)
  * restricted to (none when it names none): the child does not exist
  * yet, so that qualifier is checked against its image once it is created
  * (ExcChildImageIsProduct). Used to spoof the child's PEB synchronously, below.
+ * An entry that names files is left to the child's own ExCompat: the programs it
+ * is for have windows, and so get it.
  */
 static BOOL ExcChildSpoofVersion(LPCWSTR appName, LPCWSTR cmdLine, EXC_VERSION *ver,
                                  EXC_PRODUCT_LIST *requiredProducts)
@@ -1394,6 +1453,7 @@ static BOOL ExcChildSpoofVersion(LPCWSTR appName, LPCWSTR cmdLine, EXC_VERSION *
     WCHAR name[MAX_PATH];
     WCHAR stem[MAX_PATH];
     WCHAR value[128];
+    WCHAR scratch[MAX_PATH];
 
     requiredProducts->count = 0;
     if (!g_ctx.valid) return FALSE;
@@ -1401,7 +1461,7 @@ static BOOL ExcChildSpoofVersion(LPCWSTR appName, LPCWSTR cmdLine, EXC_VERSION *
 
     if (ExcReadStringValue(g_ctx.ntOpenKey, g_ctx.ntQueryValueKey, g_ctx.ntClose,
                            kExcAppCompatKey, name, value, 128) &&
-        ExcEntryVersion(value, ver)) {
+        ExcEntryVersion(value, ver) && !ExcEntryCompanion(value, 0, scratch, MAX_PATH)) {
         ExcEntryProducts(value, requiredProducts);
         return TRUE;
     }
@@ -1409,7 +1469,7 @@ static BOOL ExcChildSpoofVersion(LPCWSTR appName, LPCWSTR cmdLine, EXC_VERSION *
     if (ExcDeriveStemName(name, stem, MAX_PATH) &&
         ExcReadStringValue(g_ctx.ntOpenKey, g_ctx.ntQueryValueKey, g_ctx.ntClose,
                            kExcAppCompatKey, stem, value, 128) &&
-        ExcEntryVersion(value, ver)) {
+        ExcEntryVersion(value, ver) && !ExcEntryCompanion(value, 0, scratch, MAX_PATH)) {
         ExcEntryProducts(value, requiredProducts);
         return TRUE;
     }
