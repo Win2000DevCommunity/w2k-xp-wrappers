@@ -409,7 +409,7 @@ void TestAta(DWORD number)
             TestReading(device);
             TestRefusals(device);
             TestRights(disk);
-            if (disk == number) {
+            if (number != 0 && disk == number) {        /* 0: there is no scratch disk */
                 TestAtaWriting(disk);
                 TestTimeOut(device);
             }

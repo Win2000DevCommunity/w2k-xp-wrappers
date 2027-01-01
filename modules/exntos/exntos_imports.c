@@ -240,7 +240,10 @@ void ExnBindLoadedXpDrivers(void)
         ExnBindXpDriverImage(module->ImageBase, module->ImageSize);
         if (ExnIsModuleNamed(module, EXN_KEYBOARD_DRIVER)) ExnBindKeyboardDriver(module->ImageBase, module->ImageSize);
         if (ExnIsModuleNamed(module, EXN_USB_DRIVER)) ExnBindUsbDriver(module->ImageBase, module->ImageSize);
-        if (ExnIsModuleNamed(module, EXN_USB_HUB_DRIVER)) ExnBindUsbHubDriver(module->ImageBase, module->ImageSize);
+        if (ExnIsModuleNamed(module, EXN_USB_HUB_DRIVER)) {
+            ExnBindUsbHubDriver(module->ImageBase, module->ImageSize);
+            ExnBindUsbDeviceReset(module->ImageBase, module->ImageSize);
+        }
         if (!ExnIsModuleNamed(module, EXN_IDE_CHANNEL_DRIVER)) continue;
         ExnBindIdeChannelDriver(module->ImageBase, module->ImageSize);
         ExnBindAtaPassThrough(module->ImageBase, module->ImageSize);

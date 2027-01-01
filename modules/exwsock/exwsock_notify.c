@@ -130,9 +130,11 @@ static DWORD LearnChangeNotificationHandle(void)
 
 BOOL WINAPI ExWsockCancelIPChangeNotify(PVOID notifyOverlapped)
 {
-    DWORD error = 0;
+    DWORD callersError = GetLastError(), error = 0;
     if (g_changeNotificationHandle == NULL) error = LearnChangeNotificationHandle();
     if (error == 0) error = Withdraw(g_changeNotificationHandle, notifyOverlapped);
-    if (error != 0) SetLastError(error);
+    /* A success leaves the last error alone, as Windows XP's; finding the handle
+       has changed it. */
+    SetLastError(error != 0 ? error : callersError);
     return error == 0;
 }

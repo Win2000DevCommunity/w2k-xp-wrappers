@@ -93,6 +93,8 @@ void *memset(void *target, int value, unsigned int bytes);
 extern const char *g_part;                      /* which part the checks belong to */
 BOOL Check(BOOL passed, const char *check, DWORD value);
 DWORD FailedChecks(void);
+/* The result's line, and the end of the program: for a check after which nothing can be asked any more. */
+void EndTest(void);
 BOOL Same(const char *check, DWORD value, DWORD expected);
 BOOL SameText(const char *check, LPCWSTR value, LPCWSTR expected);
 /* A check about a class or a property, whose name is shown. */
@@ -267,6 +269,12 @@ BOOL RunAsNewUser(LPCWSTR switches, DWORD *exitCode);
 void CheckMethods(void);                        /* xpwmiclassestest_methods.c */
 void CheckEvents(void);                         /* xpwmiclassestest_events.c  */
 void ListenAndShow(DWORD seconds, LPCWSTR query);
+void CheckWhileClassesChange(void);
+/* A thread that makes a class in a namespace and deletes it again and again: each time the event system
+   builds itself anew. When it does not come to an end, EndClassChanges ends the test. */
+typedef struct { LPCWSTR Namespace; HANDLE Thread; BOOL volatile IsOver; LONG volatile Changes; } CLASS_CHANGER;
+void BeginClassChanges(CLASS_CHANGER *changer, LPCWSTR namespacePath);
+void EndClassChanges(CLASS_CHANGER *changer);
 void CheckConsumers(void);                      /* xpwmiclassestest_consumers.c */
 void CheckTriggers(void);
 void CheckFilters(void);                        /* xpwmiclassestest_filters.c */

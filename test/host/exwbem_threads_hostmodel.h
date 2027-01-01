@@ -70,19 +70,22 @@ DWORD GetTickCount(void)
     return (DWORD)(((unsigned long long)now.tv_sec * 1000 + (unsigned)now.tv_nsec / 1000000) * CLOCK_SPEED);
 }
 
-/* An event that resets itself. */
-typedef struct { pthread_mutex_t Mutex; pthread_cond_t Changed; int IsSet; } EVENT;
+static BOOL volatile g_noEvents;                /* none can be made */
+/* An event: one that resets itself, or not. */
+typedef struct { pthread_mutex_t Mutex; pthread_cond_t Changed; int IsSet, IsManual; } EVENT;
 HANDLE CreateEventW(PVOID attributes, BOOL manualReset, BOOL initialState, LPCWSTR name)
 {
-    EVENT *event = (EVENT *)calloc(1, sizeof(*event));
+    EVENT *event;
     pthread_condattr_t clock;
     (void)attributes; (void)name;
-    if (manualReset) abort();
+    if (g_noEvents) return NULL;
+    event = (EVENT *)calloc(1, sizeof(*event));
     pthread_condattr_init(&clock);
     pthread_condattr_setclock(&clock, CLOCK_MONOTONIC);
     pthread_mutex_init(&event->Mutex, NULL);
     pthread_cond_init(&event->Changed, &clock);
     event->IsSet = initialState;
+    event->IsManual = manualReset;
     return event;
 }
 BOOL SetEvent(HANDLE handle)
@@ -90,7 +93,16 @@ BOOL SetEvent(HANDLE handle)
     EVENT *event = (EVENT *)handle;
     pthread_mutex_lock(&event->Mutex);
     event->IsSet = 1;
-    pthread_cond_signal(&event->Changed);
+    if (event->IsManual) pthread_cond_broadcast(&event->Changed);
+    else pthread_cond_signal(&event->Changed);
+    pthread_mutex_unlock(&event->Mutex);
+    return TRUE;
+}
+BOOL ResetEvent(HANDLE handle)
+{
+    EVENT *event = (EVENT *)handle;
+    pthread_mutex_lock(&event->Mutex);
+    event->IsSet = 0;
     pthread_mutex_unlock(&event->Mutex);
     return TRUE;
 }
@@ -110,11 +122,12 @@ DWORD WaitForSingleObject(HANDLE handle, DWORD milliseconds)
         else isLate = pthread_cond_timedwait(&event->Changed, &event->Mutex, &until) != 0;
     }
     isSet = event->IsSet;
-    event->IsSet = 0;
+    if (!event->IsManual) event->IsSet = 0;
     pthread_mutex_unlock(&event->Mutex);
     return isSet ? 0 : 258;
 }
 
+#define THREAD_HANDLE ((HANDLE)0x7)
 static long volatile g_threads;                 /* of the module's, that run */
 static BOOL volatile g_noThreads;
 typedef struct { DWORD (*Routine)(PVOID); PVOID Parameter; } STARTED;
@@ -138,9 +151,17 @@ HANDLE CreateThread(PVOID attributes, SIZE_T stackBytes, DWORD (*routine)(PVOID)
     __atomic_add_fetch(&g_threads, 1, __ATOMIC_SEQ_CST);
     if (pthread_create(&thread, NULL, RunThread, started) != 0) abort();
     pthread_detach(thread);
-    return (HANDLE)0x7;
+    return THREAD_HANDLE;
 }
-BOOL    CloseHandle(HANDLE handle) { return handle == (HANDLE)0x7; }
+BOOL CloseHandle(HANDLE handle)
+{
+    EVENT *event = (EVENT *)handle;
+    if (handle == THREAD_HANDLE) return TRUE;
+    pthread_cond_destroy(&event->Changed);
+    pthread_mutex_destroy(&event->Mutex);
+    free(event);
+    return TRUE;
+}
 DWORD   GetCurrentThreadId(void)                { return (DWORD)gettid(); }
 LONG    InterlockedIncrement(LONG volatile *value) { return __atomic_add_fetch(value, 1, __ATOMIC_SEQ_CST); }
 LONG    InterlockedDecrement(LONG volatile *value) { return __atomic_sub_fetch(value, 1, __ATOMIC_SEQ_CST); }

@@ -817,10 +817,13 @@ static void __stdcall KernelImageLoaded(UNICODE_STRING *fullImageName, HANDLE pr
     if (PathNamesFile(fullImageName, EXN_KEYBOARD_DRIVER)) ExnBindKeyboardDriver(imageInfo->ImageBase, imageInfo->ImageSize);
     /* Windows XP's USB transfers of any length (exntos_usbtransfer.c). */
     if (PathNamesFile(fullImageName, EXN_USB_DRIVER)) ExnBindUsbDriver(imageInfo->ImageBase, imageInfo->ImageSize);
-    if (PathNamesFile(fullImageName, EXN_USB_HUB_DRIVER)) ExnBindUsbHubDriver(imageInfo->ImageBase, imageInfo->ImageSize);
+    if (PathNamesFile(fullImageName, EXN_USB_HUB_DRIVER)) {
+        ExnBindUsbHubDriver(imageInfo->ImageBase, imageInfo->ImageSize);
+        ExnBindUsbDeviceReset(imageInfo->ImageBase, imageInfo->ImageSize);
+    }
     /* Windows XP's control codes for a driver that starts later than the
-       disks' (exntos_ctlcodes.c). */
-    ExnServedDriverLoaded(fullImageName);
+       disks', and its answers for USB devices (exntos_ctlcodes.c). */
+    ExnServedDriverLoaded(fullImageName, imageInfo->ImageBase, imageInfo->ImageSize);
     /* Windows XP's steps in a change of the desktop's displays
        (exntos_displaychange.c). */
     if (PathNamesFile(fullImageName, "win32k.sys")) ExnBindWindowManager(imageInfo->ImageBase, imageInfo->ImageSize);

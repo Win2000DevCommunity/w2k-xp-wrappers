@@ -98,6 +98,7 @@ typedef ULONG               KAFFINITY;
 #define STATUS_DATATYPE_MISALIGNMENT    ((NTSTATUS)0x80000002L)
 #define STATUS_ACCESS_DENIED            ((NTSTATUS)0xC0000022L)
 #define STATUS_INVALID_IMAGE_FORMAT     ((NTSTATUS)0xC000007BL)
+#define STATUS_TIMEOUT                  ((NTSTATUS)0x00000102L)     /* a wait has ended with its time    */
 #define STATUS_PENDING                  ((NTSTATUS)0x00000103L)
 #define STATUS_MORE_PROCESSING_REQUIRED ((NTSTATUS)0xC0000016L)     /* a completion routine keeps the request */
 #define STATUS_BUFFER_TOO_SMALL         ((NTSTATUS)0xC0000023L)
@@ -187,6 +188,7 @@ typedef struct _OBJECT_NAME_INFORMATION {
 #define STACK_IO_CONTROL_CODE           0x0C    /* Parameters.DeviceIoControl.IoControlCode     */
 #define STACK_TYPE3_INPUT_BUFFER        0x10    /* Parameters.DeviceIoControl.Type3InputBuffer: the
                                                    caller's own address (METHOD_NEITHER)        */
+#define STACK_DEVICE_OBJECT             0x14    /* DeviceObject: the device the request goes to  */
 #define STACK_FILE_OBJECT               0x18    /* FileObject: the caller's open device          */
 #define STACK_COMPLETION_ROUTINE        0x1C    /* CompletionRoutine: of the driver above ...    */
 #define STACK_COMPLETION_CONTEXT        0x20    /* ... and its Context                           */
@@ -1222,12 +1224,17 @@ void    ExnStartDeviceRestartRule(void);
 #define EXN_USB_HUB_DRIVER      "usbhub.sys"
 void    ExnBindUsbDriver(PVOID imageBase, ULONG imageSize);
 void    ExnBindUsbHubDriver(PVOID imageBase, ULONG imageSize);
+/* Windows XP's reset of a USB device that has no configuration yet, for the same
+   usbhub.sys (exntos_usbmsdescriptors.c), at the same time. */
+void    ExnBindUsbDeviceReset(PVOID imageBase, ULONG imageSize);
 
-/* Windows XP's device control codes for Windows 2000's drivers
-   (exntos_ctlcodes.c): the drivers that have started; and one of them whose
-   file the kernel has just loaded (`fullImageName` ends with `fileName`). */
+/* Windows XP's device control codes for Windows 2000's drivers, and its answers to
+   some of the Plug and Play manager's questions (exntos_ctlcodes.c): what DriverEntry
+   prepares; the drivers that have started; and a driver whose file the kernel has just
+   loaded, which may be one of them. */
+void    ExnPrepareServedDrivers(void);
 void    ExnServeControlCodes(void);
-void    ExnServedDriverLoaded(const UNICODE_STRING *fullImageName);
+void    ExnServedDriverLoaded(const UNICODE_STRING *fullImageName, PVOID imageBase, ULONG imageSize);
 
 /* Requests to another driver's device that wait for the answer
    (exntos_deviceio.c; PASSIVE_LEVEL). `returnedLength` may be NULL. */

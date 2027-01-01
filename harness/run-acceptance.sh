@@ -75,6 +75,10 @@ SERIAL_LOG="$VM_DIR/acceptance-serial.log"
 QEMU_STDERR_LOG="$VM_DIR/acceptance-qemu.log"
 QEMU_PID_FILE="$VM_DIR/acceptance-qemu.pid"
 RUN_LOG="$VM_DIR/acceptance-run.log"
+TEST_DISC="$VM_DIR/acceptance-disc.iso"
+USB_TEST_DEVICES="$REPO_DIR/harness/usb_test_devices.py"
+USB_TEST_SOCKETS="$VM_DIR/acceptance-usb"
+USB_TEST_LOG="$VM_DIR/acceptance-usb.log"
 SCREENSHOT_NAME=acceptance-last
 # shellcheck source=guest_session.sh
 . "$REPO_DIR/harness/guest_session.sh"
@@ -112,6 +116,18 @@ else
     log "boot: fresh copy of $(basename "$CLEAN_MASTER_IMAGE") + data disk $(basename "$DATA_IMAGE")${PHASE_B_MODE:+ (upgrade run, phase B mode $PHASE_B_MODE)}"
     [ "${EXW_DUALVIEW:-0}" = 1 ] &&
         export QEMU_EXTRA_ARGS="${QEMU_EXTRA_ARGS:-} -device bochs-display -device bochs-display"
+    # A data disc for the CD-ROM part of the control-code test (XPCODES.EXE): the
+    # repository's own documents.
+    rm -f "$TEST_DISC"
+    if genisoimage -quiet -V EXWTEST -J -r -o "$TEST_DISC" "$REPO_DIR"/*.md; then
+        export QEMU_EXTRA_ARGS="${QEMU_EXTRA_ARGS:-} -drive file=$TEST_DISC,if=ide,index=2,media=cdrom,readonly=on"
+    else
+        log "WARNING: no data disc (genisoimage is missing): XPCODES.EXE will miss it"
+    fi
+    # A USB controller for the test of Microsoft's USB descriptors (MSDESC.EXE); what will be
+    # plugged into it waits for its program, which is started when the test is ready.
+    mkdir -p "$USB_TEST_SOCKETS"
+    export QEMU_EXTRA_ARGS="${QEMU_EXTRA_ARGS:-} -device pci-ohci,id=usbtest,num-ports=15 $(python3 "$USB_TEST_DEVICES" --qemu-arguments "$USB_TEST_SOCKETS" usbtest.0)"
     start_guest "$RUN_IMAGE" "$DATA_IMAGE"
 
     log "logging on"; log_on; drive_guest shot "$SCREENSHOT_NAME"
@@ -505,6 +521,15 @@ if wait_for_serial 'GAES3-DRVMODEL-RC' 400; then
     log "The models section an INF has for Windows XP (ExSetup) test:"
     grep -a 'DRVMODEL: FAIL\|DRVMODEL: RESULT\|GAES3-DRVMODEL' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 fi
+if wait_for_serial 'MSDESC: READY\|GAES3-MSDESC-RC' 400 && ! serial_has 'GAES3-MSDESC-RC'; then
+    setsid python3 "$USB_TEST_DEVICES" --log "$USB_TEST_LOG" "$USB_TEST_SOCKETS" > /dev/null 2>&1 < /dev/null &
+    usb_test_devices_pid=$!
+fi
+if wait_for_serial 'GAES3-MSDESC-RC' 900; then
+    log "USB devices that say themselves which driver they are for, Microsoft's descriptors (ExNtos.sys) test:"
+    grep -a 'MSDESC: FAIL\|MSDESC: RESULT\|GAES3-MSDESC' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
+[ -n "${usb_test_devices_pid:-}" ] && kill "$usb_test_devices_pid" 2> /dev/null
 if wait_for_serial 'GAES3-SDDLTXT-RC' 400; then
     log "Windows XP's security descriptors as text (ExAdvapi) test:"
     grep -a 'SDDLTXT: FAIL\|SDDLTXT: RESULT\|GAES3-SDDLTXT' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"

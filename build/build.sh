@@ -924,7 +924,7 @@ echo "== ExWmiPrv.exe (the host of Windows XP's WMI providers) =="
 # ("/register") and takes them out ("/unregister"). Installed in
 # system32\wbem. A program without a window.
 EXWMIPRV_OBJECTS=
-for part in exwmiprv exwmiprv_desktop exwmiprv_provider exwmiprv_namespace exwmiprv_answers exwmiprv_events exwmiprv_sinksecurity \
+for part in exwmiprv exwmiprv_desktop exwmiprv_provider exwmiprv_namespace exwmiprv_answers exwmiprv_events exwmiprv_sinksecurity exwmiprv_filterproxy \
             exwmiprv_objects exwmiprv_objectblock exwmiprv_received exwmiprv_imports exwmiprv_insidewmi exwmiprv_printers \
             exwmiprv_own exwmiprv_ownclasses exwmiprv_drivers exwmiprv_clients exwmiprv_requester exwmiprv_decoupled \
             exwmiprv_listeners exwmiprv_admission exwmiprv_pipes exwmiprv_eventdata exwmiprv_service exwmiprv_register \
@@ -1247,7 +1247,7 @@ EXNTOS_PARTS="exntos exntos_procinfo exntos_imagename exntos_handleinfo exntos_n
               exntos_classlibrary exntos_classcodes exntos_cdromcodes exntos_aacscodes exntos_mountcodes \
               exntos_atacodes exntos_usbcodes exntos_securitycodes exntos_ipcodes exntos_diskwmi exntos_ndiswmi \
               exntos_wmilib exntos_machinewmi exntos_keyboardwmi exntos_usbwmi exntos_brightness exntos_ldm exntos_dynamicdisks \
-              exntos_xpversion exntos_seexports exntos_usbtransfer exntos_devicerestart"
+              exntos_xpversion exntos_seexports exntos_usbtransfer exntos_usbmsdescriptors exntos_devicerestart"
 for driver_source in $EXNTOS_PARTS; do
     clang $EXNTOS_CFLAGS ../modules/exntos/$driver_source.c -o $driver_source.obj
 done
@@ -1437,6 +1437,13 @@ lld-link /driver /subsystem:native,5.00 /osversion:5.00 /entry:DriverEntry /node
 clang $CFLAGS ../test/devicerestarttest.c -o devicerestarttest.obj
 lld-link $LDEXE devicerestarttest.obj kernel32.lib advapi32.lib setupapi.lib /out:devicerestarttest.exe
 PES="$PES devicerestarttest.sys devicerestarttest.exe"
+
+# MSDESC.EXE (test/usbmsdescriptorstest.c, with test/usbmsdescriptorstest.inf):
+# Microsoft's descriptors of USB devices (modules/exntos/exntos_usbmsdescriptors.c).
+# The devices are programs (harness/usb_test_devices.py).
+clang $CFLAGS ../test/usbmsdescriptorstest.c -o usbmsdescriptorstest.obj
+lld-link $LDEXE usbmsdescriptorstest.obj kernel32.lib advapi32.lib setupapi.lib /out:usbmsdescriptorstest.exe
+PES="$PES usbmsdescriptorstest.exe"
 
 # XPDRVSP.SYS + XPDRVST.EXE (test/xpdrvsettingstest_driver.c and .rc,
 # test/xpdrvsettingstest.c): the settings ExNtos.sys writes for a vendor's

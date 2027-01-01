@@ -65,6 +65,30 @@ typedef struct {
 } COM_CLASS_FACTORY_METHODS;
 struct _COM_CLASS_FACTORY { const COM_CLASS_FACTORY_METHODS *Methods; };
 
+typedef struct _COM_STREAM COM_STREAM;                                  /* IStream, as far as it is needed */
+typedef struct {
+    EXWMI_UNKNOWN_METHODS(COM_STREAM);
+    HRESULT (WINAPI *Read)(COM_STREAM *self, PVOID buffer, ULONG bytes, ULONG *read);
+    HRESULT (WINAPI *Write)(COM_STREAM *self, const void *buffer, ULONG bytes, ULONG *written);
+    HRESULT (WINAPI *Seek)(COM_STREAM *self, ULONGLONG distance, DWORD from, ULONGLONG *place);
+} COM_STREAM_METHODS;
+struct _COM_STREAM { const COM_STREAM_METHODS *Methods; };
+
+typedef struct _COM_MARSHAL COM_MARSHAL;                                /* IMarshal: an object that goes by messages of its own */
+typedef struct {
+    EXWMI_UNKNOWN_METHODS(COM_MARSHAL);
+    HRESULT (WINAPI *GetUnmarshalClass)(COM_MARSHAL *self, const EXWMI_GUID *interfaceId, PVOID object, DWORD context, PVOID reserved,
+                                        DWORD flags, EXWMI_GUID *classId);
+    HRESULT (WINAPI *GetMarshalSizeMax)(COM_MARSHAL *self, const EXWMI_GUID *interfaceId, PVOID object, DWORD context, PVOID reserved,
+                                        DWORD flags, DWORD *bytes);
+    HRESULT (WINAPI *MarshalInterface)(COM_MARSHAL *self, COM_STREAM *stream, const EXWMI_GUID *interfaceId, PVOID object, DWORD context,
+                                       PVOID reserved, DWORD flags);
+    HRESULT (WINAPI *UnmarshalInterface)(COM_MARSHAL *self, COM_STREAM *stream, const EXWMI_GUID *interfaceId, PVOID *object);
+    HRESULT (WINAPI *ReleaseMarshalData)(COM_MARSHAL *self, COM_STREAM *stream);
+    HRESULT (WINAPI *DisconnectObject)(COM_MARSHAL *self, DWORD reserved);
+} COM_MARSHAL_METHODS;
+struct _COM_MARSHAL { const COM_MARSHAL_METHODS *Methods; };
+
 typedef struct _WBEM_SERVICES WBEM_SERVICES;                            /* IWbemServices: a namespace */
 typedef struct {
     EXWMI_UNKNOWN_METHODS(WBEM_SERVICES);
@@ -283,6 +307,7 @@ struct _MOF_COMPILER { const MOF_COMPILER_METHODS *Methods; };
 #define EXWMI_IID_MOF_COMPILER      { 0x6DAF974E, 0x2E37, 0x11D2, { 0xAE, 0xC9, 0x00, 0xC0, 0x4F, 0xB6, 0x88, 0x20 } }
 #define EXWMI_IID_UNKNOWN           { 0x00000000, 0x0000, 0x0000, { 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46 } }
 #define EXWMI_IID_CLASS_FACTORY     { 0x00000001, 0x0000, 0x0000, { 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46 } }
+#define EXWMI_IID_MARSHAL           { 0x00000003, 0x0000, 0x0000, { 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46 } }
 #define EXWMI_IID_WBEM_SERVICES     { 0x9556DC99, 0x828C, 0x11CF, { 0xA3, 0x7E, 0x00, 0xAA, 0x00, 0x32, 0x40, 0xC7 } }
 #define EXWMI_IID_WBEM_CLASS_OBJECT { 0xDC12A681, 0x737F, 0x11CF, { 0x88, 0x4D, 0x00, 0xAA, 0x00, 0x4B, 0x2E, 0x24 } }
 #define EXWMI_IID_WBEM_ENUMERATOR   { 0x027947E1, 0xD731, 0x11CE, { 0xA3, 0x57, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01 } }

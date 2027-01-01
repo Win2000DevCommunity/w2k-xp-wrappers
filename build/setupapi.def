@@ -54,3 +54,7 @@ SetupDiGetDeviceInstallParamsW@12
     CM_Get_Child@12
     CM_Get_Sibling@12
     CM_Get_Device_IDW@16
+; The drivers an INF has for a device (test/usbmsdescriptorstest.c)
+SetupDiSetDeviceInstallParamsW@12
+SetupDiBuildDriverInfoList@12
+SetupDiEnumDriverInfoW@20

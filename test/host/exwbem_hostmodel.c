@@ -161,11 +161,36 @@ HRESULT VariantChangeTypeEx(WMI_VALUE *changed, const WMI_VALUE *value, DWORD lo
 ---------------------------------------------------------------------------*/
 MODEL_OBJECT g_objects[OBJECTS_AT_MOST];
 
+/* A copy is a block of its own. Its values are the original's, which nobody changes here. */
+typedef struct { MODEL_OBJECT Object; const MODEL_OBJECT *Of; } MODEL_COPY;
+static BOOL IsOriginal(const WBEM_OBJECT *object) { return (const MODEL_OBJECT *)object >= g_objects && (const MODEL_OBJECT *)object < g_objects + OBJECTS_AT_MOST; }
+
+DWORD NumberOfObject(const WBEM_OBJECT *object, BOOL *isCopy)
+{
+    const MODEL_OBJECT *original = IsOriginal(object) ? (const MODEL_OBJECT *)object : ((const MODEL_COPY *)object)->Of;
+    if (isCopy != NULL) *isCopy = !IsOriginal(object);
+    return (DWORD)(original - g_objects);
+}
+
 static ULONG ObjectAddRef(WBEM_OBJECT *self) { return (ULONG)++((MODEL_OBJECT *)self)->References; }
 static ULONG ObjectRelease(WBEM_OBJECT *self)
 {
+    LONG remaining;
     if (((MODEL_OBJECT *)self)->References == 0) abort();
-    return (ULONG)--((MODEL_OBJECT *)self)->References;
+    remaining = --((MODEL_OBJECT *)self)->References;
+    if (remaining == 0 && !IsOriginal(self)) GiveBlock(self);
+    return (ULONG)remaining;
+}
+static HRESULT ObjectClone(WBEM_OBJECT *self, WBEM_OBJECT **copy)
+{
+    MODEL_COPY *made = (MODEL_COPY *)TakeBlock(sizeof(*made));
+    *copy = NULL;
+    if (made == NULL) return WBEM_E_OUT_OF_MEMORY_;
+    made->Object = *(const MODEL_OBJECT *)self;
+    made->Object.References = 1;
+    made->Of = &g_objects[NumberOfObject(self, NULL)];
+    *copy = (WBEM_OBJECT *)&made->Object;
+    return S_OK_;
 }
 static HRESULT ObjectQueryInterface(WBEM_OBJECT *self, const EXWMI_GUID *interfaceId, PVOID *object)
 {
@@ -203,7 +228,7 @@ static HRESULT ObjectInheritsFrom(WBEM_OBJECT *self, LPCWSTR ancestor)
     return S_FALSE_;
 }
 static const WBEM_OBJECT_METHODS kObjectMethods = {
-    .QueryInterface = ObjectQueryInterface, .AddRef = ObjectAddRef, .Release = ObjectRelease, .Get = ObjectGet, .InheritsFrom = ObjectInheritsFrom
+    .QueryInterface = ObjectQueryInterface, .AddRef = ObjectAddRef, .Release = ObjectRelease, .Clone = ObjectClone, .Get = ObjectGet, .InheritsFrom = ObjectInheritsFrom
 };
 
 /*---------------------------------------------------------------------------

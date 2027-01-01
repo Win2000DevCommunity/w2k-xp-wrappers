@@ -542,6 +542,39 @@ static void CheckProgramsEvents(WBEM_SERVICES *services)
     Same("the listener goes", (DWORD)StopListening(&first), 0);
 }
 
+/* Classes of the namespace change all the time: the event system holds the events back while it builds
+   itself anew, and then all of them come (modules/exwmiprv/exwmiprv_filterproxy.c). */
+#define STREAMING_PROGRAMS  3
+#define STREAMING_MS        40000u
+#define ON_THEIR_WAY        3                   /* events given and not yet heard of, or the other way round, when both are asked for */
+static void CheckProgramsWhileClassesChange(WBEM_SERVICES *services)
+{
+    static LISTENER listener;
+    static CLASS_CHANGER changer;
+    PROGRAM programs[STREAMING_PROGRAMS];
+    DWORD index, lost, missing[STREAMING_PROGRAMS];
+    g_part = "decoupled, classes changing";
+    for (index = 0; index < STREAMING_PROGRAMS; index++)
+        if (!BeginChecked("a program", &programs[index], ITEMS_PROVIDER, (index & 1) != 0 ? L"window" : L"")) return;
+    Listen(&listener, L"SELECT * FROM " HAPPENING_CLASS);
+    for (index = 0; index < STREAMING_PROGRAMS; index++) {
+        HearMoreChecked("its events", &listener, programs[index].Id, 5);
+        missing[index] = ToldBy(services, programs[index].Id, L"Events") - EventsFrom(&listener, programs[index].Id);
+    }
+    BeginClassChanges(&changer, TEST_NAMESPACE);
+    Sleep(STREAMING_MS);
+    EndClassChanges(&changer);
+    for (index = 0; index < STREAMING_PROGRAMS; index++) {
+        HearMoreChecked("its events go on", &listener, programs[index].Id, 5);
+        lost = ToldBy(services, programs[index].Id, L"Events") - EventsFrom(&listener, programs[index].Id) - missing[index];
+        Info("events of the program heard", EventsFrom(&listener, programs[index].Id));
+        if (IS_WINDOWS_XP()) Info("lost", lost);
+        else Check((LONG)lost <= ON_THEIR_WAY, "lost", lost);
+    }
+    Same("the listener goes", (DWORD)StopListening(&listener), 0);
+    for (index = 0; index < STREAMING_PROGRAMS; index++) Same("it takes its provider back", End(&programs[index]), 0);
+}
+
 /*---------------------------------------------------------------------------
   What Register says to a program it does not serve.
 ---------------------------------------------------------------------------*/
@@ -866,6 +899,7 @@ void CheckDecoupled(void)
         if (IsWanted(L"registrar")) CheckRegistrar();
         if (IsWanted(L"objects")) CheckObjects(services);
         if (IsWanted(L"events")) CheckProgramsEvents(services);
+        if (IsWanted(L"changing")) CheckProgramsWhileClassesChange(services);
         if (IsWanted(L"basic")) CheckBasicProgram(L"basic");
         if (IsWanted(L"basic")) CheckBasicProgram(L"basic leave");
         if (IsWanted(L"security")) CheckSinkSecurity(services);

@@ -1,0 +1,31 @@
+; usbmsdescriptorstest.inf -- MSDESC.INF: the "driver" of the devices of
+; harness/usb_test_devices.py for MSDESC.EXE (test/usbmsdescriptorstest.c), by their
+; numbers. It has no file and no service: the devices are known, and Windows asks nobody.
+[Version]
+Signature = "$Windows NT$"
+Class     = System
+ClassGuid = {4D36E97D-E325-11CE-BFC1-08002BE10318}
+Provider  = %Maker%
+DriverVer = 01/01/2027,1.0.0.0
+
+[Manufacturer]
+%Maker%   = Devices
+
+[Devices]
+%Device%  = Nothing, USB\VID_1209&PID_0001
+%Device%  = Nothing, USB\VID_1209&PID_0002
+%Device%  = Nothing, USB\VID_1209&PID_0003
+%Device%  = Nothing, USB\VID_1209&PID_0004&MI_00
+%Device%  = Nothing, USB\VID_1209&PID_0004&MI_01
+%Device%  = Nothing, USB\VID_1209&PID_0005
+%Device%  = Nothing, USB\VID_1209&PID_0006
+%Device%  = Nothing, USB\VID_1209&PID_0007
+
+[Nothing]
+
+[Nothing.Services]
+AddService = , 0x00000002
+
+[Strings]
+Maker     = "ExWrapper"
+Device    = "ExWrapper's test device"

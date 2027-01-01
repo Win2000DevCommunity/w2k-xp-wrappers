@@ -148,6 +148,7 @@ BOOL ExwbemNoteFilter(PVOID filter, const FILTER_FACTS *facts)
     LISTENING_PLACE *place = PlaceOfThread();
     FILTER_FACTS former;
     FILTER_NOTE *note;
+    if (!ExwbemPrepareToKeep(filter)) return FALSE;
     ExwbemNoFacts(&former);
     EnterCriticalSection(g_lock);
     note = NoteOf(filter);
@@ -173,6 +174,7 @@ BOOL ExwbemNoteFilter(PVOID filter, const FILTER_FACTS *facts)
 void ExwbemForgetFilter(PVOID filter)
 {
     FILTER_NOTE **place, *note;
+    ExwbemForgetKeptEvents(filter);
     EnterCriticalSection(g_lock);
     for (place = &g_notes; *place != NULL && (*place)->Filter != filter; place = &(*place)->Next) { }
     note = *place;
@@ -198,6 +200,17 @@ LIKE_QUERY *ExwbemQueryOfFilter(PVOID filter, BOOL *wantsAll)
     }
     LeaveCriticalSection(g_lock);
     return query;
+}
+
+BOOL ExwbemWantsAll(PVOID filter)
+{
+    const FILTER_NOTE *note;
+    BOOL wantsAll;
+    EnterCriticalSection(g_lock);
+    note = NoteOf(filter);
+    wantsAll = note != NULL && note->Facts.WantsAll;
+    LeaveCriticalSection(g_lock);
+    return wantsAll;
 }
 
 /*---------------------------------------------------------------------------
@@ -247,6 +260,17 @@ static HANDLE IdentityOf(PVOID filter)
     identity = note != NULL ? note->Identity : NULL;
     LeaveCriticalSection(g_lock);
     return identity;
+}
+
+BOOL ExwbemIsAdmitted(PVOID filter)
+{
+    const FILTER_NOTE *note;
+    BOOL isAdmitted;
+    EnterCriticalSection(g_lock);
+    note = NoteOf(filter);
+    isAdmitted = note == NULL || (note->Admission & ADMISSION_TO_NONE) == 0;
+    LeaveCriticalSection(g_lock);
+    return isAdmitted;
 }
 
 BOOL ExwbemTakesThese(PVOID filter)
@@ -430,6 +454,7 @@ void ExwbemFilterHasFailed(PVOID filter)
 void ExwbemFilterIsOff(PVOID filter)
 {
     BOOL isFar;
+    ExwbemDropKeptEvents(filter);
     if (ChangeState(filter, FALSE, &isFar)) {
         ExwbemSettleEvent(filter, TRUE);
         if (!isFar) ExwbemGiveEvent(EventAbout(filter, L"MSFT_WmiFilterDeactivated"));

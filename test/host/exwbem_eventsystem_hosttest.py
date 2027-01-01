@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """
 exwbem_eventsystem_hosttest.py -- what ExWbem.dll adds to WMI's event system
-(modules/exwbem/exwbem_eventsystem.c and exwbem_filternotes.c), on the build host.
+(modules/exwbem/exwbem_eventsystem.c, exwbem_filternotes.c and exwbem_keptevents.c), on the
+build host.
 
 The module gets in between two modules of Windows 2000's; exwbem_eventsystem_hostdriver.c has a
 model of them that calls its own parts as they do, through their imports and tables. Queries and
@@ -21,6 +22,10 @@ word of Windows XP's rules:
     subscription in another namespace; when one has said what nobody understands he gets none;
   * a program that comes later and refuses somebody who listens ends that, once; with an error
     that is none of WMI's only when it says so again;
+  * an event that comes while a provider has still to be asked about its filter is a copy that
+    waits for the last answer, and goes on then, in its turn, to those who may have it; it goes
+    nowhere when the filter is switched off, or when a provider has taken back what it has said.
+    Where the code does not show how the questions are counted all stays as it was;
   * it is told when a filter is on and when it is off, each time once, by its name and with the
     query and the namespace it was asked with, and nothing of one that has failed;
   * a filter that says whose events it takes gets nobody else's, but always those nobody has
@@ -45,7 +50,7 @@ import exwbem_query_hosttest as queries                                         
 HOST_FOLDER = os.path.join(ROOT, "test", "host")
 MODULE_FOLDER = os.path.join(ROOT, "modules", "exwbem")
 SOURCES = [os.path.join(HOST_FOLDER, name) for name in ("exwbem_eventsystem_hostdriver.c", "exwbem_hostmodel.c")] + \
-          [os.path.join(MODULE_FOLDER, name) for name in ("exwbem_eventsystem.c", "exwbem_filternotes.c", "exwbem_query.c", "exwbem_condition.c")] + HOSTED_EXCORE_SOURCES
+          [os.path.join(MODULE_FOLDER, name) for name in ("exwbem_eventsystem.c", "exwbem_filternotes.c", "exwbem_keptevents.c", "exwbem_query.c", "exwbem_condition.c")] + HOSTED_EXCORE_SOURCES
 
 
 def from_hex(digits):
@@ -53,13 +58,15 @@ def from_hex(digits):
 
 
 def test_tables(program):
-    for kind, wanted, what in (("usual", "14\t5", "two tables: seven methods of each, and five imports"), ("one", "0\t0", "a table is missing: nothing"),
-                               ("three", "0\t0", "one table too many: nothing"), ("locked", "0\t0", "tables that cannot be written: nothing")):
+    for kind, wanted, what in (("usual", "14\t5\t2", "two tables: seven methods of each, and seven imports"), ("one", "0\t0\t0", "a table is missing: nothing"),
+                               ("three", "0\t0\t0", "one table too many: nothing"), ("locked", "0\t0\t0", "tables that cannot be written: nothing"),
+                               ("uncounted", "14\t5\t0", "no questions are counted"), ("twice", "14\t5\t0", "they are counted in two places"),
+                               ("apart", "14\t5\t0", "the two places count different numbers")):
         driver = queries.Driver(program)
         said = driver.ask("LOAD", kind)
         check(said == wanted, "%s (%s)" % (what, said))
         driver.ask("FILTER", 1, 0, queries.to_hex("SELECT * FROM A WHERE B LIKE 'c'"))
-        check((driver.ask("READY", 1) == "refused") == (kind != "usual"), "%s: a query with LIKE" % kind)
+        check((driver.ask("READY", 1) == "refused") == (wanted[0] == "0"), "%s: a query with LIKE" % kind)
         driver.ask("END", 1)
         end(driver, 0)
 
@@ -377,6 +384,134 @@ def test_who_listens(program, chance, rounds):
     end(driver, sum(queries.thing_blocks(thing) for thing in driver.defined))
 
 
+class Asked:
+    """A filter of test_kept_events: what is open, and what waits."""
+    def __init__(self, text, user):
+        self.text, self.user, self.open, self.kept, self.is_taken_back, self.answers = text, user, 0, [], False, set()
+        self.marks = "t" if "*" in text else ""
+
+
+def test_kept_events(program, chance, rounds):
+    """Events while providers are asked about the filters, several at a time."""
+    driver = queries.Driver(program)
+    driver.ask("LOAD", "usual")
+    numbers, allowed = [driver.define(chance.thing()) for _ in range(30)], {}
+    for own in numbers:
+        mask = chance.of.choice([-1, -1, -1, 2, 4, 6])
+        driver.ask("PROTECT", own, mask)
+        allowed[own] = None if mask < 0 else mask
+    filters, waited, lost = {}, 0, 0
+
+    def some():
+        return [chance.of.choice(numbers) for _ in range(chance.of.randrange(1, 6))]
+
+    def expected(one, given, mark):
+        """What the driver says of these when they go on."""
+        if one.is_taken_back or one.answers - {S_OK, SUBJECT_TO_SDS}:
+            return []
+        return ["%d%s%s" % (own, one.marks, mark) for own in given if allowed[own] is None or one.answers == {S_OK} or allowed[own] >> one.user & 1]
+
+    for _ in range(rounds):
+        number, what = chance.of.randrange(6), chance.of.randrange(12)
+        one = filters.get(number)
+        if one is None:
+            one = filters[number] = Asked(chance.of.choice(["SELECT * FROM A", "SELECT Text FROM A"]), chance.of.choice([1, 2]))
+            driver.ask("FILTER", number, 0, queries.to_hex(one.text))
+            driver.ask("CALLER", number, one.user)
+            driver.ask("READY", number)
+        elif what < 3 and one.open < 4:
+            driver.ask("ASK", number)
+            one.open += 1
+        elif what < 6 and one.open:
+            late, asks_again = some() if what == 5 and one.open == 1 and one.kept else [], what == 4 and one.open == 1 and one.kept
+            if late or asks_again:
+                driver.ask("WHILE", number, "events" if late else "question", ",".join(map(str, late)) or "-")
+            if chance.of.random() < 0.3:                        # first it says what he may have
+                answer = chance.of.choice([S_OK, S_OK, SUBJECT_TO_SDS, NOBODY_KNOWS])
+                driver.ask("SAYS", number, answer, "first")
+                one.answers.add(answer)
+            said = driver.ask("ANSWER", number)
+            one.open -= 1
+            right = []
+            if one.open == 0:
+                right = expected(one, one.kept, "c")
+                if right and late:                              # behind those that have waited, and a copy, too
+                    right = expected(one, one.kept + late, "c")
+                elif right and asks_again:                      # the rest waits for that one
+                    passed = next(index for index, own in enumerate(one.kept) if expected(one, [own], "c")) + 1
+                    right, one.kept, one.open = right[:1], [None] * passed + one.kept[passed:], 1
+                    del one.kept[:passed]
+                else:
+                    driver.ask("WHILE", 199, "question", "-")   # nobody has come by
+                if one.open == 0:
+                    one.kept = []
+                waited += len(right)
+            check(said == (",".join(right) or "none"), "%r, %s: after an answer %s go on, not %s" % (one.text, one.answers, said, right))
+        elif what == 6 and chance.of.random() < 0.3:            # off: what waits is nobody's
+            driver.ask("OFF", number)
+            lost += len(one.kept)
+            one.kept = []
+        elif what == 7 and chance.of.random() < 0.1:
+            driver.ask("TAKE-BACK", number)
+            one.is_taken_back = True
+            blocks = driver.ask("BLOCKS")
+            check(one.open or (driver.ask("TELL", number, numbers[0]) == "none" and driver.ask("BLOCKS") == blocks), "%r: taken back: nothing waits" % one.text)
+        elif what == 8 and chance.of.random() < 0.3:
+            driver.ask("END", number)
+            del filters[number]
+        else:
+            given = some()
+            said = driver.ask("TELL", number, ",".join(map(str, given)))
+            if not one.answers <= {S_OK, SUBJECT_TO_SDS}:
+                right = []
+            elif one.open:
+                right, one.kept = [], one.kept + given
+            else:
+                right = expected(one, given, "")
+            check(said == (",".join(right) or "none"), "%r, %d open, %s: %s go on, not %s" % (one.text, one.open, one.answers, said, right))
+    for number in filters:
+        driver.ask("END", number)
+    check(waited > rounds // 10 and lost > rounds // 50, "enough events have waited (%d), and some for nothing (%d)" % (waited, lost))
+
+    # Whose events it takes is asked when they come, not when they go on.
+    driver.ask("FILTER", 7, 0, queries.to_hex('[EventAccess="b"] SELECT Text FROM A'))
+    driver.ask("READY", 7)
+    driver.ask("ASK", 7)
+    free = [own for own in numbers if allowed[own] is None]
+    for sender, own in zip((1, 2, 3, 0), free):
+        driver.ask("SENDER", sender)
+        driver.ask("TELL", 7, own)
+    check(driver.ask("ANSWER", 7) == "%dc,%dc" % (free[1], free[3]), "only those of whom it takes them have waited")
+    driver.ask("END", 7)
+
+    # Ever more: there is an end to what is kept, and a filter without memory keeps what it can.
+    driver.ask("FILTER", 7, 0, queries.to_hex("SELECT Text FROM A"))
+    driver.ask("READY", 7)
+    driver.ask("ASK", 7)
+    for _ in range(50):
+        driver.ask("TELL", 7, ",".join(map(str, (free * 50)[:50])))
+    check(driver.ask("ANSWER", 7).count(",") == 2047, "2048 events have waited, of 2500")
+    check(driver.ask("KEPT-WITHOUT-MEMORY", 7, ",".join(map(str, free))).isdigit(), "events that wait, without memory")
+    driver.ask("END", 7)
+    driver.ask("FILTER", 7, 0, queries.to_hex("SELECT * FROM A"))
+    driver.ask("READY", 7)
+    check(driver.ask("KEPT-WITHOUT-MEMORY", 7, ",".join(map(str, free))).isdigit(), "... with their time")
+    driver.ask("END", 7)
+    end(driver, sum(queries.thing_blocks(thing) for thing in driver.defined))
+
+    # Where the questions are not to be seen Windows 2000 does what it does: it drops the events.
+    driver = queries.Driver(program)
+    driver.ask("LOAD", "twice")
+    own = driver.define(chance.thing())
+    driver.ask("FILTER", 1, 0, queries.to_hex("SELECT Text FROM A"))
+    driver.ask("READY", 1)
+    for asks, right in ((1, "none"), (0, str(own))):
+        driver.ask("ASK" if asks else "ANSWER", 1)
+        check(driver.ask("TELL", 1, own) == right, "without the module's part: %s" % right)
+    driver.ask("END", 1)
+    end(driver, sum(queries.thing_blocks(thing) for thing in driver.defined))
+
+
 def test_filters(driver, chance, rounds):
     things = [chance.thing() for _ in range(40)]
     numbers = [driver.define(thing) for thing in things]
@@ -449,6 +584,7 @@ def main():
     test_filters(driver, queries.Chance(arguments.seed, queries.UNKNOWN_OF_EVENTS), arguments.rounds)
     test_protected_events(program, queries.Chance(arguments.seed + 1, queries.UNKNOWN_OF_EVENTS), arguments.rounds)
     test_who_listens(program, queries.Chance(arguments.seed + 2, queries.UNKNOWN_OF_EVENTS), arguments.rounds * 2)
+    test_kept_events(program, queries.Chance(arguments.seed + 3, queries.UNKNOWN_OF_EVENTS), arguments.rounds * 4)
     return report()
 
 

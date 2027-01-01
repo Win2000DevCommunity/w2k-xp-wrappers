@@ -29,6 +29,10 @@
  * have to be looked at first: a gate sees them before the driver
  * (DispatchThroughGate).
  *
+ * The same way a part of ExNtos.sys answers questions of the Plug and Play manager's
+ * to the devices of a driver, where Windows XP's driver has more to say
+ * (exntos_usbmsdescriptors.c).
+ *
  * A handler answers with what Windows 2000's own drivers know: it asks the
  * same device with the older codes (ExnAskDevice) and gives the answer the form
  * and the rules of Windows XP's driver. What a handler does and where it has it
@@ -44,7 +48,11 @@
  * the system's volume there; those present then are served from then on
  * (ExnServeControlCodes). A driver that is loaded later -- for a CD-ROM drive
  * plugged in, say -- is looked for as soon as the kernel has loaded its file: a
- * thread waits until it has started (ExnServedDriverLoaded).
+ * thread waits until it has started (ExnServedDriverLoaded). For a driver whose
+ * devices are asked by the Plug and Play manager that could be too late: it makes a
+ * device, and the questions come at once. Such a driver is served when it is about
+ * to make its first one, by which time it has started (CreateServedDevice stands
+ * in its imports for IoCreateDevice).
  *============================================================================*/
 #include "exntos.h"
 #include "exntos_class.h"
@@ -103,6 +111,7 @@ typedef struct _SERVED_DRIVER {
     ULONG                   GatedFunctions;     /* FUNCTION_BITs; without a gate only IRP_MJ_PNP */
     EXN_DEVICE_REMOVED      DeviceRemoved;      /* or NULL                                    */
     EXN_DRIVER_SERVED       Served;             /* or NULL                                    */
+    EXN_PLUG_AND_PLAY       PlugAndPlay;        /* or NULL; then IRP_MJ_PNP is a gated function */
     PVOID volatile          DriverObject;       /* NULL: not served yet                       */
     DRIVER_DISPATCH         Own[IRP_MJ_MAXIMUM_FUNCTION + 1];   /* the driver's routines      */
 } SERVED_DRIVER;
@@ -116,13 +125,16 @@ static SERVED_DRIVER g_servedDrivers[] = {
     { "dmio.sys",     L"\\Driver\\dmio",     g_exnDynamicDiskCodes },
     { "mountmgr.sys", L"\\Driver\\MountMgr", g_exnMountManagerCodes },
     { "atapi.sys",    L"\\Driver\\atapi",    g_exnAtaControlCodes,       FALSE, NULL, FUNCTION_BIT(IRP_MJ_PNP), ExnForgetAtaDrive },
-    { "usbhub.sys",   L"\\Driver\\usbhub",   g_exnUsbHubControlCodes,    FALSE, NULL, 0, NULL, ExnExtendUsbHubWmi },
-    { "usbhub20.sys", L"\\Driver\\usbhub20", g_exnUsb2HubControlCodes,   FALSE, NULL, 0, NULL, ExnExtendUsbHubWmi },
+    { "usbhub.sys",   L"\\Driver\\usbhub",   g_exnUsbHubControlCodes,    FALSE, NULL, FUNCTION_BIT(IRP_MJ_PNP), NULL,
+      ExnExtendUsbHubWmi, ExnAnswerForUsbDevice },
+    { "usbhub20.sys", L"\\Driver\\usbhub20", g_exnUsb2HubControlCodes,   FALSE, NULL, FUNCTION_BIT(IRP_MJ_PNP), NULL,
+      ExnExtendUsbHubWmi, ExnAnswerForUsbDevice },
     { "ksecdd.sys",   L"\\Driver\\KSecDD",   g_exnSecurityCodes },
     { "tcpip.sys",    L"\\Driver\\Tcpip",    g_exnIpControlCodes,        FALSE, ExnGateIpRequest },
     { NULL,           L"\\Driver\\WMI",      g_exnTraceControlCodes },
 };
 #define SERVED_DRIVER_COUNT             (sizeof(g_servedDrivers) / sizeof(g_servedDrivers[0]))
+static KMUTEX g_servingLock;                    /* one thread at a time puts routines into a driver object */
 
 /* In the stack location of a request that is for the driver itself: a
    METHOD_BUFFERED request has nothing else there. */
@@ -196,7 +208,8 @@ static NTSTATUS __stdcall DispatchDeviceControl(PVOID deviceObject, PVOID irp)
     return EndRequest(irp, status, request.Returned);
 }
 
-/* The other requests a gate looks at, and the removal of a device. */
+/* The other requests a gate looks at, the Plug and Play manager's questions, and the
+   removal of a device. */
 static NTSTATUS __stdcall DispatchThroughGate(PVOID deviceObject, PVOID irp)
 {
     const SERVED_DRIVER *driver = ServedDriverOf(deviceObject);
@@ -209,6 +222,7 @@ static NTSTATUS __stdcall DispatchThroughGate(PVOID deviceObject, PVOID irp)
         status = driver->Gate(deviceObject, irp, stack);
         return NT_SUCCESS(status) ? driver->Own[majorFunction](deviceObject, irp) : EndRequest(irp, status, 0);
     }
+    if (driver->PlugAndPlay != NULL && driver->PlugAndPlay(deviceObject, irp, stack, driver->Own[IRP_MJ_PNP], &status)) return status;
     /* The driver waits for the handlers that are under way; then nobody asks
        for this device any more. */
     status = driver->Own[IRP_MJ_PNP](deviceObject, irp);
@@ -266,6 +280,7 @@ static BOOLEAN ServeDriver(SERVED_DRIVER *served)
                                             &driverObject)))
         return FALSE;
     routines = (DRIVER_DISPATCH volatile *)((UCHAR *)driverObject + DRIVER_OBJECT_MAJOR_FUNCTION);
+    KeWaitForSingleObject(&g_servingLock, EXECUTIVE_WAIT_REASON, KERNEL_MODE, FALSE, NULL);
     if (routines[IRP_MJ_DEVICE_CONTROL] == DispatchDeviceControl) {
         isServed = TRUE;
     } else if (HasStarted(served, driverObject) && (!served->IsClassDriver || ExnLearnClassLibrary())) {
@@ -281,8 +296,14 @@ static BOOLEAN ServeDriver(SERVED_DRIVER *served)
         if (served->Served != NULL) served->Served(driverObject);
         isServed = TRUE;
     }
+    KeReleaseMutex(&g_servingLock, FALSE);
     ObfDereferenceObject(driverObject);
     return isServed;
+}
+
+void ExnPrepareServedDrivers(void)
+{
+    KeInitializeMutex(&g_servingLock, 0);
 }
 
 void ExnServeControlCodes(void)
@@ -306,6 +327,31 @@ static void __stdcall ServeDriverWhenStarted(PVOID startContext)
     /* A system thread ends when its routine returns. */
 }
 
+/* IoCreateDevice for a driver whose devices the Plug and Play manager asks at once. */
+static NTSTATUS __stdcall CreateServedDevice(PVOID driverObject, ULONG deviceExtensionSize, UNICODE_STRING *deviceName,
+                                             ULONG deviceType, ULONG deviceCharacteristics, BOOLEAN exclusive, PVOID *deviceObject)
+{
+    const UNICODE_STRING *driverName = (const UNICODE_STRING *)((const UCHAR *)driverObject + DRIVER_OBJECT_DRIVER_NAME);
+    ULONG index;
+    for (index = 0; index < SERVED_DRIVER_COUNT; index++) {
+        const WCHAR *objectName = g_servedDrivers[index].ObjectName;
+        if (g_servedDrivers[index].PlugAndPlay != NULL &&
+            ExnWideEqualCaseless(objectName, ExnWideLength(objectName), driverName->Buffer, driverName->Length / sizeof(WCHAR)))
+            ServeDriver(&g_servedDrivers[index]);
+    }
+    return IoCreateDevice(driverObject, deviceExtensionSize, deviceName, deviceType, deviceCharacteristics, exclusive, deviceObject);
+}
+
+static BOOLEAN BindDeviceCreation(PVOID imageBase, ULONG imageSize)
+{
+    EXN_IMPORT_BINDING binding;
+    UNICODE_STRING name;
+    RtlInitUnicodeString(&name, L"IoCreateDevice");
+    binding.WindowsRoutine = MmGetSystemRoutineAddress(&name);
+    binding.XpRoutine = (PVOID)CreateServedDevice;
+    return ExnReplaceImports(imageBase, imageSize, &binding, 1) != 0;
+}
+
 /* Whether a file's path ends with `fileName` (in lower case). */
 static BOOLEAN PathEndsWith(const UNICODE_STRING *path, const char *fileName)
 {
@@ -322,13 +368,17 @@ static BOOLEAN PathEndsWith(const UNICODE_STRING *path, const char *fileName)
     return TRUE;
 }
 
-void ExnServedDriverLoaded(const UNICODE_STRING *fullImageName)
+void ExnServedDriverLoaded(const UNICODE_STRING *fullImageName, PVOID imageBase, ULONG imageSize)
 {
     OBJECT_ATTRIBUTES attributes;
     HANDLE thread;
     ULONG index;
     for (index = 0; index < SERVED_DRIVER_COUNT; index++) {
         if (g_servedDrivers[index].FileName == NULL || !PathEndsWith(fullImageName, g_servedDrivers[index].FileName)) continue;
+        if (g_servedDrivers[index].PlugAndPlay != NULL && BindDeviceCreation(imageBase, imageSize)) {
+            ExnKeepLoadedUntilRestart();        /* the driver calls into ExNtos.sys from now on */
+            continue;
+        }
         ExnInitializeAttributes(&attributes, NULL, NULL);
         if (NT_SUCCESS(PsCreateSystemThread(&thread, THREAD_ALL_ACCESS_RIGHTS, &attributes, NULL, NULL, ServeDriverWhenStarted,
                                             &g_servedDrivers[index]))) {

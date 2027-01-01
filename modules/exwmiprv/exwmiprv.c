@@ -456,6 +456,7 @@ static HRESULT ServeProviders(void)
     NoteStart();
     PrepareGivenProviders();
     PrepareToTeachObjects();
+    PrepareFilterProxies();
     PrepareDecoupledProviders();
     ExwbemPrepareEventClasses();
     ReadProviders();

@@ -4,6 +4,7 @@
       exwbem_eventsystem.c    gets in between: queries with LIKE, and who gets whose events
       exwbem_filternotes.c    what is kept of each filter: what it asks for, who has asked, what
                               the providers have said of him, whether it is on
+      exwbem_keptevents.c     its events while a provider has still to be asked about him
       exwbem_farevents.c      a filter that waits for the events of another namespace
       exwbem_eventtime.c      an event with the time it happened at
       exwbem_eventaccess.c    an event that not everybody may get, and a filter that does not
@@ -23,8 +24,10 @@
    and there is nothing to let go. */
 BOOL    ExwbemHoldFilter(PVOID filter);
 void    ExwbemLetFilterGo(PVOID filter);
-/* Events that have met its query, to be passed on. */
+/* Events that have met its query, to be passed on; the second one leaves out those that do not
+   meet the query with LIKE, and those who asks may not get. */
 HRESULT ExwbemGiveToFilter(PVOID filter, LONG count, WBEM_OBJECT **events);
+HRESULT ExwbemPassOn(PVOID filter, LONG count, WBEM_OBJECT **events);
 /* What the event system knows of it: whether it belongs to a permanent subscription; the call a
    program has asked with it (NULL: nobody knows, or it is a permanent one); the identity behind
    that call, the caller's to close (NULL: that cannot be said); its name as Windows XP tells it,
@@ -63,9 +66,12 @@ BOOL    ExwbemPrepareFilterNotes(void);
    caller's. */
 BOOL    ExwbemNoteFilter(PVOID filter, const FILTER_FACTS *facts);
 void    ExwbemForgetFilter(PVOID filter);
-/* The filter's query with LIKE, with a reference, or NULL. */
+/* The filter's query with LIKE, with a reference, or NULL; whether it asks for all properties. */
 LIKE_QUERY *ExwbemQueryOfFilter(PVOID filter, BOOL *wantsAll);
-/* Whether the filter is to get events of the one whose call this is, and this one at all. */
+BOOL    ExwbemWantsAll(PVOID filter);
+/* Whether the filter is to get events at all, after what the providers have said; those of the
+   one whose call this is; and this one. */
+BOOL    ExwbemIsAdmitted(PVOID filter);
 BOOL    ExwbemTakesThese(PVOID filter);
 BOOL    ExwbemMayGet(PVOID filter, WBEM_OBJECT *event);
 /* The event system switches it on; that has failed; it switches it off. */
@@ -106,6 +112,22 @@ void    ExwbemRefuseListener(PVOID filter, HRESULT answer);
 /* What the program with this sink listens to; FALSE: no program with it does. The texts are the
    caller's to free. */
 BOOL    ExwbemQueryOfSink(const WBEM_OBJECT_SINK *sink, BSTR *namespaceName, BSTR *query);
+
+/*---------------------------------------------------------------------------
+  exwbem_keptevents.c
+---------------------------------------------------------------------------*/
+void    ExwbemPrepareKeptEvents(void);
+/* For a filter that can be switched on from now on; FALSE: there is no memory. Until it goes. */
+BOOL    ExwbemPrepareToKeep(PVOID filter);
+void    ExwbemForgetKeptEvents(PVOID filter);
+/* A provider is going to be asked about the filter; it has been, and has said yes: with the
+   last one, what has been kept goes on, in this thread. FALSE: that is not counted here. */
+BOOL    ExwbemQuestionBegins(PVOID filter);
+BOOL    ExwbemQuestionEnds(PVOID filter);
+/* TRUE: these wait until all have been asked. */
+BOOL    ExwbemKeepEvents(PVOID filter, LONG count, WBEM_OBJECT **events);
+/* The filter is switched off: nobody gets what has been kept. */
+void    ExwbemDropKeptEvents(PVOID filter);
 
 /* exwbem_subsystem.c. The one with this sink does not listen any more, and learns it. The
    reference is gone then. */

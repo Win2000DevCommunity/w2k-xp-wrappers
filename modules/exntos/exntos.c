@@ -347,6 +347,7 @@ NTSTATUS __stdcall DriverEntry(PVOID driverObject, PVOID registryPath)
     ExnStartXpWmiProviders();               /* XP's WMI callback contract */
     ExnStartXpDriverLoadRule();             /* XP's rule: a Plug and Play driver started before its devices stays */
     ExnStartXpDriverUnloadRule();           /* XP's rule: such a driver is not stopped */
+    ExnPrepareServedDrivers();              /* XP's control codes and USB identifiers: before a driver is loaded */
     ExnPublishKernelExports();              /* every name; the libraries' when the kernel loads
                                                them -- and, from its load-image notification,
                                                the binding of every later driver built for XP */

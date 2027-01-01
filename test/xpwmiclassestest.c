@@ -84,6 +84,8 @@
     /blocks         every class and many objects as the block of memory that goes to
                     another computer: ExWrapper's host has to take each of them
                                                  (xpwmiclassestest_blocks.c)
+    /changes        events stream while classes come and go, after the end of a provider's
+                    process                      (xpwmiclassestest_events.c)
     /stress SECONDS all of it from many threads at once; the host's memory and
                     handles before and after     (xpwmiclassestest_stress.c)
     /listen SECONDS QUERY   no test: shows the events that answer the query
@@ -839,7 +841,7 @@ static const PART kParts[] = {
     { L"/machine", CheckMachine }, { L"/usb", CheckUsbDevices }, { L"/network", CheckNetwork, TRUE }, { L"/decoupled", CheckDecoupled },
     { L"/nocom", CheckNoCom }, { L"/services", CheckServices }, { L"/like", CheckLike }, { L"/sessions", CheckSessions },
     { L"/providers", CheckProviders }, { L"/eventsystem", CheckEventSystem }, { L"/scenarios", CheckScenarios }, { L"/forwarding", CheckForwarding },
-    { L"/blocks", CheckBlocks },
+    { L"/blocks", CheckBlocks }, { L"/changes", CheckWhileClassesChange },      /* the last one: when it fails WMI is gone */
 };
 #define PART_COUNT (sizeof(kParts) / sizeof(kParts[0]))
 /* What is no part, or is started by this program itself. */
@@ -871,6 +873,13 @@ static BOOL IsUnderstood(void)
         if (known[length] == 0 && (line[length] == 0 || line[length] == ' ')) return TRUE;
     }
     return FALSE;
+}
+
+void EndTest(void)
+{
+    BOOL isAsUser = SwitchValue(L"/asuser") != NULL || SwitchValue(L"/asnetworkuser") != NULL;
+    Put(isAsUser ? "XPWMIC: AS USER pass=" : "XPWMIC: RESULT pass="); PutNumberText((DWORD)g_passed); Put(" fail="); PutNumberText((DWORD)g_failed); EndLine();
+    ExitProcess((UINT)g_failed);
 }
 
 void __stdcall start(void)
@@ -918,6 +927,5 @@ void __stdcall start(void)
         Release(g_cimv2);
     }
     CoUninitialize();
-    Put(isAsUser ? "XPWMIC: AS USER pass=" : "XPWMIC: RESULT pass="); PutNumberText((DWORD)g_passed); Put(" fail="); PutNumberText((DWORD)g_failed); EndLine();
-    ExitProcess((UINT)g_failed);
+    EndTest();
 }

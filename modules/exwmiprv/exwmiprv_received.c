@@ -11,36 +11,12 @@
 #include "exwmiprv.h"
 #include "exwmiprv_objectblock.h"
 
-typedef struct _COM_STREAM COM_STREAM;                                  /* IStream, as far as it is needed */
-typedef struct {
-    EXWMI_UNKNOWN_METHODS(COM_STREAM);
-    HRESULT (WINAPI *Read)(COM_STREAM *self, PVOID buffer, ULONG bytes, ULONG *read);
-    HRESULT (WINAPI *Write)(COM_STREAM *self, const void *buffer, ULONG bytes, ULONG *written);
-    HRESULT (WINAPI *Seek)(COM_STREAM *self, ULONGLONG distance, DWORD from, ULONGLONG *place);
-} COM_STREAM_METHODS;
-struct _COM_STREAM { const COM_STREAM_METHODS *Methods; };
-
-typedef struct _COM_MARSHAL COM_MARSHAL;                                /* IMarshal */
-typedef struct {
-    EXWMI_UNKNOWN_METHODS(COM_MARSHAL);
-    HRESULT (WINAPI *GetUnmarshalClass)(COM_MARSHAL *self, const EXWMI_GUID *interfaceId, PVOID object, DWORD context, PVOID reserved,
-                                        DWORD flags, EXWMI_GUID *classId);
-    HRESULT (WINAPI *GetMarshalSizeMax)(COM_MARSHAL *self, const EXWMI_GUID *interfaceId, PVOID object, DWORD context, PVOID reserved,
-                                        DWORD flags, DWORD *bytes);
-    HRESULT (WINAPI *MarshalInterface)(COM_MARSHAL *self, COM_STREAM *stream, const EXWMI_GUID *interfaceId, PVOID object, DWORD context,
-                                       PVOID reserved, DWORD flags);
-    HRESULT (WINAPI *UnmarshalInterface)(COM_MARSHAL *self, COM_STREAM *stream, const EXWMI_GUID *interfaceId, PVOID *object);
-    HRESULT (WINAPI *ReleaseMarshalData)(COM_MARSHAL *self, COM_STREAM *stream);
-    HRESULT (WINAPI *DisconnectObject)(COM_MARSHAL *self, DWORD reserved);
-} COM_MARSHAL_METHODS;
-struct _COM_MARSHAL { const COM_MARSHAL_METHODS *Methods; };
-
 __declspec(dllimport) HRESULT WINAPI CoCreateInstance(const EXWMI_GUID *classId, PVOID outer, DWORD context,
                                                       const EXWMI_GUID *interfaceId, PVOID *object);
 __declspec(dllimport) HRESULT WINAPI CreateStreamOnHGlobal(HANDLE memory, BOOL isFreedWithIt, COM_STREAM **stream);
 
 static const EXWMI_GUID kClsidObjectProxy = { 0x4590F812, 0x1D3A, 0x11D0, { 0x89, 0x1F, 0x00, 0xAA, 0x00, 0x4B, 0x2E, 0x24 } };
-static const EXWMI_GUID kIidMarshal =       { 0x00000003, 0x0000, 0x0000, { 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46 } };
+static const EXWMI_GUID kIidMarshal =       EXWMI_IID_MARSHAL;
 
 typedef struct {
     COM_MARSHAL   Interface;

@@ -441,6 +441,10 @@
 #   DRVMODEL.EXE       on-target test of the models section an INF has for
 #                      Windows XP, and of SetupDiGetActualSectionToInstallEx
 #                      (ExSetup): INFs of its own, text and compiled
+#   MSDESC.EXE         on-target test of Microsoft's USB descriptors, by which a
+#   MSDESC.INF         device says itself which driver it is for (ExNtos.sys);
+#   MSDESCN.INF        its devices are a program outside the machine
+#                      (harness/usb_test_devices.py)
 #   SDDLTXT.EXE        on-target test of Windows XP's security descriptors as
 #                      text, both ways (ExAdvapi)
 #   SVCHTEST.EXE       on-target test of Windows XP's service host (ExAdvapi in
@@ -795,6 +799,8 @@ DEVICE_RESTART_TEST_DRIVER="$REPO_DIR/build/devicerestarttest.sys"
 [ -f "$DEVICE_RESTART_TEST_DRIVER" ] || fail "missing $DEVICE_RESTART_TEST_DRIVER (run build/build.sh)"
 DRIVER_MODELS_TEST_BINARY="$REPO_DIR/build/drivermodelstest.exe"
 [ -f "$DRIVER_MODELS_TEST_BINARY" ] || fail "missing $DRIVER_MODELS_TEST_BINARY (run build/build.sh)"
+USB_DESCRIPTORS_TEST_BINARY="$REPO_DIR/build/usbmsdescriptorstest.exe"
+[ -f "$USB_DESCRIPTORS_TEST_BINARY" ] || fail "missing $USB_DESCRIPTORS_TEST_BINARY (run build/build.sh)"
 SDDL_TEXT_TEST_BINARY="$REPO_DIR/build/sddltexttest.exe"
 [ -f "$SDDL_TEXT_TEST_BINARY" ] || fail "missing $SDDL_TEXT_TEST_BINARY (run build/build.sh)"
 SERVICE_HOST_TEST_BINARY="$REPO_DIR/build/servicehosttest.exe"
@@ -1028,6 +1034,9 @@ mcopy -o -i "$FAT_TARGET" "$XP_HID_PRESENCE_TEST_DRIVER"     "::/XPHIDP.SYS"
 mcopy -o -i "$FAT_TARGET" "$DEVICE_RESTART_TEST_BINARY"      "::/DEVREST.EXE"
 mcopy -o -i "$FAT_TARGET" "$DEVICE_RESTART_TEST_DRIVER"      "::/DEVREST.SYS"
 mcopy -o -i "$FAT_TARGET" "$DRIVER_MODELS_TEST_BINARY"       "::/DRVMODEL.EXE"
+mcopy -o -i "$FAT_TARGET" "$USB_DESCRIPTORS_TEST_BINARY"     "::/MSDESC.EXE"
+copy_text_crlf "$REPO_DIR/test/usbmsdescriptorstest.inf"        MSDESC.INF
+copy_text_crlf "$REPO_DIR/test/usbmsdescriptorstest_names.inf"  MSDESCN.INF
 mcopy -o -i "$FAT_TARGET" "$SDDL_TEXT_TEST_BINARY"           "::/SDDLTXT.EXE"
 mcopy -o -i "$FAT_TARGET" "$SERVICE_HOST_TEST_BINARY"        "::/SVCHTEST.EXE"
 mcopy -o -i "$FAT_TARGET" "$SERVICE_HOST_TEST_XP_SERVICE"    "::/SVCHTST1.DLL"

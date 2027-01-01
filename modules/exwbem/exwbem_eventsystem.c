@@ -48,6 +48,8 @@
     - NonFilterIndicate passes on the events that meet the query with LIKE, that come from
       somebody the filter takes events from, and that the one who asks may get; to a filter
       that asks for all properties ("SELECT *") events with their time.
+    - While a provider has still to be asked about a filter, the filter's events are kept, and
+      not dropped as Windows 2000 does it (exwbem_keptevents.c).
   The methods are changed in the tables of the two classes. A table is recognised by what its
   methods call, by the names of wbemcomn.dll's functions; unless there are exactly two, nothing
   is changed, and LIKE stays unknown there. Where the maker's SID is shows the code that hands
@@ -525,16 +527,15 @@ static PVOID THISCALL EndFilter(PVOID filter, DWORD flags)
     return class->End(filter, flags);
 }
 
-/* Of those events the filter takes from their sender the ones who asks may get; each with its
-   time, for a filter that wants all properties; and those that meet the query with LIKE. */
-static HRESULT WINAPI NonFilterIndicate(PVOID filter, LONG count, WBEM_OBJECT **events)
+/* The ones who asks may get; each with its time, for a filter that wants all properties; and
+   those that meet the query with LIKE. */
+HRESULT ExwbemPassOn(PVOID filter, LONG count, WBEM_OBJECT **events)
 {
     BOOL wantsAll = FALSE;
     LIKE_QUERY *query;
     WBEM_OBJECT **answers;
     HRESULT result = S_OK_;
     LONG index, found = 0;
-    if (count > 0 && !ExwbemTakesThese(filter)) return S_OK_;
     query = count > 0 ? ExwbemQueryOfFilter(filter, &wantsAll) : NULL;
     if (query == NULL && !wantsAll) {                           /* mostly they go on as they are */
         for (index = 0; index < count && ExwbemMayGet(filter, events[index]); index++) { }
@@ -561,6 +562,13 @@ static HRESULT WINAPI NonFilterIndicate(PVOID filter, LONG count, WBEM_OBJECT **
     }
     if (query != NULL) ReleaseLikeQuery(query);
     return result;
+}
+
+/* Those events the filter takes from their sender, now or when all providers have been asked. */
+static HRESULT WINAPI NonFilterIndicate(PVOID filter, LONG count, WBEM_OBJECT **events)
+{
+    if (count > 0 && (!ExwbemTakesThese(filter) || ExwbemKeepEvents(filter, count, events))) return S_OK_;
+    return ExwbemPassOn(filter, count, events);
 }
 
 /* For exwbem_farevents.c. A count that was zero belongs to a filter whose end has begun. */
@@ -701,6 +709,63 @@ static BOOL ChangeClass(FILTER_CLASS *class)
 }
 
 /*---------------------------------------------------------------------------
+  The questions to the providers that are open (exwbem_keptevents.c). The event system counts
+  them in the filter, with InterlockedIncrement and InterlockedDecrement:
+      CALL [reg+18h]   ADD EAX,n   PUSH EAX   CALL [Interlocked...]
+  the first call is GetEventFilter's. At these two places they are counted here instead, and the
+  number in the filter stays 0. It is changed by the event system only where a provider takes
+  back what it has said: then the filter gets no events any more.
+---------------------------------------------------------------------------*/
+typedef LONG (WINAPI *CHANGE_NUMBER)(LONG volatile *number);
+
+static CHANGE_NUMBER g_increment, g_decrement;
+static const BYTE   *g_questionBegins, *g_questionEnds;         /* where the two calls return to */
+static DWORD         g_questionsPlace;                          /* of the number in a filter */
+
+static LONG WINAPI IncrementNumber(LONG volatile *number)
+{
+    if (__builtin_return_address(0) == g_questionBegins && ExwbemQuestionBegins((BYTE *)number - g_questionsPlace)) return 1;
+    return g_increment(number);
+}
+
+static LONG WINAPI DecrementNumber(LONG volatile *number)
+{
+    if (__builtin_return_address(0) == g_questionEnds && ExwbemQuestionEnds((BYTE *)number - g_questionsPlace)) return 0;
+    return g_decrement(number);
+}
+
+/* Where such a call of `name` returns to, and the number's place; NULL: there is none, or there
+   are several. */
+static const BYTE *FindCounting(const EVENT_SYSTEM *system, LPCSTR name, DWORD *place)
+{
+    static const BYTE addAndPush[] = { 0x83, 0xC0, 0, 0x50, 0xFF, 0x15 };
+    PVOID *slot = ExCoreFindImportSlot((HMODULE)system->Image, "kernel32.dll", name);
+    const BYTE *at, *found = NULL;
+    DWORD index;
+    if (slot == NULL) return NULL;
+    for (at = system->Code.Begin; at + 13 <= system->Code.End; at++) {
+        if (at[0] != 0xFF || (at[1] & 0xF8) != 0x50 || at[2] != 0x18 || PartAt(at + 9) != (LONG)(LONG_PTR)slot) continue;
+        for (index = 0; index < sizeof(addAndPush) && (index == 2 || at[3 + index] == addAndPush[index]); index++) { }
+        if (index < sizeof(addAndPush)) continue;
+        if (found != NULL) return NULL;
+        found = at + 13;
+        *place = at[5];
+    }
+    return found;
+}
+
+/* The end first: a question that has begun here must be able to end here. */
+static void CountQuestions(const EVENT_SYSTEM *system)
+{
+    DWORD place;
+    g_questionBegins = FindCounting(system, "InterlockedIncrement", &g_questionsPlace);
+    g_questionEnds = FindCounting(system, "InterlockedDecrement", &place);
+    if (g_questionBegins == NULL || g_questionEnds == NULL || g_questionsPlace != place) return;
+    if (ExCoreRedirectImport((HMODULE)system->Image, "kernel32.dll", "InterlockedDecrement", DecrementNumber, (PVOID *)&g_decrement))
+        ExCoreRedirectImport((HMODULE)system->Image, "kernel32.dll", "InterlockedIncrement", IncrementNumber, (PVOID *)&g_increment);
+}
+
+/*---------------------------------------------------------------------------
   The threads that give events to permanent consumers (CEventQueue, a CExecQueue of
   wbemcomn.dll's): Windows XP tells when one comes and goes.
 ---------------------------------------------------------------------------*/
@@ -744,6 +809,7 @@ static void GetInBetween(void *argument)
     g_makersPlace = FindMakersPlace(&system);
     /* First the filters: the parser must not take a query nobody looks after. */
     if (!ChangeClass(&g_classes[0]) || !ChangeClass(&g_classes[1])) return;
+    CountQuestions(&system);
     if (!ExCoreRedirectImport(module, PARSERS_LIBRARY, "??1QL1_Parser@@UAE@XZ", EndParser, (PVOID *)&g_endParser)) return;
     ExCoreRedirectImport(module, PARSERS_LIBRARY, "??0QL1_Parser@@QAE@PAVCGenLexSource@@@Z", MakeParser, (PVOID *)&g_makeParser);
     ExCoreRedirectImport(module, PARSERS_LIBRARY, "?CreateFromQuery@CEvalTree@@QAEJPAVCContextMetaData@@PBG@Z", MakeTree, (PVOID *)&g_makeTree);
@@ -756,6 +822,7 @@ void ExwbemPrepareEventSystem(HMODULE module)
     static LONG isDone;
     if (InterlockedExchange(&isDone, TRUE)) return;
     InitializeCriticalSection(g_lock);
+    ExwbemPrepareKeptEvents();
     ExwbemPrepareFarEvents();
     ExwbemPrepareEventTime();
     /* From now on each has pointers into the other. */

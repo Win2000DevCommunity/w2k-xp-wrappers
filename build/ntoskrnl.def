@@ -187,6 +187,7 @@ IoAcquireRemoveLockEx@20
 IoReleaseRemoveLockEx@12
 IoReleaseRemoveLockAndWaitEx@12
 RtlEqualUnicodeString@12
+RtlCompareMemory@12
 ; Whether the kernel is still starting (exntos_exports.c)
 KeLoaderBlock DATA
 ; The search for the drives of an IDE channel (exntos_idesearch.c)

@@ -60,6 +60,15 @@ typedef void (*EXN_DEVICE_REMOVED)(PVOID deviceObject);
 void     ExnForgetCdRomDevice(PVOID deviceObject);
 void     ExnForgetAtaDrive(PVOID deviceObject);                                        /* exntos_atacodes.c   */
 
+/* A question of the Plug and Play manager's to one of the driver's devices, before the
+   driver (`driversRoutine`) sees it: TRUE when the part has answered it, with `*status`, and
+   completed the request. At the caller's IRQL. A driver with such a part is served
+   before it makes its first device. */
+typedef BOOLEAN (*EXN_PLUG_AND_PLAY)(PVOID deviceObject, PVOID irp, const UCHAR *stack, DRIVER_DISPATCH driversRoutine,
+                                     NTSTATUS *status);
+BOOLEAN  ExnAnswerForUsbDevice(PVOID deviceObject, PVOID irp, const UCHAR *stack, DRIVER_DISPATCH driversRoutine,
+                               NTSTATUS *status);                                      /* exntos_usbmsdescriptors.c */
+
 /* The driver is served from now on: what a part of ExNtos.sys has for it besides
    control codes. */
 typedef void (*EXN_DRIVER_SERVED)(PVOID driverObject);

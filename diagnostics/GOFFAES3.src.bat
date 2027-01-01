@@ -634,6 +634,11 @@ if exist %SRC%\DEVREST.EXE %SRC%\DEVREST.EXE
 if exist %SRC%\DEVREST.EXE echo GAES3-DEVREST-RC=%errorlevel% >COM1
 if exist %SRC%\DRVMODEL.EXE %SRC%\DRVMODEL.EXE
 if exist %SRC%\DRVMODEL.EXE echo GAES3-DRVMODEL-RC=%errorlevel% >COM1
+rem     ... and a USB device that says itself which driver it is for, by
+rem     Microsoft's descriptors (ExNtos.sys). The devices are plugged in by the
+rem     harness (run-acceptance.sh) when the test says that it is ready
+if exist %SRC%\MSDESC.EXE %SRC%\MSDESC.EXE
+if exist %SRC%\MSDESC.EXE echo GAES3-MSDESC-RC=%errorlevel% >COM1
 if exist %SRC%\SDDLTXT.EXE %SRC%\SDDLTXT.EXE
 if exist %SRC%\SDDLTXT.EXE echo GAES3-SDDLTXT-RC=%errorlevel% >COM1
 if exist %SRC%\SVCHTEST.EXE %SRC%\SVCHTEST.EXE

@@ -1,0 +1,32 @@
+; usbmsdescriptorstest_names.inf -- MSDESCN.INF: drivers by nothing but the names
+; devices give themselves in Microsoft's descriptors, as in Microsoft's INF for
+; players and telephones (USB\MS_COMP_MTP). MSDESC.EXE (test/usbmsdescriptorstest.c)
+; looks which of them Windows finds for the devices of harness/usb_test_devices.py;
+; nothing is installed from here.
+[Version]
+Signature = "$Windows NT$"
+Class     = System
+ClassGuid = {4D36E97D-E325-11CE-BFC1-08002BE10318}
+Provider  = %Maker%
+DriverVer = 01/01/2027,1.0.0.0
+
+[Manufacturer]
+%Maker%   = Devices
+
+[Devices]
+%Named%   = Nothing, USB\MS_COMP_EXWNAMED&MS_SUBCOMP_SECOND_2
+%First%   = Nothing, USB\MS_COMP_EXWFIRST
+%Whole%   = Nothing, USB\MS_COMP_EXWWHOLE
+%Wrong%   = Nothing, USB\MS_COMP_EXWWRONG
+
+[Nothing]
+
+[Nothing.Services]
+AddService = , 0x00000002
+
+[Strings]
+Maker     = "ExWrapper"
+Named     = "Found by two names"
+First     = "The first function, found by its name"
+Whole     = "Two interfaces, found by one name"
+Wrong     = "A name that is none"

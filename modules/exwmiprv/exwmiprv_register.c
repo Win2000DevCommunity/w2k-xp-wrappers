@@ -25,6 +25,10 @@
   compiles the files of that list, Windows 2000's first. Compiling twice changes
   nothing, so whatever stopped the program, it can simply run again. A file that
   cannot be compiled does not keep the others from it.
+    Before that, ExWrapper's own libraries in this folder register themselves as COM
+  servers (kOwnLibraries). Setup has them do it at once where it can; when it replaces
+  an earlier ExWrapper, they take their place only at the restart, with the modules they
+  run on, and a new one may serve more classes than the one before.
     Five files are ExWrapper's own: xpdrivers.mof, the classes of root\wmi for what
   ExNtos.sys has added to Windows 2000's drivers, xptrace.mof, those of the events in
   trace files, xpdecoupled.mof, where programs register providers of their own,
@@ -66,6 +70,9 @@
 __declspec(dllimport) DWORD   WINAPI GetModuleFileNameW(HMODULE module, LPWSTR path, DWORD characters);
 __declspec(dllimport) DWORD   WINAPI GetFileAttributesW(LPCWSTR path);
 __declspec(dllimport) void    WINAPI Sleep(DWORD milliseconds);
+__declspec(dllimport) HMODULE WINAPI LoadLibraryExW(LPCWSTR fileName, HANDLE file, DWORD flags);
+__declspec(dllimport) FARPROC WINAPI GetProcAddress(HMODULE module, LPCSTR name);
+__declspec(dllimport) BOOL    WINAPI FreeLibrary(HMODULE module);
 __declspec(dllimport) LONG    WINAPI RegOpenKeyExW(HKEY key, LPCWSTR subKey, DWORD options, DWORD access, HKEY *opened);
 __declspec(dllimport) LONG    WINAPI RegQueryValueExW(HKEY key, LPCWSTR name, PDWORD reserved, PDWORD type, BYTE *data,
                                                       PDWORD bytes);
@@ -78,6 +85,7 @@ __declspec(dllimport) HRESULT WINAPI CoCreateInstance(const EXWMI_GUID *classId,
 __declspec(dllimport) HRESULT WINAPI CLSIDFromString(LPCWSTR text, EXWMI_GUID *classId);
 
 #define CLSCTX_INPROC_SERVER_           0x1u
+#define LOAD_WITH_ALTERED_SEARCH_PATH_  0x00000008UL
 #define COMPILER_ADDS_TO_LIST           0x02        /* WBEM_FLAG_AUTORECOVER        */
 #define COMPILER_DOES_NOT_ADD_TO_LIST   0x10        /* WBEM_FLAG_DONT_ADD_TO_LIST   */
 #define WBEM_E_INVALID_NAMESPACE_       ((HRESULT)0x8004100EL)
@@ -101,6 +109,8 @@ static const WCHAR kDriverClassFile[] =     L"xpdrivers.mof";           /* the f
 static const LPCWSTR kOwnRemovalFiles[] = {
     L"xpproviders-remove.mof", L"xpservices-remove.mof", L"xpdecoupled-remove.mof", L"xptrace-remove.mof", L"xpdrivers-remove.mof"
 };
+/* ExWrapper's libraries beside this program. */
+static const LPCWSTR kOwnLibraries[] =      { L"ExWbem.dll", L"wmicookr.dll", L"wmiutils.dll" };
 static const WCHAR kRemovalFile[] =         L"remove.mof";
 static const WCHAR kConsumerRemovalFile[] = L"remove-consumers.mof";
 static const WCHAR kRootNamespace[] =       L"root";
@@ -595,6 +605,38 @@ static void TakeOurFilesOffTheList(void)
 }
 
 /*---------------------------------------------------------------------------
+  The libraries, as regsvr32.exe registers one. COM is initialised.
+---------------------------------------------------------------------------*/
+typedef HRESULT (WINAPI *DLL_REGISTER_SERVER)(void);
+
+static HRESULT RegisterLibrary(LPCWSTR name)
+{
+    WCHAR path[PATH_CHARACTERS];
+    DLL_REGISTER_SERVER registerServer;
+    HMODULE library;
+    HRESULT result;
+
+    if (!WmiFolder(path) || !Append(path, name)) return E_POINTER_;
+    library = LoadLibraryExW(path, NULL, LOAD_WITH_ALTERED_SEARCH_PATH_);
+    if (library == NULL) return HRESULT_OF_ERROR(GetLastError());
+    registerServer = (DLL_REGISTER_SERVER)GetProcAddress(library, "DllRegisterServer");
+    result = registerServer != NULL ? registerServer() : HRESULT_OF_ERROR(GetLastError());
+    FreeLibrary(library);
+    return result;
+}
+
+static HRESULT RegisterLibraries(void)
+{
+    HRESULT result = S_OK_, step;
+    DWORD index;
+    for (index = 0; index < sizeof(kOwnLibraries) / sizeof(kOwnLibraries[0]); index++) {
+        step = RegisterLibrary(kOwnLibraries[index]);
+        if (EXWMI_FAILED(step) && EXWMI_SUCCEEDED(result)) result = step;           /* the first failure is told */
+    }
+    return result;
+}
+
+/*---------------------------------------------------------------------------
   The two commands.
 ---------------------------------------------------------------------------*/
 HRESULT RegisterClasses(void)
@@ -603,7 +645,7 @@ HRESULT RegisterClasses(void)
     MOF_COMPILER *compiler;
     WCHAR *files = NULL, *name;
     DWORD characters = 0;
-    HRESULT result, step;
+    HRESULT result = RegisterLibraries(), step;
     HKEY key;
 
     if (RegOpenKeyExW(HKEY_LOCAL_MACHINE_, g_providersKey, 0, KEY_QUERY_VALUE_, &key) == 0) {
@@ -611,8 +653,10 @@ HRESULT RegisterClasses(void)
         RegCloseKey(key);
     }
     if (files == NULL) return HRESULT_OF_ERROR(ERROR_FILE_NOT_FOUND_);
-    result = OpenCompiler(&compiler);
-    if (EXWMI_SUCCEEDED(result)) {
+    step = OpenCompiler(&compiler);
+    if (EXWMI_FAILED(step)) {
+        if (EXWMI_SUCCEEDED(result)) result = step;
+    } else {
         RememberMissingNamespaces();
         for (name = files; *name != 0; name += TextLength(name) + 1) {
             if (ExWmiSameName(name, kDriverClassFile)) AwaitDriverClasses();

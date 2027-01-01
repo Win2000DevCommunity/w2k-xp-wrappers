@@ -2567,6 +2567,24 @@ What is left of the difference: while the device is out of use its status is Win
 - *In this repository*: `test/devicerestarttest.c` (DEVREST.EXE, with a driver whose device fails on request: 34 of 34); in XPKTEST.EXE's second driver `version-check-*` and `se-exports-*`; on the build host `exntos_usbtransfer_hosttest.py`, which plays the I/O manager, the hub's driver, the controller, the device and a second
   processor: 40,000 runs by chance with 4.3 million transfers, 182 million checks; each of 25 faults put into the code on purpose is noticed, but for two that change nothing that can be seen.
 
+### A36. USB devices that say themselves which driver they are for: Microsoft's descriptors, media players and telephones (MTP) among them -- DONE in KERNEL MODE (ExNtos.sys, `exntos_usbmsdescriptors.c`), 2027-01-01
+
+**What it is about.** Windows finds the driver of a USB device by the numbers of its maker and product and by its USB class. A media player or a telephone that speaks the Media Transfer Protocol had no class that says so, and no INF can name every model. So Microsoft defined descriptors of its own: a device says "MTP" (or another name), Windows makes the
+identifier USB\MS_COMP_MTP of it, and the INF of Microsoft's driver for all such devices is written for this identifier. Windows XP reads these descriptors since its first service pack, Windows 2000 does not ask, and the device stays without a driver. UMDF-W2K goes round it with a setup that names one model of player; here every device is asked, as on Windows XP.
+
+**What Windows XP does**, read from its usbhub.sys and usbccgp.sys (the module's header names the routines): string descriptor 0xEE says whether a device has such descriptors; the answer is kept in the registry (`Control\usbflags\<maker><product><release>`, value `osvc`), so that a model is asked once, and a device that has none is reset, because the question confuses some. The extended
+configuration descriptor gives each function of the device a name and a second one, which become the first of its compatible identifiers; the extended properties descriptor gives values for the device's registry key (its name, its icon, the interface its programs look for), which are written once.
+
+**How it is done here.** In front of Windows 2000's own hub drivers, usbhub.sys and usbhub20.sys: the Plug and Play manager's questions to the devices they have found come to ExNtos.sys first (`exntos_ctlcodes.c`), which has the hub driver answer and adds what the device says of itself. In memory only; no file is changed. Three things are different inside:
+- *The reset.* Windows 2000's usbd.sys cannot restore a device that has no configuration yet, as one has that was just found: usbhub.sys gave the device up, and it was gone until it was plugged in again. ExNtos.sys stands in for this one call (`ExnBindUsbDeviceReset`, after the code around it has been looked at): a device without a configuration has nothing to restore but its address. USB 2.0 controllers have
+  Windows XP's driver in Windows 2000 (usbport.sys) and do not need it.
+- *The first device is asked, too.* A hub driver finds its first devices while it starts. It is taken into service before it makes its first device object.
+- *Composite devices.* Windows 2000 makes one device for each interface; Windows XP puts the interfaces of one function together. Where a function has exactly the interfaces of a Windows 2000 device -- MTP is one -- its identifiers count; where it has more of them, the devices stay as they were. Still Windows 2000's: a device that joins interfaces with an association descriptor (class EF/02/01) is for Windows 2000 a device with one
+  function, where Windows XP sees its parts.
+
+**Tested.** `test/usbmsdescriptorstest.c` (MSDESC.EXE) with seven devices that are programs outside the machine (`harness/usb_test_devices.py`, for QEMU's USB redirection): one with names and settings, one that refuses the question, one that is confused by it until it is reset, one with two functions, one whose function has both interfaces, one with wrong descriptors, one that never answers: 117 of 117 on Windows 2000, the identifiers in their order, the settings,
+the registry, the search for a driver by these identifiers, and every device alive afterwards. On the build host `exntos_usbmsdescriptors_hosttest.py`: the module between a model of the hub driver and devices made by chance, good ones and broken ones (4000 runs, 30 million checks; each of 35 faults put into the code on purpose is noticed).
+
 ## B. Needs a USER-MODE low-level foundation (dispatcher/loader hook or a subsystem)
 
 Buildable without a kernel driver, but each needs a non-trivial piece of
@@ -5685,6 +5703,24 @@ a library and a driver of its own, and setups of its own. Its list of what Windo
 **Tested**: SDDLTXT.EXE 190 of 190 (`test/sddltexttest.c`), DRVMODEL.EXE 76 of 76 (`test/drivermodelstest.c`), SVCHTEST.EXE 36 of 36 (`test/servicehosttest.c`, a group of services of its own for Windows' svchost.exe), each with the same answers on Windows XP SP3 and on Windows 2000; `infmodels_hosttest.py` (15544 checks) and
 `imageversion_hosttest.py` on the build host; the framework's echo and FX2 samples as A35 says, on a clean machine, after an upgrade, and after ExWrapper was removed and installed again. Without ExWrapper a driver made for Windows XP cannot run: after its removal such devices stop, and the event log says
 that the framework's service did not start (error 127); with ExWrapper back they work again.
+
+### B57. WMI stood still for good, and every program with it that asked for anything: an event and the event system waited for each other; and each class that changed cost others some of their events -- FIXED: events are sent and kept as on Windows XP (ExWmiPrv.exe, `exwmiprv_filterproxy.c`; ExWbem.dll, `exwbem_keptevents.c`), 2027-01-01
+
+**How it was found.** The acceptance run of the driver frameworks stopped in the middle of the WMI test. The RAM dump of the machine: in WMI's service one thread builds the event system anew, because a class has changed, and waits for ExWmiPrv.exe; there the thread that would answer waits for the thread that is just sending an event; and this one waits for the service, where the thread that takes the event waits for the first. From then on every program that asked WMI
+for anything waited, too, and did not end when it was closed.
+
+**Why.** An event provider's process has Microsoft's "filter proxy" (fastprox.dll), which knows what anybody listens for and sends only that. Windows 2000's holds the list of queries while it sends an event and waits for the answer. Windows XP's holds it only while it looks through it. Windows 2000's own providers live in the service itself, where another lock comes first; for Windows XP's providers in a process of their own that lock fails in two cases, which the module's header explains: an event of a program with a
+provider of its own can arrive on the very thread that has the lock, and when a provider's process has ended the service goes on without the lock -- and then gives back one it never had, after which the count is wrong and nobody gets it any more. `exwbem_filters.c` covers the second case in the service, but only when it is in place: the run was an upgrade in which WMI's part of ExWrapper was not (the next paragraph).
+
+**The fix.** ExWmiPrv.exe offers COM, for its own process, a class of its own in the place of the filter proxy's. What it makes stands between Microsoft's filter proxy and the service, on both sides: the queries go through to the proxy, and of the events it notes which have passed for whom; they go to the service when the proxy has given its list free. While the service changes the queries events wait, whatever threads the calls come on; a lock the service has not got it cannot give back.
+No file and no code of Microsoft's is changed.
+
+**Events lost with every class that changes.** With classes changing all the time, three programs lost 13 to 145 of their 690 events in 40 seconds, one of them 507 (its calls came on the lock's thread again and again, which the gate above ends). The rest is Windows 2000's own doing (wbemess.dll): with each class that is created, changed or deleted the event system gives all event providers of the namespace their filters anew and counts, in each filter, the providers that have still to be asked whether the one behind it may listen; they are asked when nothing is locked any more, and until then the filter drops what comes. It happens to Windows 2000's own providers, too, and nobody learns of it. Windows XP has the same count, but a class that changes does not lead there any more. ExWbem.dll, which stands in between the filters and their events already (`exwbem_eventsystem.c`), counts these questions in Windows 2000's place -- the two calls that change the number are found by what stands around them, and go through the library's imports in memory --, keeps the events until the last provider has said yes, and passes them on in the order in which they came; a filter that is refused gets none. Nobody gets an event before he may, and none is lost: 0, 0 and 0 of some 675 with 870 changes of classes; Windows XP SP3 0, 1 and 0 (one was on its way).
+
+**The upgrade.** WMI's libraries of ExWrapper were copied over at once while the service had the former ones loaded, and registered before the restart. They take their places with the restart now, like all others ("an upgrade mixed new and earlier modules", below), and ExWmiPrv.exe registers them when it runs for the first time after it (`exwmiprv_register.c`, `RegisterLibraries`).
+
+**Tested.** On the build host `exwmiprv_filterproxy_hosttest.py`: the module between models of Microsoft's proxy, with its locks as they are, and of the event system; up to four threads send events while listeners come and go, a process ends, and the event system builds itself anew. The model of Windows 2000 alone hangs in one of the first rounds, in both cases; with the module nobody waits, and everybody gets each event he asked for once. (The test found the wrong count by hanging itself.) `exwbem_keptevents_hosttest.py`: three providers give events to three filters while two threads change classes; the model of Windows 2000 alone loses hundreds, with the module none is lost and none overtakes another of its provider's; `exwbem_eventsystem_hosttest.py` has the same in the whole event system, with who may get what. On Windows 2000 XPWMIC.EXE `/changes`
+and `/decoupled changing`: events stream while classes come and go and the providers' process is ended fifteen times.
 
 ## C. Implementable, but data- or UI-heavy (scheduled after the pure functions)
 
@@ -12615,6 +12651,10 @@ wintrust.dll" -- because it imported a name only the new augmentation gives wint
   do -- staged as `<module>.new` beside the earlier one, the swap queued for the restart (which the uninstall waits
   for, as for every install swap). Until then every process keeps one consistent set. A module no earlier ExWrapper
   installed is copied at once, and one that already holds the package's bytes is left as it is.
+* (2027-01-01) WMI's libraries, which lie in `wbem\` and are registered as COM classes, go the same way: they were
+  still copied at once and registered by the setup while the WMI service held the former ones, and an upgrade was left
+  without ExWrapper's part in the event system until somebody registered it again. They wait for the restart now, and
+  ExWmiPrv.exe registers them in its first start after it (`modules/exwmiprv/exwmiprv_register.c`, `RegisterLibraries`).
 * No module or program imports a name ExWrapper adds to a system DLL: ExSetup looks up wintrust's
   CryptCATAdminRemoveCatalog when first needed (ExTrust's own export as the second place to look), ExWerFault
   Windows Vista's GetApplicationRecoveryCallback / GetApplicationRestartSettings (kernel32's, then ExKernel's).

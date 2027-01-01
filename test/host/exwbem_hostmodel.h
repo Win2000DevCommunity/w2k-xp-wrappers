@@ -29,6 +29,8 @@ typedef struct {
     MODEL_PROPERTY             Properties[PROPERTIES_AT_MOST];
 } MODEL_OBJECT;
 extern MODEL_OBJECT g_objects[OBJECTS_AT_MOST];
+/* The number of the object, or of the one it is a copy of. */
+DWORD NumberOfObject(const WBEM_OBJECT *object, BOOL *isCopy);
 /* "number class name=kind:type:value ...", its words divided by tabs; says "ok". */
 void DefineObject(char *words);
 

@@ -1357,7 +1357,8 @@ static BOOL SameFileContents(const WCHAR *first, const WCHAR *second)
    every install swap: InstallRestartPending). Until then every process keeps
    one consistent set of modules. A module no earlier ExWrapper installed is
    copied at once -- nothing can hold an earlier copy of it -- and one that
-   already holds these bytes is left as it is. */
+   already holds these bytes is left as it is. ExWrapper's files in WMI's folder
+   (its libraries, ExWmiPrv.exe) run on the modules and follow the same rule. */
 static BOOL PendingRenameQueuedFrom(const WCHAR *source);    /* below, with the pending renames */
 
 static BOOL ReplaceModuleAtRestart(const WCHAR *src, const WCHAR *dst)
@@ -1542,7 +1543,8 @@ static void WfpCacheStageFolder(WCHAR *folder)
 
 /* An install's restart-time swap: a move INTO place of a file an ExWrapper
    install staged -- "<system32 file>.new" (a module, ReplaceModuleAtRestart;
-   earlier versions also a protected system file) or "<file>.cachenew" beside
+   earlier versions also a protected system file), the same in WMI's folder below
+   it (its libraries and ExWmiPrv.exe), or "<file>.cachenew" beside
    Windows File Protection's cache (earlier versions: in ExWrapper's folder).
    The uninstall's own restart-time operations are deletes, ".exnew" and
    ".cacheback" moves; never these. */
@@ -1552,6 +1554,7 @@ static BOOL VisitIsInstallSwap(const WCHAR *source, const WCHAR *target)
     if (target[0] == 0) return FALSE;
     WfpCacheStageFolder(stageFolder);
     return PathIsInDirectoryWithSuffix(source, g_sysDir, ".new") ||
+           PathIsInDirectoryWithSuffix(source, g_wbemDir, ".new") ||
            PathIsInDirectoryWithSuffix(source, stageFolder, CACHE_STAGE_INSTALL) ||
            PathIsInDirectoryWithSuffix(source, g_installDir, CACHE_STAGE_INSTALL);
 }
@@ -2545,12 +2548,15 @@ static int EnumerateAndAct(const WCHAR *subFolder, const WCHAR *pattern,
                 PathJoin(dst, g_sysDir, fd.cFileName);
                 ok = ReplaceModuleAtRestart(src, dst);      /* an upgrade: at the restart */
             } else if (action == ACT_COPY_WBEM) {
-                /* Into WMI's folder, then registered from there. An update over
-                   a copy WMI holds loaded is renamed aside by CopyOne first; a
-                   reboot-time swap leaves the old copy registering the same
-                   classes until then. */
+                /* Into WMI's folder, and registered from there. In an upgrade the
+                   library takes its place at the restart, like the modules: the new
+                   one need not load with the earlier modules it would meet before.
+                   The one before stays registered until then, and ExWmiPrv.exe
+                   /register, in the first start, registers the new one
+                   (ScheduleXpWmiClasses). */
                 PathJoin(dst, g_wbemDir, fd.cFileName);
-                ok = CopyOne(src, dst) && CallServerEntry(dst, "DllRegisterServer");
+                ok = ReplaceModuleAtRestart(src, dst) &&
+                     (!SameFileContents(src, dst) || CallServerEntry(dst, "DllRegisterServer"));
             } else { /* ACT_COPY_TOOL */
                 PathJoin(dst, g_installDir, fd.cFileName);
                 ok = CopyOne(src, dst);
@@ -8472,7 +8478,7 @@ static BOOL InstallWmiHost(HKEY record)
     PathJoin(source, media, kWmiHostProgram);
     if (!FileExists(source)) return FALSE;
     PathJoin(target, g_wbemDir, kWmiHostProgram);
-    installed = CopyOne(source, target);
+    installed = ReplaceModuleAtRestart(source, target);      /* it runs on the modules: an upgrade at the restart, with them */
     LogXpSystemFileLine(kWmiHostProgram, target, installed);
     PathJoin(target, g_wbemDir, L"xp");
     CreateDirectoryW(target, 0);

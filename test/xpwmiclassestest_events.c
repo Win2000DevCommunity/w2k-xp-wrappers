@@ -394,6 +394,155 @@ static void CheckAfterRestart(void)
     Release(former);
 }
 
+/*---------------------------------------------------------------------------
+  "/changes": classes come and go while events stream and the providers' process ends again and
+  again. The event system cannot hold a provider's events back while it builds itself anew for
+  a change, when one of the provider's processes has ended and the next one is there already;
+  Windows 2000's service and its filter proxy then waited for each other sooner or later, for
+  good (modules/exwmiprv/exwmiprv_filterproxy.c). All the work is done by threads of their own:
+  this one sees when they do not come to an end.
+---------------------------------------------------------------------------*/
+#define CHANGING_CLASS          L"XPWMICTest_Changing"
+#define HOST_ENDS               15          /* ExWrapper's service sees to what is left of a host after a second at first, later after more and more */
+#define STREAM_WITH_BOTH_MS     3000u
+#define CHANGES_TAKE_MS         1200000u
+#define STREAMING_THREADS       2
+static LONG volatile g_hostEnds, g_isStreamOver, g_threadsMade, g_listenersTold;
+
+/* Waits for a thread's end and gives its result; when it does not come the test is over: WMI answers
+   nobody any more. */
+static DWORD EndOf(HANDLE thread, const char *check, LONG volatile *progress)
+{
+    DWORD result = 0;
+    BOOL hasEnded = WaitForSingleObject(thread, CHANGES_TAKE_MS) == WAIT_OBJECT_0_;
+    if (!Check(hasEnded, check, (DWORD)*progress)) EndTest();
+    GetExitCodeThread(thread, &result);
+    CloseHandle(thread);
+    return result;
+}
+
+static HRESULT ChangeClasses(WBEM_SERVICES *services, CLASS_CHANGER *changer)
+{
+    BSTR name = SysAllocString(CHANGING_CLASS);
+    WBEM_OBJECT *changing = NULL;
+    HRESULT result = services->Methods->GetObject(services, NULL, 0, NULL, (PVOID *)&changing, NULL);        /* an empty one */
+    if (EXWMI_SUCCEEDED(result)) result = PutText(changing, L"__CLASS", CHANGING_CLASS);
+    while (EXWMI_SUCCEEDED(result) && !changer->IsOver) {
+        result = services->Methods->PutClass(services, changing, 0, NULL, NULL);
+        if (EXWMI_SUCCEEDED(result)) result = services->Methods->DeleteClass(services, name, 0, NULL, NULL);
+        if (EXWMI_SUCCEEDED(result)) InterlockedIncrement(&changer->Changes);
+    }
+    Release(changing);
+    SysFreeString(name);
+    return result;
+}
+
+static DWORD WINAPI ChangeClassesMeanwhile(PVOID parameter)
+{
+    CLASS_CHANGER *changer = (CLASS_CHANGER *)parameter;
+    WBEM_SERVICES *services;
+    HRESULT result;
+    CoInitializeEx(NULL, 0);
+    result = Connect(changer->Namespace, &services);
+    if (EXWMI_SUCCEEDED(result)) {
+        result = ChangeClasses(services, changer);
+        Release(services);
+    }
+    CoUninitialize();
+    return (DWORD)result;
+}
+
+void BeginClassChanges(CLASS_CHANGER *changer, LPCWSTR namespacePath)
+{
+    DWORD threadId;
+    memset(changer, 0, sizeof(*changer));
+    changer->Namespace = namespacePath;
+    changer->Thread = CreateThread(NULL, 0, ChangeClassesMeanwhile, changer, 0, &threadId);
+}
+
+void EndClassChanges(CLASS_CHANGER *changer)
+{
+    changer->IsOver = TRUE;
+    Same("the changes of classes", EndOf(changer->Thread, "they come to an end", &changer->Changes), 0);
+    Check(changer->Changes > 1, "how many there were", (DWORD)changer->Changes);
+}
+
+static DWORD WINAPI MakeThreadsMeanwhile(PVOID parameter)
+{
+    OWN_STACK stack;
+    DWORD threadId;
+    HANDLE thread;
+    (void)parameter;
+    while (!g_isStreamOver) {
+        thread = CreateThread(NULL, 0, TellStack, &stack, 0, &threadId);
+        if (thread == NULL) { Sleep(10); continue; }
+        WaitForSingleObject(thread, EVENT_WAIT_MS);
+        CloseHandle(thread);
+        InterlockedIncrement(&g_threadsMade);
+    }
+    return 0;
+}
+
+static void CountEvent(WBEM_OBJECT *event, PVOID context) { (void)event; InterlockedIncrement((LONG volatile *)context); }
+
+static BOOL IsTold(LONG volatile *count, DWORD seconds)
+{
+    LONG before = *count;
+    for (seconds *= 10; seconds != 0 && *count == before; seconds--) Sleep(100);
+    return *count != before;
+}
+
+/* One listener is there all the time. Each time the host has ended another one comes at once, and has
+   the service load the provider in the next host beside what it still has of the former one. */
+static DWORD WINAPI EndHostsMeanwhile(PVOID parameter)
+{
+    static LONG volatile told[HOST_ENDS];
+    TEST_SINK *sink;
+    DWORD round;
+    CoInitializeEx(NULL, 0);
+    for (round = 0; round < HOST_ENDS; round++) {
+        LookAtHosts(TRUE);
+        sink = ListenWith(CountEvent, (PVOID)&told[round], OwnOnly(L"SELECT * FROM Win32_ThreadStartTrace"));
+        if (IsTold(&told[round], 60)) InterlockedIncrement(&g_listenersTold);
+        IsTold((LONG volatile *)parameter, 60);                         /* the one who was there before */
+        Sleep(STREAM_WITH_BOTH_MS);
+        StopListening(sink, NULL);
+        InterlockedIncrement(&g_hostEnds);
+    }
+    CoUninitialize();
+    return 0;
+}
+
+void CheckWhileClassesChange(void)
+{
+    static LONG volatile told;
+    static CLASS_CHANGER changer;
+    HANDLE makers[STREAMING_THREADS], ender;
+    DWORD threadId, index, start;
+    BOOL isTold;
+    TEST_SINK *sink;
+    g_part = "events while classes change";
+    AllowPrivilege(L"SeDebugPrivilege");
+    sink = ListenWith(CountEvent, (PVOID)&told, OwnOnly(L"SELECT * FROM Win32_ThreadStartTrace"));
+    for (index = 0; index < STREAMING_THREADS; index++) makers[index] = CreateThread(NULL, 0, MakeThreadsMeanwhile, NULL, 0, &threadId);
+    isTold = IsTold(&told, 30);
+    Check(isTold, "threads start", (DWORD)told);
+    start = GetTickCount();
+    BeginClassChanges(&changer, L"root\\cimv2");
+    ender = CreateThread(NULL, 0, EndHostsMeanwhile, (PVOID)&told, 0, &threadId);
+    EndOf(ender, "the providers' process ends, and others listen", &g_hostEnds);
+    Same("how many of these were told", (DWORD)g_listenersTold, HOST_ENDS);
+    isTold = IsTold(&told, 60);
+    Check(isTold, "the first one is told still", (DWORD)told);
+    EndClassChanges(&changer);
+    g_isStreamOver = TRUE;
+    for (index = 0; index < STREAMING_THREADS; index++) EndOf(makers[index], "no more threads", &g_threadsMade);
+    Info("milliseconds", GetTickCount() - start);
+    Info("threads made", (DWORD)g_threadsMade);
+    Info("events", (DWORD)told);
+    StopListening(sink, NULL);
+}
+
 void CheckEvents(void)
 {
     CheckProcessEvents();

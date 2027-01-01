@@ -9,6 +9,7 @@
                   exwmiprv_events.c     the same for an event provider and the
                                         sink its events go to
                   exwmiprv_sinksecurity.c ... who may get the events of such a sink
+                  exwmiprv_filterproxy.c ... and the way of the events to the service
                   exwmiprv_objects.c    lists written into an object by a handle, and an
                                         object's parts
                   exwmiprv_objectblock.c ... looked through before WMI reads them
@@ -180,6 +181,9 @@ void    BeginSinkSecurity(SINK_SECURITY *security);
 void    EndSinkSecurity(SINK_SECURITY *security);
 HRESULT SetSinkDescriptor(SINK_SECURITY *security, LONG bytes, const BYTE *descriptor);
 HRESULT IndicateSecurely(SINK_SECURITY *security, WBEM_OBJECT_SINK *sink, LONG count, WBEM_OBJECT **events);
+
+/* exwmiprv_filterproxy.c: once, before the first provider. */
+void PrepareFilterProxies(void);
 
 /* exwmiprv_objects.c: once, before the first provider; and for each class a
    provider is given. */

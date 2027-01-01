@@ -2,15 +2,17 @@
   exwbem_eventsystem_hostdriver.c -- what ExWbem.dll adds to WMI's event system, on the build
   host: queries with LIKE, filters for the events of another namespace and for those of some
   senders only, events with their time and with a say who may get them, what a provider says of
-  who listens, and what is told of a filter that is switched on and off.
+  who listens and what becomes of the events until it has said it, and what is told of a filter
+  that is switched on and off.
   exwbem_eventsystem_hosttest.py builds this 32-bit, with the address and undefined behaviour
   sanitizers, and talks to it.
 
-  modules/exwbem/exwbem_eventsystem.c, with exwbem_filternotes.c, gets in between two modules
-  of Windows 2000's. Here is a model of them:
+  modules/exwbem/exwbem_eventsystem.c, with exwbem_filternotes.c and exwbem_keptevents.c, gets
+  in between two modules of Windows 2000's. Here is a model of them:
       wbemess.dll    an image in memory with its headers, the imports from wbemcomn.dll, the
                      tables of its classes, and code: a jump to a function of this file for
-                     each routine, with the calls behind it that the real one has;
+                     each routine, with the calls behind it that the real one has, and the two
+                     places that count a filter's open questions as they are;
       wbemcomn.dll   the memory both use, and a parser that knows no LIKE.
   The model calls its own parts as wbemess.dll does, through the imports and the tables, so
   what the module has put there is called. The files beside it (exwbem_farevents.c,
@@ -23,8 +25,11 @@
       OBJECT ...                 a WMI object (exwbem_hostmodel.c): "ok"
       LOAD kind                  the image, and the module gets in between. "usual"; "one": a
                                  table of a filter's class is missing; "three": there is one
-                                 too many; "locked": its pages cannot be written. Says how
-                                 many of the tables' places and of the imports have changed
+                                 too many; "locked": its pages cannot be written; "uncounted":
+                                 nothing counts open questions; "twice": one thing more does;
+                                 "apart": the two places count different numbers. Says how
+                                 many of the tables' places have changed, of wbemcomn.dll's
+                                 imports and of kernel32.dll's
       FILTER number class text   a filter of the class 0, a program's, or 1, a permanent one's:
                                  "ok"
       CALLER number user         ... whose query this user has asked (1 to 31), or who has made
@@ -41,6 +46,12 @@
                                  programs that has come later. Says whether it was asked about
                                  this filter, and how many bytes of a SID it got
       UNASKED number             a provider that cannot be asked is told of its query: "ok"
+      ASK number                 a provider is going to be asked about the filter: "ok"
+      ANSWER number              it has been, and has said yes: the events that go on now
+      TAKE-BACK number           a provider takes back what it has said: "ok"
+      WHILE number what object,...   when the next event goes on to the filter these come for it,
+                                 in another thread ("events"), or a provider is going to be asked
+                                 once more ("question"): "ok"
       EVENTS                     what has been told since the last time, or "none": each with
                                  its class and its values, "?" in front of one of which it is
                                  not known yet; "ended:sink" when somebody's listening is
@@ -64,13 +75,14 @@
       FAR number                 the text the filter listens with in another namespace, or "no"
       TELL number object,...     events that meet its query: those that go on, or "none"; "t"
                                  behind one that has got its time, "s" behind one of which
-                                 only some properties go on
+                                 only some properties go on, "c" behind a copy
       END number                 the filter goes: "ok"
       GIVE number object,...     events from the other namespace: the same
       TREE text                  a condition from a text alone: what the parser has read
       WITHOUT-MEMORY number objects    READY and TELL with each request for memory failing in
                                  turn: how many there were; "wrong" when something is not
                                  as it must be
+      KEPT-WITHOUT-MEMORY number objects    the same, and a provider is asked meanwhile
       BLOCKS                     how many blocks of memory have not been given back
 ===========================================================================*/
 #include <stdio.h>
@@ -107,10 +119,12 @@ static const char *const kImportNames[IMPORTS] = {
 };
 static BYTE  *g_image, *g_codeEnd, *g_constantsEnd;
 static PVOID *g_slots;                          /* the imports' addresses */
-static PVOID *g_lengthSlot;                     /* ... and the one from advapi32.dll */
+static PVOID *g_lengthSlot;                     /* ... the one from advapi32.dll */
+static PVOID *g_countSlots;                     /* ... and kernel32.dll's InterlockedIncrement and InterlockedDecrement */
+static BYTE  *g_counting[2];                    /* the two places that call them for a filter */
 static BYTE  *g_thunks[IMPORTS];                /* "JMP [slot]" */
 static PVOID *g_tables[3];
-static PVOID  g_firstTables[3][TABLE_PLACES], g_firstSlots[IMPORTS];
+static PVOID  g_firstTables[3][TABLE_PLACES], g_firstSlots[IMPORTS], g_firstCountSlots[2];
 static BOOL   g_isLocked;
 
 static void Put32(BYTE *at, DWORD value) { memcpy(at, &value, 4); }
@@ -267,7 +281,10 @@ typedef BOOL    (THISCALL *IS_PERMANENT_ROUTINE)(PVOID filter);
 /* A SID is the letter 'S', a user's number and two bytes more. */
 #define SID_BYTES               4u
 
-typedef struct { PVOID *Table; WCHAR *Text; DWORD Class; PVOID Caller; LPCWSTR Name; BYTE *Maker; BYTE MakersSid[SID_BYTES]; WCHAR OwnName[12]; } FILTER;
+typedef struct {
+    PVOID *Table; WCHAR *Text; DWORD Class; PVOID Caller; LPCWSTR Name; BYTE *Maker; BYTE MakersSid[SID_BYTES]; WCHAR OwnName[12];
+    LONG OpenQuestions, AnotherNumber;
+} FILTER;
 #define FILTERS_AT_MOST         200
 static FILTER g_filterObjects[FILTERS_AT_MOST];
 
@@ -305,16 +322,30 @@ static PVOID THISCALL Destroy1(PVOID filter, DWORD flags) { return Destroy((FILT
 
 /* What the files beside the module have done with each object since it was told. */
 static BYTE g_isTimed[OBJECTS_AT_MOST], g_isSelected[OBJECTS_AT_MOST];
-static DWORD PlaceOf(WBEM_OBJECT *object) { return (DWORD)((MODEL_OBJECT *)object - g_objects); }
+static DWORD PlaceOf(WBEM_OBJECT *object) { return NumberOfObject(object, NULL); }
 
-static char g_told[8192];                       /* what has gone on */
+static char g_told[1 << 16];                    /* what has gone on */
+static void AskOnceMore(FILTER *filter);
+static FILTER     *g_busyFilter;                /* when the next event goes on to this one ... */
+static LONG        g_lateCount;                 /* ... these come, or, without any, a question */
+static WBEM_OBJECT *g_lateObjects[OBJECTS_AT_MOST];
+
+/* From here the events go to CEventFilter::Deliver, which looks whether a question is open. */
 static HRESULT NonFilterIndicate(PVOID filter, LONG count, WBEM_OBJECT **events)
 {
     LONG index;
+    BOOL isCopy;
     if (((FILTER *)filter)->Table == NULL || count <= 0) abort();
+    if (((FILTER *)filter)->OpenQuestions >= 1) return S_FALSE_;
     for (index = 0; index < count; index++) {
-        DWORD place = PlaceOf(events[index]);
-        sprintf(g_told + strlen(g_told), "%s%u%s%s", g_told[0] != 0 ? "," : "", (unsigned)place, g_isTimed[place] ? "t" : "", g_isSelected[place] ? "s" : "");
+        DWORD place = NumberOfObject(events[index], &isCopy);
+        sprintf(g_told + strlen(g_told), "%s%u%s%s%s", g_told[0] != 0 ? "," : "", (unsigned)place, g_isTimed[place] ? "t" : "", g_isSelected[place] ? "s" : "",
+                isCopy ? "c" : "");
+    }
+    if (g_busyFilter == filter) {
+        g_busyFilter = NULL;
+        if (g_lateCount == 0) AskOnceMore((FILTER *)filter);
+        else ((INDICATE_ROUTINE)((FILTER *)filter)->Table[16])(filter, g_lateCount, g_lateObjects);
     }
     return S_OK_;
 }
@@ -375,6 +406,29 @@ static void PutQuestion(void)
     g_codeEnd += sizeof(question) + 9;
 }
 
+/* Where a question begins (CRecord::ActivateIfNeeded) and where it ends (ActualExecNewQuery):
+       MOV EAX,table   CALL [EAX+18h]   ADD EAX,n   PUSH EAX   CALL [slot]
+   GetEventFilter stands at 18h of the table. `place`: n. */
+static FILTER *g_asked;
+static PVOID   ModelGetEventFilter(void) { return g_asked; }
+static PVOID   g_sinkTable[7] = { NULL, NULL, NULL, NULL, NULL, NULL, (PVOID)ModelGetEventFilter };
+static BYTE *PutCounting(PVOID *slot, BYTE place)
+{
+    BYTE code[] = { 0x83, 0xEC, 0x08, 0xB8, 0, 0, 0, 0, 0xFF, 0x50, 0x18, 0x83, 0xC0, place, 0x50, 0xFF, 0x15, 0, 0, 0, 0, 0x83, 0xC4, 0x0C, 0xC3 };
+    BYTE *routine = g_codeEnd;
+    PutPointer(code + 4, g_sinkTable);
+    PutPointer(code + 17, slot);
+    memcpy(routine, code, sizeof(code));
+    g_codeEnd += sizeof(code) + 6;
+    return routine;
+}
+static void CountIn(FILTER *filter, DWORD place)
+{
+    g_asked = filter;
+    ((void (*)(void))g_counting[place])();
+}
+static void AskOnceMore(FILTER *filter) { CountIn(filter, 0); }
+
 /* A constructor puts the table into an object. */
 static void PutConstructor(PVOID *table)
 {
@@ -407,13 +461,14 @@ static void MakeImage(const char *kind)
         Put32(section + 12, sections[index].At);
         Put32(section + 36, sections[index].Kind);
     }
-    descriptor = g_image + CONSTANTS_AT;        /* two libraries, and the empty one behind them */
-    g_slots = (PVOID *)(descriptor + 0x40);
+    descriptor = g_image + CONSTANTS_AT;        /* three libraries, and the empty one behind them */
+    g_slots = (PVOID *)(descriptor + 0x60);
     g_lengthSlot = (PVOID *)(descriptor + 0xC0);
+    g_countSlots = (PVOID *)(descriptor + 0xE0);
     names = descriptor + 0x100;
     Put32(descriptor, CONSTANTS_AT + 0x80);
     Put32(descriptor + 12, (DWORD)(names - g_image));
-    Put32(descriptor + 16, CONSTANTS_AT + 0x40);
+    Put32(descriptor + 16, CONSTANTS_AT + 0x60);
     names += sprintf((char *)names, "WBEMCOMN.dll") + 1;
     Put32(descriptor + 20, CONSTANTS_AT + 0xB0);
     Put32(descriptor + 32, (DWORD)(names - g_image));
@@ -422,6 +477,16 @@ static void MakeImage(const char *kind)
     Put32(descriptor + 0xB0, (DWORD)(names - g_image));
     names += 2 + sprintf((char *)names + 2, "GetLengthSid") + 1;
     *g_lengthSlot = (PVOID)GetLengthSid;
+    Put32(descriptor + 40, CONSTANTS_AT + 0xD0);
+    Put32(descriptor + 52, (DWORD)(names - g_image));
+    Put32(descriptor + 56, CONSTANTS_AT + 0xE0);
+    names += sprintf((char *)names, "KERNEL32.dll") + 1;
+    Put32(descriptor + 0xD0, (DWORD)(names - g_image));
+    names += 2 + sprintf((char *)names + 2, "InterlockedIncrement") + 1;
+    Put32(descriptor + 0xD4, (DWORD)(names - g_image));
+    names += 2 + sprintf((char *)names + 2, "InterlockedDecrement") + 1;
+    g_countSlots[0] = g_firstCountSlots[0] = (PVOID)InterlockedIncrement;
+    g_countSlots[1] = g_firstCountSlots[1] = (PVOID)InterlockedDecrement;
     static const void *const routines[IMPORTS] = { ModelMakeParser, ModelEndParser, ModelParse, ModelTreeFromExpression, ModelTreeFromText,
                                                    ModelThreadBegins, ModelThreadEnds };
     g_codeEnd = g_image + CODE_AT + 3;
@@ -442,6 +507,11 @@ static void MakeImage(const char *kind)
     g_getReady = PutRoutine(ModelGetReady, IMPORTS, 0);
     g_isPermanent = PutRoutine(ModelIsPermanent, IMPORTS, 0);
     PutQuestion();
+    if (strcmp(kind, "uncounted") != 0) {
+        g_counting[0] = PutCounting(&g_countSlots[0], __builtin_offsetof(FILTER, OpenQuestions));
+        g_counting[1] = PutCounting(&g_countSlots[1], strcmp(kind, "apart") == 0 ? __builtin_offsetof(FILTER, AnotherNumber) : __builtin_offsetof(FILTER, OpenQuestions));
+    }
+    if (strcmp(kind, "twice") == 0) PutCounting(&g_countSlots[0], __builtin_offsetof(FILTER, OpenQuestions));
     other = PutRoutine(Other, IMPORTS, 0);
     nothing = PutRoutine(Other, TREE_FROM_TEXT, 0x20);
     covering[0] = PutRoutine(CoveringQuery0, PARSE, 0xF9);
@@ -474,7 +544,7 @@ static void CountChanges(void)
     DWORD index, place, places = 0, imports = 0;
     for (index = 0; index < 3; index++) for (place = 0; place < TABLE_PLACES; place++) places += g_tables[index][place] != g_firstTables[index][place];
     for (index = 0; index < IMPORTS; index++) imports += g_slots[index] != g_firstSlots[index];
-    printf("%u\t%u\n", (unsigned)places, (unsigned)imports);
+    printf("%u\t%u\t%d\n", (unsigned)places, (unsigned)imports, (g_countSlots[0] != g_firstCountSlots[0]) + (g_countSlots[1] != g_firstCountSlots[1]));
 }
 
 /*---------------------------------------------------------------------------
@@ -814,18 +884,32 @@ static HRESULT CheckFilter(const FILTER *filter, WCHAR **read)
     return wrong == 0 ? S_OK_ : wrong == 1 ? WBEM_E_UNPARSABLE : WBEM_E_OUT_OF_MEMORY_;
 }
 
+static void TellAnew(void)
+{
+    memset(g_isTimed, 0, sizeof(g_isTimed));
+    memset(g_isSelected, 0, sizeof(g_isSelected));
+    g_told[0] = 0;
+}
+
 /* The events in a block exactly as large as they are. */
 static HRESULT Tell(FILTER *filter, LONG count, WBEM_OBJECT **objects)
 {
     WBEM_OBJECT **own = (WBEM_OBJECT **)malloc((size_t)count * sizeof(*own));
     HRESULT result;
     memcpy(own, objects, (size_t)count * sizeof(*own));
-    memset(g_isTimed, 0, sizeof(g_isTimed));
-    memset(g_isSelected, 0, sizeof(g_isSelected));
-    g_told[0] = 0;
+    TellAnew();
     result = ((INDICATE_ROUTINE)filter->Table[16])(filter, count, own);
     free(own);
     return result;
+}
+
+/* ... which come while a provider is being asked. */
+static void TellKept(FILTER *filter, LONG count, WBEM_OBJECT **objects)
+{
+    CountIn(filter, 0);
+    Tell(filter, count, objects);
+    if (g_told[0] != 0) abort();
+    CountIn(filter, 1);
 }
 
 static void PrintAnswer(HRESULT result, WCHAR *text, WCHAR *read)
@@ -858,7 +942,7 @@ static BOOL AreAmong(const char *some, const char *all)
 
 /* Everything once for each request for memory, which fails. An event may get lost then, but
    none goes on that is not meant, and nothing is left behind. */
-static void TryWithoutMemory(FILTER *filter, char *numbers)
+static void TryWithoutMemory(FILTER *filter, char *numbers, BOOL areKept)
 {
     WBEM_OBJECT *objects[OBJECTS_AT_MOST];
     LONG count = ReadObjects(numbers, objects);
@@ -868,7 +952,7 @@ static void TryWithoutMemory(FILTER *filter, char *numbers)
     AskFilter(filter, &text, &read);
     GiveBlock(text);
     GiveBlock(read);
-    Tell(filter, count, objects);
+    if (areKept) TellKept(filter, count, objects); else Tell(filter, count, objects);
     strcpy(right, g_told);
     before = g_blocks;
     for (at = 1; ; at++) {
@@ -877,7 +961,8 @@ static void TryWithoutMemory(FILTER *filter, char *numbers)
         text = read = NULL;
         g_failAt = at;
         asked = AskFilter(filter, &text, &read);
-        if (!EXWMI_FAILED(asked)) Tell(filter, count, objects);
+        if (!EXWMI_FAILED(asked) && areKept) TellKept(filter, count, objects);
+        else if (!EXWMI_FAILED(asked)) Tell(filter, count, objects);
         hasFailed = g_failAt == 0;
         g_failAt = 0;
         if (!EXWMI_FAILED(asked)) {
@@ -1031,9 +1116,7 @@ int main(void)
         } else if (strcmp(line, "GIVE") == 0) {         /* from exwbem_farevents.c: past the module */
             WBEM_OBJECT *objects[OBJECTS_AT_MOST];
             LONG count = ReadObjects(more, objects);
-            memset(g_isTimed, 0, sizeof(g_isTimed));
-            memset(g_isSelected, 0, sizeof(g_isSelected));
-            g_told[0] = 0;
+            TellAnew();
             if (!ExwbemHoldFilter(filter) || EXWMI_FAILED(ExwbemGiveToFilter(filter, count, objects))) abort();
             ExwbemLetFilterGo(filter);
             puts(g_filterCount == 0 ? g_told : "held");
@@ -1051,7 +1134,24 @@ int main(void)
             free(own);
             if (EXWMI_FAILED(result)) puts("refused"); else { PrintHex(g_treeText); putchar('\n'); }
         } else if (strcmp(line, "WITHOUT-MEMORY") == 0) {
-            TryWithoutMemory(filter, more);
+            TryWithoutMemory(filter, more, FALSE);
+        } else if (strcmp(line, "KEPT-WITHOUT-MEMORY") == 0) {
+            TryWithoutMemory(filter, more, TRUE);
+        } else if (strcmp(line, "ASK") == 0) {
+            CountIn(filter, 0);
+            puts("ok");
+        } else if (strcmp(line, "ANSWER") == 0) {
+            TellAnew();
+            CountIn(filter, 1);
+            puts(g_told[0] != 0 ? g_told : "none");
+        } else if (strcmp(line, "TAKE-BACK") == 0) {    /* CRecord::DeliverProviderRequest: another place */
+            ((LONG (*)(LONG volatile *))g_countSlots[0])(&filter->OpenQuestions);
+            puts("ok");
+        } else if (strcmp(line, "WHILE") == 0) {
+            char *late = strchr(more, '\t');
+            g_busyFilter = filter;
+            g_lateCount = strncmp(more, "events", 6) == 0 ? ReadObjects(late + 1, g_lateObjects) : 0;
+            puts("ok");
         } else if (strcmp(line, "BLOCKS") == 0) {
             printf("%ld\n", g_blocks);
         } else {
