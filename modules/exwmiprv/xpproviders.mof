@@ -35,12 +35,6 @@ instance of __MethodProviderRegistration
     Provider = $AboutProviders;
 };
 
-instance of __EventProviderRegistration
-{
-    Provider = $AboutProviders;
-    EventQueryList = { "SELECT * FROM Msft_WmiProvider_OperationEvent", "SELECT * FROM MSFT_WmiEssEvent" };
-};
-
 [dynamic, provider("Msft_ProviderSubSystem"), Description("The providers that are loaded.")]
 class Msft_Providers
 {
@@ -704,4 +698,12 @@ class MSFT_WMI_GenericNonCOMEvent : __ExtrinsicEvent
     string PropertyValues[];
     string ProviderName;
     uint32 ProcessId;
+};
+
+/* The last one: the event system looks at the queries at once, and writes into the event log what
+   it thinks of a class that is not there yet. */
+instance of __EventProviderRegistration
+{
+    Provider = $AboutProviders;
+    EventQueryList = { "SELECT * FROM Msft_WmiProvider_OperationEvent", "SELECT * FROM MSFT_WmiEssEvent" };
 };

@@ -28,7 +28,9 @@
     Before that, ExWrapper's own libraries in this folder register themselves as COM
   servers (kOwnLibraries). Setup has them do it at once where it can; when it replaces
   an earlier ExWrapper, they take their place only at the restart, with the modules they
-  run on, and a new one may serve more classes than the one before.
+  run on, and a new one may serve more classes than the one before. WMI's service, which
+  runs by then, is started again when that is so for what it works with itself
+  (exwmiprv_restart.c).
     Five files are ExWrapper's own: xpdrivers.mof, the classes of root\wmi for what
   ExNtos.sys has added to Windows 2000's drivers, xptrace.mof, those of the events in
   trace files, xpdecoupled.mof, where programs register providers of their own,
@@ -645,9 +647,13 @@ HRESULT RegisterClasses(void)
     MOF_COMPILER *compiler;
     WCHAR *files = NULL, *name;
     DWORD characters = 0;
-    HRESULT result = RegisterLibraries(), step;
+    HRESULT result, step;
+    SERVICE_LIBRARIES before;
     HKEY key;
 
+    NoteServiceLibraries(&before);
+    result = RegisterLibraries();
+    RestartServiceWithOtherLibraries(&before);
     if (RegOpenKeyExW(HKEY_LOCAL_MACHINE_, g_providersKey, 0, KEY_QUERY_VALUE_, &key) == 0) {
         files = ReadList(key, kClassFilesValue, &characters);
         RegCloseKey(key);

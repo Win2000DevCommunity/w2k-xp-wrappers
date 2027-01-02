@@ -321,6 +321,13 @@ extern LONG volatile g_programsAtWork;                  /* programs this host ha
 /* exwmiprv_events.c: the class behind FROM, the caller's to free; NULL without one. */
 BSTR    ClassNameIn(LPCWSTR query);
 
+/* exwmiprv_restart.c: the libraries WMI's service gets from COM for itself, noted before they
+   are registered anew; the service started again when they are others now. */
+#define CLASSES_OF_THE_SERVICE  2
+typedef struct { WCHAR Path[CLASSES_OF_THE_SERVICE][MAX_PATH]; } SERVICE_LIBRARIES;
+void    NoteServiceLibraries(SERVICE_LIBRARIES *libraries);
+void    RestartServiceWithOtherLibraries(const SERVICE_LIBRARIES *before);
+
 /* exwmiprv_register.c: "/register" and "/unregister". */
 HRESULT RegisterClasses(void);
 HRESULT UnregisterClasses(void);

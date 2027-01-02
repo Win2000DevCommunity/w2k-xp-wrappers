@@ -995,7 +995,7 @@ for part in exwmiprv exwmiprv_desktop exwmiprv_provider exwmiprv_namespace exwmi
             exwmiprv_objects exwmiprv_objectblock exwmiprv_received exwmiprv_imports exwmiprv_insidewmi exwmiprv_printers \
             exwmiprv_own exwmiprv_ownclasses exwmiprv_drivers exwmiprv_clients exwmiprv_requester exwmiprv_decoupled \
             exwmiprv_listeners exwmiprv_admission exwmiprv_pipes exwmiprv_eventdata exwmiprv_service exwmiprv_register \
-            exwmiprv_revive; do
+            exwmiprv_revive exwmiprv_restart; do
     clang $CFLAGS -I../modules/exwmiprv ../modules/exwmiprv/$part.c -o $part.obj
     EXWMIPRV_OBJECTS="$EXWMIPRV_OBJECTS $part.obj"
 done
