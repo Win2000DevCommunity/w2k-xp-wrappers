@@ -92,6 +92,9 @@ __declspec(dllimport) DWORD WINAPI SearchPathW(LPCWSTR path, LPCWSTR fileName, L
                                                DWORD bufferLength, LPWSTR buffer, LPWSTR *filePart);
 __declspec(dllimport) LONG  WINAPI InterlockedCompareExchange(LONG volatile *target, LONG exchange,
                                                               LONG comparand);
+/* Windows XP's, in ExNtdll. */
+__declspec(dllimport) NTSTATUS WINAPI LdrLockLoaderLock(ULONG flags, ULONG *disposition, ULONG *cookie);
+__declspec(dllimport) NTSTATUS WINAPI LdrUnlockLoaderLock(ULONG flags, ULONG cookie);
 
 /* The SetDllDirectory directory (exkernel_dlldir.c). */
 DWORD ExKernelCopyDllDirectory(WCHAR *buffer, DWORD capacity);
@@ -524,6 +527,25 @@ static void ExSxsPrepareLoad(PWSTR dllPath, PULONG dllCharacteristics, const EXS
     ExSxsFree(scratch);
 }
 
+/* What ExWrapper does in some of Windows 2000's DLLs once the program has them: the
+   corrections of exkernel_shutdown.c and the parts of exkernel_moduleparts.c. Both
+   look into the DLLs and change their import tables. The loader lock is held
+   meanwhile, as Windows XP's loader holds it for all that it does with a module:
+   another thread that lets go of one of them has to wait until this one is through
+   with it. (Nothing in here waits for another thread.) */
+static void ExSxsServeLoadedModules(void)
+{
+    DWORD savedError = GetLastError();
+    ULONG cookie;
+
+    if (LdrLockLoaderLock(0, NULL, &cookie) >= 0) {
+        ExKernelApplyModuleFixups();
+        ExKernelStartModuleParts();
+        LdrUnlockLoaderLock(0, cookie);
+    }
+    SetLastError(savedError);
+}
+
 static NTSTATUS WINAPI ExSxsLdrLoadDll(PWSTR dllPath, PULONG dllCharacteristics,
                                        EXSXS_UNICODE_STRING *dllName, PVOID *dllHandle)
 {
@@ -555,18 +577,16 @@ static NTSTATUS WINAPI ExSxsLdrLoadDll(PWSTR dllPath, PULONG dllCharacteristics,
                         (*dllCharacteristics & EXSXS_IMAGE_FILE_EXECUTABLE_IMAGE) == 0)) {
         /* The module's own activation context, as XP's loader stores it in
            the module's loader entry when it maps it: ExNtdll keeps it for a
-           module this call mapped (exntdll_sxsmodule.c). Then: a load that
-           resolved imports may have brought in a Windows 2000 system DLL that
-           needs XP's behaviour (exkernel_shutdown.c). The last error is left
-           as the loader set it. */
+           module this call mapped (exntdll_sxsmodule.c). Then what is due for
+           Windows 2000's own DLLs: the load may have brought in some with its
+           imports. The last error is left as the loader set it. */
         const EXSXS_ENGINE *engine = ExSxsEngine();
         if (engine != NULL && engine->noteModuleLoaded != NULL && dllHandle != NULL) {
             DWORD savedError = GetLastError();
             engine->noteModuleLoaded(*dllHandle);
             SetLastError(savedError);
         }
-        ExKernelApplyModuleFixups();
-        ExKernelStartModuleParts();
+        ExSxsServeLoadedModules();
     }
     return status;
 }
@@ -875,17 +895,6 @@ static NTSTATUS WINAPI ExSxsRtlCreateProcessParameters(
   Per-process initialization.
 ===========================================================================*/
 
-/* Interpose on one kernel32 -> ntdll call: record the genuine target first (so
-   a call racing the installation can never find the hook without its target),
-   then rewrite the slot. Shared with exkernel_shutdown.c (exkernel_loader.h). */
-BOOL ExKernelInterposeLoaderCall(HMODULE kernel32, const char *routineName, PVOID hook, PVOID *genuine)
-{
-    PVOID *slot = ExCoreFindImportSlot(kernel32, "ntdll.dll", routineName);
-    if (slot == NULL || *slot == NULL || *slot == hook) return FALSE;
-    *genuine = *slot;
-    return ExCoreRedirectImport(kernel32, "ntdll.dll", routineName, hook, NULL);
-}
-
 /*
  * ExKernelSxsInitializeProcess -- bring Side-by-Side to the calling process:
  * create the process default activation context from the executable's manifest
@@ -922,18 +931,16 @@ BOOL WINAPI ExKernelSxsInitializeProcess(void)
     kernel32 = GetModuleHandleW(kKernel32);
     if (kernel32 == NULL) return FALSE;
     if (g_newProcessSlot != EXSXS_TLS_OUT_OF_INDEXES)
-        ExKernelInterposeLoaderCall(kernel32, "NtCreateProcess", (PVOID)ExSxsNtCreateProcess,
-                                    (PVOID *)&g_realNtCreateProcess);
-    ExKernelInterposeLoaderCall(kernel32, "RtlCreateProcessParameters", (PVOID)ExSxsRtlCreateProcessParameters,
-                                (PVOID *)&g_realRtlCreateProcessParameters);
-    ExKernelInterposeLoaderCall(kernel32, "LdrLoadDll", (PVOID)ExSxsLdrLoadDll, (PVOID *)&g_realLdrLoadDll);
+        ExCoreRedirectImport(kernel32, "ntdll.dll", "NtCreateProcess", (PVOID)ExSxsNtCreateProcess,
+                             (PVOID *)&g_realNtCreateProcess);
+    ExCoreRedirectImport(kernel32, "ntdll.dll", "RtlCreateProcessParameters", (PVOID)ExSxsRtlCreateProcessParameters,
+                         (PVOID *)&g_realRtlCreateProcessParameters);
+    ExCoreRedirectImport(kernel32, "ntdll.dll", "LdrLoadDll", (PVOID)ExSxsLdrLoadDll, (PVOID *)&g_realLdrLoadDll);
 
     /* Process termination: XP's "shutdown in progress" and the corrections to
        Windows 2000 system DLLs that depend on it (exkernel_shutdown.c). */
     ExKernelInitializeShutdownSemantics(kernel32);
 
-    /* ExWrapper's part of the DLLs the program was linked with
-       (exkernel_moduleparts.c). */
-    ExKernelStartModuleParts();
+    ExSxsServeLoadedModules();              /* the DLLs the program was linked with */
     return TRUE;
 }

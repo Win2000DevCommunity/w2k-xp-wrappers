@@ -368,9 +368,11 @@ EXCORE_API INT WINAPI ExCoreFormatW(WCHAR *buffer, INT limit, LPCWSTR format, CH
  *
  *   ExCoreRedirectImport points that slot at `replacement` (atomically, so a
  *   concurrent caller sees either the old or the new target, both valid) and
- *   stores the previous target in *original. It is idempotent: when the slot
- *   already holds `replacement` it returns TRUE and leaves *original alone, so a
- *   repeated installation never records itself as "the original".
+ *   stores the previous target in *original -- before the slot leads to the
+ *   replacement, which will need it. It is idempotent: when the slot already
+ *   holds `replacement` it returns TRUE and leaves *original alone, so a repeated
+ *   installation never records itself as "the original". Several threads may do
+ *   it at once.
  */
 EXCORE_API PVOID * WINAPI ExCoreFindImportSlot(HMODULE module, LPCSTR importedDllName,
                                                LPCSTR functionName);

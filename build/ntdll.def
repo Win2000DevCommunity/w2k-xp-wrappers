@@ -43,3 +43,5 @@ NtDeviceIoControlFile@40
     NtOpenThreadToken@16
     NtQueryInformationToken@20
     NtSetInformationThread@16
+; the module an address lies in (ExKernel's GetModuleHandleEx)
+RtlPcToFileHeader@8

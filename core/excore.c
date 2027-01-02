@@ -613,24 +613,35 @@ EXCORE_API PVOID * WINAPI ExCoreFindImportSlot(HMODULE module, LPCSTR importedDl
     return NULL;
 }
 
+/* One redirection at a time in the process: two threads may come for the same slot, or for two
+   on one page, whose protection is changed for the moment of the writing. */
+static LONG volatile g_redirectionLock;
+
 EXCORE_API BOOL WINAPI ExCoreRedirectImport(HMODULE module, LPCSTR importedDllName,
                                             LPCSTR functionName, PVOID replacement,
                                             PVOID *original)
 {
     PVOID *slot = ExCoreFindImportSlot(module, importedDllName, functionName);
-    DWORD oldProtection;
-    LONG previous;
+    DWORD  oldProtection;
+    BOOL   isRedirected;
 
     if (slot == NULL || replacement == NULL) return FALSE;
-    if (*slot == replacement) return TRUE;                         /* already redirected */
-    if (!VirtualProtect(slot, sizeof(PVOID), EXCORE_PAGE_READWRITE, &oldProtection)) return FALSE;
-    /* The replacement can be called by another thread as soon as the slot holds it, and then
-       needs the original: that is stored first. */
-    if (original != NULL) *original = *(PVOID volatile *)slot;
-    previous = InterlockedExchange((LONG volatile *)slot, (LONG)(ULONG_PTR)replacement);
-    VirtualProtect(slot, sizeof(PVOID), oldProtection, &oldProtection);
-    if (original != NULL) *original = (PVOID)(ULONG_PTR)previous;
-    return TRUE;
+    if (*(PVOID volatile *)slot == replacement) return TRUE;       /* already redirected */
+    ExSpinLockAcquire(&g_redirectionLock);
+    /* Looked at again: another thread may have been first, and what the slot holds then must
+       not be taken for the original -- the replacement would call itself until the stack is
+       used up. */
+    isRedirected = *(PVOID volatile *)slot == replacement;
+    if (!isRedirected && VirtualProtect(slot, sizeof(PVOID), EXCORE_PAGE_READWRITE, &oldProtection)) {
+        /* The replacement can be called by another thread as soon as the slot holds it, and then
+           needs the original: that is stored first. */
+        if (original != NULL) *original = *slot;
+        InterlockedExchange((LONG volatile *)slot, (LONG)(ULONG_PTR)replacement);
+        VirtualProtect(slot, sizeof(PVOID), oldProtection, &oldProtection);
+        isRedirected = TRUE;
+    }
+    ExSpinLockRelease(&g_redirectionLock);
+    return isRedirected;
 }
 
 /*===========================================================================
@@ -720,29 +731,40 @@ EXCORE_API BOOL WINAPI ExCoreIsOnlyThread(void)
   Windows XP's loader pins a module with LdrAddRefDll(LDR_ADDREF_DLL_PIN),
   which sets the module's LoadCount to 0xFFFF -- the count Windows 2000's
   loader gives an executable's static imports and never lowers. Windows 2000
-  has no LdrAddRefDll, so this sets that count on the module's own loader
-  entry. Called from a DllMain at process attach, where the loader holds the
-  loader lock around the call, so the module list is stable while it is read.
+  has no LdrAddRefDll (ExNtdll brings it, modules/exntdll/exntdll_addrefdll.c),
+  so this sets that count on the module's own loader entry. The loader lock is
+  held meanwhile, as another thread's LoadLibrary or FreeLibrary changes the list;
+  in a DllMain, from where most modules call this, the thread has it already.
 ===========================================================================*/
+#define PEB_OFFSET_LOADER_LOCK                 0xA0   /* PEB->LoaderLock (CRITICAL_SECTION *)    */
 #define EXCORE_LOADER_ENTRY_OFFSET_LOAD_COUNT  0x38   /* LDR_DATA_TABLE_ENTRY.LoadCount (USHORT) */
 #define EXCORE_LOAD_COUNT_PINNED               0xFFFF
+
+#ifndef EXCORE_HOSTED
+__declspec(dllimport) VOID WINAPI EnterCriticalSection(PVOID section);
+__declspec(dllimport) VOID WINAPI LeaveCriticalSection(PVOID section);
+#endif
 
 EXCORE_API VOID WINAPI ExCorePinModuleForProcessLifetime(HMODULE module)
 {
 #ifndef EXCORE_HOSTED
     const BYTE *peb, *loaderData;
     const EXCORE_LIST_LINK *head, *link;
+    PVOID loaderLock;
     __asm__ __volatile__("movl %%fs:0x30, %0" : "=r"(peb));
     loaderData = *(const BYTE * const *)(peb + PEB_OFFSET_LOADER_DATA);
-    if (loaderData == NULL) return;
+    loaderLock = *(PVOID const *)(peb + PEB_OFFSET_LOADER_LOCK);
+    if (loaderData == NULL || loaderLock == NULL) return;
+    EnterCriticalSection(loaderLock);
     head = (const EXCORE_LIST_LINK *)(loaderData + LOADER_DATA_OFFSET_LOAD_ORDER);
     for (link = head->Flink; link != NULL && link != head; link = link->Flink) {
         BYTE *entry = (BYTE *)link;                 /* InLoadOrderLinks is the entry's first field */
         if (*(HMODULE *)(entry + LOADER_ENTRY_OFFSET_DLL_BASE) == module) {
             *(USHORT *)(entry + EXCORE_LOADER_ENTRY_OFFSET_LOAD_COUNT) = EXCORE_LOAD_COUNT_PINNED;
-            return;
+            break;
         }
     }
+    LeaveCriticalSection(loaderLock);
 #else
     (void)module;
 #endif

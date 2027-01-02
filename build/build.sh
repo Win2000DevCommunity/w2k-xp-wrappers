@@ -73,8 +73,8 @@ LDEXE="/machine:x86 /subsystem:console,5.00 /osversion:5.00 /entry:start   /node
 # dir : published DLL name : preferred image base [: extra import libraries]
 MODULES="
 exntdll:ExNtdll:0x5C0C0000
-exkernel:ExKernel:0x5C040000:exntdll.lib
-exadvapi:ExAdvapi:0x5C080000
+exkernel:ExKernel:0x5C040000:exntdll.lib,ntdll.lib
+exadvapi:ExAdvapi:0x5C080000:ntdll.lib
 exnls:ExNls:0x5C100000
 exgdi:ExGdi:0x5C140000
 exshell:ExShell:0x5C180000
@@ -88,7 +88,7 @@ exole:ExOle:0x5C340000
 exsvcauth:ExW2kSvc:0x5C380000
 exuxtheme:uxtheme:0x5C3C0000
 exrpcrt4:ExRpcrt4:0x5C440000:ntdll.lib
-exmsi:ExMsi:0x5C400000:exrpcrt4.lib
+exmsi:ExMsi:0x5C400000:exrpcrt4.lib,ntdll.lib
 exdnsapi:ExDnsapi:0x5C480000
 exbcrypt:Bcrypt:0x5C4C0000
 exoleaut:ExOleaut:0x5C540000
@@ -112,7 +112,8 @@ echo "== import libraries =="
 # code does (ExAds compares account names with _wcsicmp, as XP's activeds);
 # adsldpc: ADSI's memory and directory helpers (ExAds, as XP's activeds);
 # ntdll: the Windows XP functions the augmented ntdll exports, for the tests,
-# and the native services ExConsrv uses inside csrss; csrsrv: the CSR server's
+# and the native services some modules call themselves (include/exidentity.h;
+# ExConsrv inside csrss); csrsrv: the CSR server's
 # own services, for ExConsrv (a CSR server DLL's imports); setupapi and
 # wintrust: Windows 2000's setupapi (its global flags and allocator) and the
 # catalog database, for ExSetup's Windows XP setupapi functions and for ExTrust
@@ -1155,6 +1156,26 @@ echo "== sddltexttest.exe (on-target test of Windows XP's text form of security 
 clang $CFLAGS ../test/sddltexttest.c -o sddltexttest.obj
 lld-link $LDEXE sddltexttest.obj kernel32.lib advapi32.lib /out:sddltexttest.exe
 PES="$PES sddltexttest.exe"
+
+echo "== usernametest.exe (on-target test of GetUserName for a thread that acts for a client) =="
+# USERNAME.EXE: GetUserName, GetUserNameEx and SSPI asked by threads at each
+# level a client can allow (anonymous, identification, impersonation), as the
+# first question of a new process and later, through a pipe, in services of the
+# three service accounts, by four threads at once. The same answers on Windows
+# XP. "USERNAME:" lines, console and COM1. Run it as an administrator.
+clang $CFLAGS ../test/usernametest.c -o usernametest.obj
+lld-link $LDEXE usernametest.obj kernel32.lib advapi32.lib user32.lib /out:usernametest.exe
+PES="$PES usernametest.exe"
+
+echo "== modulereftest.exe (on-target test of references to DLLs, and of DLLs that come and go) =="
+# MODREF.EXE: what GetModuleHandleEx answers and refuses; that every reference
+# (its own, LdrAddRefDll's, LoadLibrary's) needs its FreeLibrary and no other,
+# for the DLL and for what it imports; a DLL that is pinned; and threads that
+# load and free DLLs ExWrapper looks into while others load other ones. The
+# same answers on Windows XP. "MODREF:" lines, console and COM1.
+clang $CFLAGS ../test/modulereftest.c -o modulereftest.obj
+lld-link $LDEXE modulereftest.obj kernel32.lib advapi32.lib user32.lib /out:modulereftest.exe
+PES="$PES modulereftest.exe"
 
 echo "== drivermodelstest.exe (on-target test of Windows XP's choice of an INF's models section) =="
 # DRVMODEL.EXE: INF files written by the test, with the sections Windows XP

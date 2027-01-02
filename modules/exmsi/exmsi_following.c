@@ -63,6 +63,7 @@
 ===========================================================================*/
 #include "exmsi_private.h"
 #include "exlayers.h"
+#include "exidentity.h"
 
 __declspec(dllimport) DWORD  WINAPI TlsAlloc(void);
 __declspec(dllimport) PVOID  WINAPI TlsGetValue(DWORD index);
@@ -76,15 +77,12 @@ __declspec(dllimport) HANDLE WINAPI OpenProcess(DWORD access, BOOL inherit, DWOR
 __declspec(dllimport) BOOL   WINAPI ReadProcessMemory(HANDLE process, const void *address, void *buffer,
                                                       SIZE_T bytes, SIZE_T *bytesRead);
 __declspec(dllimport) BOOL   WINAPI CloseHandle(HANDLE handle);
-__declspec(dllimport) HANDLE WINAPI GetCurrentThread(void);
 __declspec(dllimport) DWORD  WINAPI GetLastError(void);
 __declspec(dllimport) void   WINAPI SetLastError(DWORD error);
 __declspec(dllimport) HMODULE WINAPI GetModuleHandleW(LPCWSTR name);
 __declspec(dllimport) FARPROC WINAPI GetProcAddress(HMODULE module, LPCSTR name);
 __declspec(dllimport) LPWSTR WINAPI GetCommandLineW(void);
 __declspec(dllimport) DWORD  WINAPI GetEnvironmentVariableW(LPCWSTR name, LPWSTR value, DWORD capacity);
-__declspec(dllimport) BOOL   WINAPI OpenThreadToken(HANDLE thread, DWORD access, BOOL openAsSelf, HANDLE *token);
-__declspec(dllimport) BOOL   WINAPI SetThreadToken(HANDLE *thread, HANDLE token);
 __declspec(dllimport) LONG   WINAPI RegOpenKeyExW(HANDLE key, LPCWSTR subKey, DWORD options, DWORD access, HANDLE *result);
 __declspec(dllimport) LONG   WINAPI RegCreateKeyExW(HANDLE key, LPCWSTR subKey, DWORD reserved, LPWSTR className,
                                                     DWORD options, DWORD access, void *security, HANDLE *result,
@@ -102,7 +100,6 @@ __declspec(dllimport) ULONG  WINAPI ExRpcrt4CallingProcess(void);
 #define EXM_TLS_OUT_OF_INDEXES       0xFFFFFFFFu
 #define EXM_PROCESS_VM_READ          0x0010u
 #define EXM_PROCESS_QUERY_INFORMATION 0x0400u
-#define EXM_TOKEN_IMPERSONATE        0x0004u
 #define EXM_HKEY_LOCAL_MACHINE       ((HANDLE)(ULONG_PTR)0x80000002u)
 #define EXM_KEY_QUERY_VALUE          0x0001u
 #define EXM_KEY_SET_VALUE            0x0002u
@@ -178,30 +175,6 @@ BOOL ExmFollowingStart(HMODULE installerEngine, BOOL isService)
     if (g_queryInformationProcess == NULL || g_queryProductState == NULL) return FALSE;
     if (g_workSlot == EXM_TLS_OUT_OF_INDEXES) g_workSlot = TlsAlloc();
     return g_workSlot != EXM_TLS_OUT_OF_INDEXES;
-}
-
-/*---------------------------------------------------------------------------
-  A service's thread that impersonates its client, as the service again.
----------------------------------------------------------------------------*/
-
-/* Returns the client's token for ExmBecomeClientAgain, or NULL when the thread
-   was not impersonating (or keeps its token: then nothing changes). */
-static HANDLE ExmBecomeSelf(void)
-{
-    HANDLE clientToken = NULL;
-    if (!OpenThreadToken(GetCurrentThread(), EXM_TOKEN_IMPERSONATE, TRUE, &clientToken)) return NULL;
-    if (!SetThreadToken(NULL, NULL)) {
-        CloseHandle(clientToken);
-        return NULL;
-    }
-    return clientToken;
-}
-
-static void ExmBecomeClientAgain(HANDLE clientToken)
-{
-    if (clientToken == NULL) return;
-    SetThreadToken(NULL, clientToken);
-    CloseHandle(clientToken);
 }
 
 /*---------------------------------------------------------------------------
@@ -375,9 +348,9 @@ static void ExmDescribeThisWork(EXM_WORK *work)
     if (g_isService) {
         clientProcessId = ExRpcrt4CallingProcess();
         if (clientProcessId != 0) {
-            clientToken = ExmBecomeSelf();
+            ExBecomeSelf(&clientToken);
             ExmDescribeWorkForProcess(clientProcessId, work);
-            ExmBecomeClientAgain(clientToken);
+            ExBecomeClientAgain(clientToken);
         }
     } else {
         /* A program works for itself: msi.dll sees what the program sees. */
@@ -479,25 +452,27 @@ static void ExmRememberProduct(const WCHAR *productCode, EXM_VERSION version)
 {
     WCHAR  text[EXM_VERSION_TEXT_CAPACITY];
     ULONG  length = ExmVersionText(version, text);
-    HANDLE clientToken = ExmBecomeSelf(), key;
+    HANDLE clientToken, key;
 
+    ExBecomeSelf(&clientToken);
     if (RegCreateKeyExW(EXM_HKEY_LOCAL_MACHINE, kPackageVersionsKey, 0, NULL, 0, EXM_KEY_SET_VALUE,
                         NULL, &key, NULL) == 0) {
         RegSetValueExW(key, productCode, 0, EXM_REG_SZ, (const BYTE *)text, (length + 1) * sizeof(WCHAR));
         RegCloseKey(key);
     }
-    ExmBecomeClientAgain(clientToken);
+    ExBecomeClientAgain(clientToken);
 }
 
 static void ExmForgetProduct(const WCHAR *productCode)
 {
-    HANDLE clientToken = ExmBecomeSelf(), key;
+    HANDLE clientToken, key;
 
+    ExBecomeSelf(&clientToken);
     if (RegOpenKeyExW(EXM_HKEY_LOCAL_MACHINE, kPackageVersionsKey, 0, EXM_KEY_SET_VALUE, &key) == 0) {
         RegDeleteValueW(key, productCode);
         RegCloseKey(key);
     }
-    ExmBecomeClientAgain(clientToken);
+    ExBecomeClientAgain(clientToken);
 }
 
 /* The version a product's package was told, or EXM_NO_VERSION. */

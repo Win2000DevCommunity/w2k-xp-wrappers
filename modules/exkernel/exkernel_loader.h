@@ -27,29 +27,20 @@
 
 #include "excore.h"
 
-/* Interpose on one kernel32 -> ntdll call: `kernel32`'s import of
-   ntdll.dll!`routineName` is pointed at `hook`, after the genuine target has
-   been stored in *genuine (so a call racing the installation never finds the
-   hook without its target). FALSE when kernel32 has no such import or the slot
-   already holds `hook` (*genuine is then left as it was). (exsxs_loader.c) */
-BOOL ExKernelInterposeLoaderCall(HMODULE kernel32, const char *routineName, PVOID hook, PVOID *genuine);
-
 /* Start Windows XP's process-shutdown semantics in the calling process:
-   interpose on kernel32's call to ntdll!LdrShutdownProcess and correct the
-   Windows 2000 system DLLs already loaded. Called once, by
+   interpose on kernel32's call to ntdll!LdrShutdownProcess. Called once, by
    ExKernelSxsInitializeProcess. (exkernel_shutdown.c) */
 void ExKernelInitializeShutdownSemantics(HMODULE kernel32);
 
-/* Correct the Windows 2000 system DLLs loaded since the last call (see
-   exkernel_shutdown.c for the list). Called after every successful
-   LoadLibrary; cheap when there is nothing to do, idempotent, and it leaves
-   the caller's last-error value unchanged. (exkernel_shutdown.c) */
-void ExKernelApplyModuleFixups(void);
+/* What is done to DLLs of Windows 2000's that the program has: when it starts,
+   and after every successful LoadLibrary. Both are called with the loader lock
+   held, are cheap when there is nothing to do, and may change the last error
+   (exsxs_loader.c, ExSxsServeLoadedModules).
 
-/* Start ExWrapper's part of the Windows DLLs that are in the process now (see
-   exkernel_moduleparts.c for the list). Called when the process starts and
-   after every successful LoadLibrary, with the same properties as
-   ExKernelApplyModuleFixups. (exkernel_moduleparts.c) */
+   ExKernelApplyModuleFixups corrects those that do not end as Windows XP's do
+   (exkernel_shutdown.c has the list); ExKernelStartModuleParts starts ExWrapper's
+   part of those that have one (exkernel_moduleparts.c has the list). */
+void ExKernelApplyModuleFixups(void);
 void ExKernelStartModuleParts(void);
 
 #endif /* EXKERNEL_LOADER_H */

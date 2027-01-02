@@ -301,7 +301,9 @@ the events Windows 2000's reader stops at -- WPP software tracing's messages
 first of all --, the blocks' handles Windows XP's WmiReceiveNotifications
 takes, and the process in an event's header; modules/exadvapi/exadvapi_etw.c,
 exadvapi_tracestart.c, exadvapi_tracereader.h, exadvapi_wmiclient.c,
-exadvapi_tracewriter.c).
+exadvapi_tracewriter.c), and GetUserNameW/A (ADVAPI32_USER_NAME_REDIRECTS,
+aliases 1220 and 1221: also for a thread whose client only lets himself be
+identified; modules/exadvapi/exadvapi_username.c).
 
 kernel32 gets REDIRECTS the same way: CopyFileExW and CopyFileExA are
 repointed at ExKernel (modules/exkernel/exkernel_filecopy.c), which accepts
@@ -967,7 +969,11 @@ FORWARDERS = {
             # growing buffers they are in (exntdll_ntpath.c, exntdll_strbuf.c):
             # msoobci.dll, which installs Windows' optional components and comes
             # with Windows Media Player 10's setup, imports the first two.
-            "RtlNtPathNameToDosPathName", "RtlpEnsureBufferSize", "RtlMultiAppendUnicodeStringBuffer")],
+            "RtlNtPathNameToDosPathName", "RtlpEnsureBufferSize", "RtlMultiAppendUnicodeStringBuffer",
+            # Windows XP's reference to a DLL that is there (exntdll_addrefdll.c):
+            # what GetModuleHandleEx takes, for system components that ask
+            # ntdll for it.
+            "LdrAddRefDll")],
     # Media Player Classic - Home Cinema 1.7.13's crash reporter (CrashRpt.dll)
     # imports DisableProcessWindowsGhosting: Windows XP's opt-out of window
     # ghosting, which Windows 2000's window manager does not do (ExUser).
@@ -1634,6 +1640,15 @@ ADVAPI32_TRACE_REDIRECTS = ("ControlTraceW", "ControlTraceA", "OpenTraceW", "Ope
                             "WmiOpenBlock", "WmiCloseBlock", "TraceEvent", "TraceEventInstance",
                             "QueryAllTracesW", "QueryAllTracesA", "StartTraceW", "StartTraceA", "EnableTrace")
 
+# advapi32's name of the thread's user, repointed at ExAdvapi
+# (modules/exadvapi/exadvapi_username.c): Windows 2000's asks the LSA through a
+# pipe, which a thread whose client only lets himself be identified cannot open;
+# Windows XP's asks through the LSA's port. The original of entry N stays
+# reachable at ordinal ADVAPI32_USER_NAME_FIRST_ALIAS + N (EXU_FIRST_ALIAS_ORDINAL
+# in that file). Never reorder; append only.
+ADVAPI32_USER_NAME_FIRST_ALIAS = 1220
+ADVAPI32_USER_NAME_REDIRECTS = ("GetUserNameW", "GetUserNameA")
+
 # wtsapi32.dll's session list and session information, answered by ExAdvapi
 # when the machine has no terminal server -- Windows 2000 Professional, whose
 # winsta.dll refuses every WinStation call with ERROR_APP_WRONG_OS (1151), so
@@ -1703,7 +1718,9 @@ REDIRECTS = {"ADVAPI32.DLL": [(name, "ExAdvapi." + name, CRYPTOAPI_FIRST_ALIAS +
                              [(name, "ExAdvapi." + name, ADVAPI32_ACCOUNT_FIRST_ALIAS + index)
                               for index, name in enumerate(ADVAPI32_ACCOUNT_REDIRECTS)] +
                              [(name, "ExAdvapi." + name, ADVAPI32_TRACE_FIRST_ALIAS + index)
-                              for index, name in enumerate(ADVAPI32_TRACE_REDIRECTS)],
+                              for index, name in enumerate(ADVAPI32_TRACE_REDIRECTS)] +
+                             [(name, "ExAdvapi." + name, ADVAPI32_USER_NAME_FIRST_ALIAS + index)
+                              for index, name in enumerate(ADVAPI32_USER_NAME_REDIRECTS)],
              "KERNEL32.DLL": [(name, module + "." + name, KERNEL32_FIRST_ALIAS + index)
                               for index, (name, module) in enumerate(KERNEL32_REDIRECTS)],
              "OLEAUT32.DLL": [(name, "ExOleaut." + name, OLEAUT32_FIRST_ALIAS + index)

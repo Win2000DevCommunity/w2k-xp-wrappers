@@ -671,6 +671,10 @@ if exist %SRC%\SDDLTXT.EXE %SRC%\SDDLTXT.EXE
 if exist %SRC%\SDDLTXT.EXE echo GAES3-SDDLTXT-RC=%errorlevel% >COM1
 if exist %SRC%\SVCHTEST.EXE %SRC%\SVCHTEST.EXE
 if exist %SRC%\SVCHTEST.EXE echo GAES3-SVCHTEST-RC=%errorlevel% >COM1
+if exist %SRC%\USERNAME.EXE %SRC%\USERNAME.EXE
+if exist %SRC%\USERNAME.EXE echo GAES3-USERNAME-RC=%errorlevel% >COM1
+if exist %SRC%\MODREF.EXE %SRC%\MODREF.EXE
+if exist %SRC%\MODREF.EXE echo GAES3-MODREF-RC=%errorlevel% >COM1
 rem     Windows XP's DualView (ExNtos.sys): one adapter, two independent
 rem     displays (XPDVP.SYS, XPDVD.DLL), where the machine has the adapter; the
 rem     desktop is changed in every way, then under stress for a minute

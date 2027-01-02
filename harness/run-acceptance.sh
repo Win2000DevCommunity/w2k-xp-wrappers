@@ -582,6 +582,14 @@ if wait_for_serial 'GAES3-SVCHTEST-RC' 400; then
     log "Windows XP's service host (ExAdvapi in svchost.exe) test:"
     grep -a 'SVCHTEST: FAIL\|SVCHTEST: RESULT\|GAES3-SVCHTEST' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 fi
+if wait_for_serial 'GAES3-USERNAME-RC' 400; then
+    log "GetUserName for a thread that acts for a client, at every level (ExAdvapi) test:"
+    grep -a 'USERNAME: FAIL\|USERNAME: RESULT\|GAES3-USERNAME' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
+if wait_for_serial 'GAES3-MODREF-RC' 400; then
+    log "references to DLLs, and DLLs that come and go (ExKernel, ExNtdll) test:"
+    grep -a 'MODREF: FAIL\|MODREF: RESULT\|GAES3-MODREF' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
 if wait_for_serial 'GAES3-XPDVT-RC' 1200; then
     log "Windows XP's DualView, one adapter with two displays (ExNtos.sys) test$([ "${EXW_DUALVIEW:-0}" = 1 ] || echo ", skipped without the adapter (EXW_DUALVIEW=1)"):"
     grep -a 'XPDVT: FAIL\|XPDVT: RESULT\|GAES3-XPDVT' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"

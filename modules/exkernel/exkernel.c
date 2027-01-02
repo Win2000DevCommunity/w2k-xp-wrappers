@@ -7,13 +7,12 @@
   Every function is a genuine reimplementation built from primitives that
   Windows 2000 already provides -- there are no stubs and no fake successes.
 
-  Batch 1 (this file) covers nine kernel32 additions:
+  Batch 1 (this file) covers seven kernel32 additions:
 
-      GetProcessId                     GetModuleHandleExW
-      GetProcessHandleCount            GetModuleHandleExA
-      CheckRemoteDebuggerPresent       GetNativeSystemInfo
-      IsWow64Process                   GetSystemWindowsDirectoryW
-                                       GetSystemWindowsDirectoryA
+      GetProcessId                     GetNativeSystemInfo
+      GetProcessHandleCount            GetSystemWindowsDirectoryW
+      CheckRemoteDebuggerPresent       GetSystemWindowsDirectoryA
+      IsWow64Process
 
   The exported names (see exkernel.def) are the exact, undecorated Win32 names
   so that an application resolves them with GetProcAddress, or has its import
@@ -25,6 +24,7 @@
   and native-call conventions identical across the whole suite.
 ===========================================================================*/
 #include "excore.h"
+#include "exkernel_filename.h"
 
 /*---------------------------------------------------------------------------
   kernel32 primitives this module builds on. All of them exist on the original
@@ -33,10 +33,6 @@
 __declspec(dllimport) VOID    WINAPI GetSystemInfo(LPSYSTEM_INFO lpSystemInfo);
 __declspec(dllimport) UINT    WINAPI GetSystemWindowsDirectoryW(LPWSTR lpBuffer, UINT uSize);
 __declspec(dllimport) UINT    WINAPI GetSystemWindowsDirectoryA(LPSTR lpBuffer, UINT uSize);
-__declspec(dllimport) HMODULE WINAPI GetModuleHandleW(LPCWSTR lpModuleName);
-__declspec(dllimport) HMODULE WINAPI LoadLibraryW(LPCWSTR lpLibFileName);
-__declspec(dllimport) DWORD   WINAPI GetModuleFileNameW(HMODULE hModule, LPWSTR lpFilename, DWORD nSize);
-__declspec(dllimport) SIZE_T  WINAPI VirtualQuery(LPCVOID lpAddress, PMEMORY_BASIC_INFORMATION lpBuffer, SIZE_T dwLength);
 __declspec(dllimport) VOID    WINAPI SetLastError(DWORD dwErrCode);
 __declspec(dllimport) LONG    WINAPI InterlockedExchange(LONG volatile *Target, LONG Value);
 __declspec(dllimport) HANDLE  WINAPI GetCurrentThread(void);
@@ -58,13 +54,6 @@ typedef struct _MEMORYSTATUS {
     SIZE_T dwTotalVirtual;
     SIZE_T dwAvailVirtual;
 } MEMORYSTATUS;
-
-/*---------------------------------------------------------------------------
-  Flags accepted by GetModuleHandleEx. Values match the Windows SDK.
----------------------------------------------------------------------------*/
-#define GET_MODULE_HANDLE_EX_FLAG_PIN                (0x00000001)
-#define GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT (0x00000002)
-#define GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS       (0x00000004)
 
 /*===========================================================================
   Freestanding memory primitives (not exported). Provided in case the compiler
@@ -172,112 +161,6 @@ BOOL WINAPI ExKernelCheckRemoteDebuggerPresent(HANDLE Process, PBOOL DebuggerPre
     }
     *DebuggerPresent = (debugPort != 0) ? TRUE : FALSE;
     return TRUE;
-}
-
-/*===========================================================================
-  GetModuleHandleExW -- obtain a module handle by name or by address, with
-  explicit control over the module's reference count.
-===========================================================================*/
-BOOL WINAPI ExKernelGetModuleHandleExW(DWORD Flags, LPCWSTR ModuleName, HMODULE *Module)
-{
-    const DWORD validFlags = GET_MODULE_HANDLE_EX_FLAG_PIN
-                           | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT
-                           | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS;
-    HMODULE moduleHandle = NULL;
-
-    /* Validate arguments exactly as the native function does. */
-    if (Module == NULL) {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
-    *Module = NULL;
-    if (Flags & ~validFlags) {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
-    /* PIN and UNCHANGED_REFCOUNT are contradictory and may not be combined. */
-    if ((Flags & GET_MODULE_HANDLE_EX_FLAG_PIN) &&
-        (Flags & GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT)) {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
-
-    if (Flags & GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS) {
-        /* ModuleName is an address inside a mapped module. VirtualQuery's
-           AllocationBase is that module's base, i.e. its HMODULE. */
-        MEMORY_BASIC_INFORMATION region;
-        if (VirtualQuery((LPCVOID)ModuleName, &region, sizeof(region)) == 0 ||
-            region.AllocationBase == NULL) {
-            SetLastError(ERROR_MOD_NOT_FOUND);
-            return FALSE;
-        }
-        moduleHandle = (HMODULE)region.AllocationBase;
-    } else {
-        /* Look up by name; a NULL name means the process's own image. */
-        moduleHandle = GetModuleHandleW(ModuleName);
-        if (moduleHandle == NULL) {
-            SetLastError(ERROR_MOD_NOT_FOUND);
-            return FALSE;
-        }
-    }
-
-    /*
-     * Reference-count handling:
-     *   UNCHANGED_REFCOUNT -> return the handle, touch nothing.
-     *   (default)          -> take one reference the caller later releases with
-     *                         FreeLibrary, as documented.
-     *   PIN                -> keep the module resident for the life of the
-     *                         process. Windows 2000 has no pinning API, so we
-     *                         emulate it with a reference that is never
-     *                         released -- which gives the same guarantee.
-     * A reference is taken by re-opening the module via LoadLibraryW, which
-     * returns the identical base address and increments the load count.
-     */
-    if (!(Flags & GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT)) {
-        WCHAR modulePath[MAX_PATH];
-        if (GetModuleFileNameW(moduleHandle, modulePath, MAX_PATH) > 0) {
-            HMODULE referenced = LoadLibraryW(modulePath);
-            if (referenced != NULL)
-                moduleHandle = referenced;
-        }
-        /* If the path cannot be retrieved we still return the located handle:
-           the lookup succeeded, matching the native best-effort behaviour. */
-    }
-
-    *Module = moduleHandle;
-    return TRUE;
-}
-
-/*===========================================================================
-  GetModuleHandleExA -- ANSI wrapper over GetModuleHandleExW.
-
-  The ANSI module name is converted to Unicode through the system code page so
-  that a localized name resolves correctly on any language of Windows 2000.
-===========================================================================*/
-BOOL WINAPI ExKernelGetModuleHandleExA(DWORD Flags, LPCSTR ModuleName, HMODULE *Module)
-{
-    WCHAR wideName[MAX_PATH];
-
-    /* With FROM_ADDRESS the "name" is actually an address, not text, so it is
-       passed through untouched -- converting it would corrupt the pointer. */
-    if (Flags & GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS)
-        return ExKernelGetModuleHandleExW(Flags, (LPCWSTR)ModuleName, Module);
-
-    if (Module == NULL) {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
-
-    /* A NULL name keeps its meaning of "the calling process image". */
-    if (ModuleName == NULL)
-        return ExKernelGetModuleHandleExW(Flags, NULL, Module);
-
-    if (ExCoreAnsiToWide(ModuleName, -1, wideName, MAX_PATH) == 0) {
-        *Module = NULL;
-        SetLastError(ERROR_MOD_NOT_FOUND);
-        return FALSE;
-    }
-    return ExKernelGetModuleHandleExW(Flags, wideName, Module);
 }
 
 /*===========================================================================
@@ -645,12 +528,8 @@ typedef NTSTATUS (WINAPI *PFN_Rtl8BitStringToUnicodeString)(EXK_COUNTED_STRING *
 
 __declspec(dllimport) BOOL WINAPI AreFileApisANSI(void);
 
-/* Windows XP's Basep8BitStringToStaticUnicodeString (kernel32 7C80E104): a
-   file name through the file functions' code page (ANSI, or OEM after
-   SetFileApisToOEM) into the thread's static Unicode string. NULL, with the
-   last error set, when it does not fit (ERROR_FILENAME_EXCED_RANGE) or cannot
-   be converted. */
-static EXK_COUNTED_STRING *ConvertFileNameToStaticUnicode(LPCSTR name)
+/* (exkernel_filename.h) */
+LPCWSTR ExKernelWideFileName(LPCSTR name)
 {
     PFN_RtlInitCountedString initAnsi = (PFN_RtlInitCountedString)ExCoreGetNtRoutine("RtlInitAnsiString");
     PFN_Rtl8BitStringToUnicodeString toUnicode = (PFN_Rtl8BitStringToUnicodeString)ExCoreGetNtRoutine(
@@ -672,7 +551,7 @@ static EXK_COUNTED_STRING *ConvertFileNameToStaticUnicode(LPCSTR name)
         else ExCoreSetLastErrorFromNtStatus(status);
         return NULL;
     }
-    return staticUnicode;
+    return (LPCWSTR)staticUnicode->Buffer;
 }
 
 /* The argument checks both forms make first. */
@@ -731,16 +610,15 @@ BOOL WINAPI ExKernelCheckNameLegalDOS8Dot3A(LPCSTR lpName, LPSTR lpOemName,
                                             PBOOL pbNameContainsSpaces,
                                             PBOOL pbNameLegal)
 {
-    EXK_COUNTED_STRING *unicodeName;
+    LPCWSTR unicodeName;
 
     if (!CheckNameLegalArgumentsValid(lpName, lpOemName, OemNameSize, pbNameLegal)) {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
-    unicodeName = ConvertFileNameToStaticUnicode(lpName);
+    unicodeName = ExKernelWideFileName(lpName);
     if (unicodeName == NULL) return FALSE;    /* the last error says why */
-    return ExKernelCheckNameLegalDOS8Dot3W((LPCWSTR)unicodeName->Buffer, lpOemName, OemNameSize,
-                                           pbNameContainsSpaces, pbNameLegal);
+    return ExKernelCheckNameLegalDOS8Dot3W(unicodeName, lpOemName, OemNameSize, pbNameContainsSpaces, pbNameLegal);
 }
 
 /*===========================================================================

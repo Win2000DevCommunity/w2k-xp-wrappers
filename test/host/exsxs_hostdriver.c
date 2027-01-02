@@ -59,7 +59,13 @@
     INSTALLER <both|alone|->        msi.dll is now loaded, with ExMsi.dll to be
                                     found or without, or is not loaded any more
     PARTS                           how often ExMsi's part of msi.dll has been
-                                    started, and whether for msi.dll
+                                    started, whether for msi.dll, and whether the
+                                    loader lock was held then; who holds it now
+    CLIENT <none|identification|anonymous>   whom the thread acts for from now
+                                    on: at "identification" it can open
+                                    nothing, at "anonymous" not even its token
+    WHO                             whom it acts for now, and how many handles
+                                    of its token are open
     SHUTDOWN                        LdrShutdownProcess, through kernel32's slot
 ===========================================================================*/
 #include <stdio.h>
@@ -68,7 +74,13 @@
 
 #include "../../modules/exkernel/exsxs_loader.c"
 #include "../../modules/exkernel/exkernel_shutdown.c"
+
+/* A part's DLL is opened with the identity the thread has (CLIENT). */
+static HMODULE WINAPI LoadPartAsThread(LPCWSTR name);
+#define LoadLibraryW LoadPartAsThread
 #include "../../modules/exkernel/exkernel_moduleparts.c"
+#undef LoadLibraryW
+__declspec(dllimport) HMODULE WINAPI LoadLibraryW(LPCWSTR name);
 
 /* host shim extension points (win32_hostshim.c, win32_fileshim.c) */
 typedef struct { const char *name; void *address; } HOST_EXPORT;
@@ -691,13 +703,81 @@ static void CommandHeapDestroy(void)
            result, g_genuineHeapDestroyCalls - callsBefore, (unsigned long)GetLastError());
 }
 
+/* The thread's identity: its own process's (NULL), or a client's. */
+#define STATUS_NO_TOKEN_              ((NTSTATUS)0xC000007CL)
+#define STATUS_CANT_OPEN_ANONYMOUS_   ((NTSTATUS)0xC00000A6L)
+#define CLIENT_TO_IDENTIFY            ((HANDLE)(ULONG_PTR)0x00000120u)
+#define CLIENT_ANONYMOUS              ((HANDLE)(ULONG_PTR)0x00000124u)
+static HANDLE g_client;
+static int    g_openTokens;
+
+NTSTATUS WINAPI NtOpenThreadToken(HANDLE thread, ULONG access, BYTE openAsSelf, HANDLE *token)
+{
+    if (thread != EX_THIS_THREAD || !openAsSelf || (access & EX_TOKEN_IMPERSONATE) == 0) return (NTSTATUS)0xC000000DL;
+    if (g_client == NULL) return STATUS_NO_TOKEN_;
+    if (g_client == CLIENT_ANONYMOUS) return STATUS_CANT_OPEN_ANONYMOUS_;
+    g_openTokens++;
+    *token = g_client;
+    return 0;
+}
+
+NTSTATUS WINAPI NtSetInformationThread(HANDLE thread, ULONG informationClass, PVOID information, ULONG bytes)
+{
+    if (thread != EX_THIS_THREAD || informationClass != EX_THREAD_IMPERSONATION_TOKEN || bytes != sizeof(HANDLE)) return (NTSTATUS)0xC000000DL;
+    memcpy(&g_client, information, sizeof(g_client));
+    return 0;
+}
+
+NTSTATUS WINAPI NtClose(HANDLE handle)
+{
+    if (handle != CLIENT_TO_IDENTIFY) return (NTSTATUS)0xC0000008L;
+    g_openTokens--;
+    return 0;
+}
+
+static HMODULE WINAPI LoadPartAsThread(LPCWSTR name)
+{
+    if (g_client == NULL) return LoadLibraryW(name);
+    SetLastError(1346u /* ERROR_BAD_IMPERSONATION_LEVEL */);
+    return NULL;
+}
+
+static void CommandClient(char **f)
+{
+    g_client = strcmp(f[1], "identification") == 0 ? CLIENT_TO_IDENTIFY : strcmp(f[1], "anonymous") == 0 ? CLIENT_ANONYMOUS : NULL;
+    puts("OK");
+}
+
+static void CommandWho(void)
+{
+    printf("OK client=%s tokens=%d\n", g_client == NULL ? "none" : g_client == CLIENT_TO_IDENTIFY ? "identification" : "anonymous", g_openTokens);
+}
+
+/* The loader lock: how often this thread has it. */
+#define LOCK_COOKIE 0x00120034u
+static int g_loaderLockHeld;
+NTSTATUS WINAPI LdrLockLoaderLock(ULONG flags, ULONG *disposition, ULONG *cookie)
+{
+    if (flags != 0 || disposition != NULL || cookie == NULL) return (NTSTATUS)0xC00000EFL;
+    g_loaderLockHeld++;
+    *cookie = LOCK_COOKIE;
+    return 0;
+}
+NTSTATUS WINAPI LdrUnlockLoaderLock(ULONG flags, ULONG cookie)
+{
+    if (flags != 0 || cookie != LOCK_COOKIE || g_loaderLockHeld == 0) return (NTSTATUS)0xC00000F0L;
+    g_loaderLockHeld--;
+    return 0;
+}
+
 /* ExMsi's part of Windows Installer's engine (ExMsiEngineStartup): counted. It
    leaves another last error behind, as a part may. */
-static int     g_partStarts;
+static int     g_partStarts, g_partStartsUnderLock;
 static HMODULE g_partStartedFor;
 static void WINAPI RecordPartStart(HMODULE windowsModule)
 {
     g_partStarts++;
+    if (g_loaderLockHeld > 0) g_partStartsUnderLock++;
     g_partStartedFor = windowsModule;
     SetLastError(99u);
 }
@@ -713,8 +793,8 @@ static void CommandInstaller(char **f)
 
 static void CommandParts(void)
 {
-    printf("OK starts=%d for=%s\n", g_partStarts, g_partStarts == 0 ? "-" :
-           g_partStartedFor == GetModuleHandleW(L"msi.dll") ? "msi.dll" : "other");
+    printf("OK starts=%d for=%s under_lock=%d held=%d\n", g_partStarts, g_partStarts == 0 ? "-" :
+           g_partStartedFor == GetModuleHandleW(L"msi.dll") ? "msi.dll" : "other", g_partStartsUnderLock, g_loaderLockHeld);
 }
 
 static void CommandShutdown(void)
@@ -775,6 +855,8 @@ int main(void)
         else if (!strcmp(fields[0], "HEAPDESTROY"))              CommandHeapDestroy();
         else if (!strcmp(fields[0], "INSTALLER")  && count == 2) CommandInstaller(fields);
         else if (!strcmp(fields[0], "PARTS"))                    CommandParts();
+        else if (!strcmp(fields[0], "CLIENT")     && count == 2) CommandClient(fields);
+        else if (!strcmp(fields[0], "WHO"))                      CommandWho();
         else if (!strcmp(fields[0], "SHUTDOWN"))                 CommandShutdown();
         else puts("ERR badcommand");
     }

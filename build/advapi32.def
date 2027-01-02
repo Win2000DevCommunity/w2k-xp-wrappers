@@ -186,6 +186,7 @@ RemoveTraceCallback@4
 WmiOpenBlock@12
 WmiCloseBlock@4
 WmiExecuteMethodW@28
+    GetUserNameA@8
     GetUserNameW@8
 ConvertStringSecurityDescriptorToSecurityDescriptorW@16
 ConvertSidToStringSidW@8

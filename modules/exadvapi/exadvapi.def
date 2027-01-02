@@ -114,6 +114,13 @@ EXPORTS
     FlushTraceA=ExAdvapiFlushTraceA
     QueryAllTracesW=ExAdvapiQueryAllTracesW
     QueryAllTracesA=ExAdvapiQueryAllTracesA
+    ; --- the name of a thread's user at every level Windows XP answers at
+    ;     (exadvapi_username.c; the augmented advapi32 repoints both here, its
+    ;     originals at ordinals 1220 and 1221), and secur32's connection to the
+    ;     LSA (exadvapi_securityclient.c; ExKernel calls it) ---
+    GetUserNameW=ExAdvapiGetUserNameW
+    GetUserNameA=ExAdvapiGetUserNameA
+    ExAdvapiSecurityClientStartup
     ; --- the beginning of trace sessions as Windows XP does it
     ;     (exadvapi_tracestart.c; the augmented advapi32 repoints all three
     ;     here, its originals at ordinals 1194..1196)

@@ -177,6 +177,8 @@ EXPORTS
     LdrUnlockLoaderLock=ExNtdllLdrUnlockLoaderLock
     ; --- every module of the program, under that lock (exntdll_loadedmodules.c) ---
     LdrEnumerateLoadedModules=ExNtdllLdrEnumerateLoadedModules
+    ; --- one more user of a DLL, or the DLL for good (exntdll_addrefdll.c) ---
+    LdrAddRefDll=ExNtdllLdrAddRefDll
     RtlNtPathNameToDosPathName=ExNtdllRtlNtPathNameToDosPathName
     ; --- Windows Vista's slim reader/writer locks, condition variables and
     ;     one-time initialization (exntdll_vistasync.c): Vista SP2's own

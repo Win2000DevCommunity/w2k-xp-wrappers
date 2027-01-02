@@ -805,6 +805,9 @@ void SetLastError(DWORD error) { (void)error; }
 HMODULE GetModuleHandleA(LPCSTR name) { (void)name; return NULL; }
 HMODULE LoadLibraryA(LPCSTR name) { (void)name; return NULL; }
 LPCWSTR HostProcessImagePath(DWORD *length) { *length = 0; return NULL; }
+/* This program has one thread: nobody else can hold a lock of ExCore's. */
+BOOL SwitchToThread(void) { abort(); }
+void Sleep(DWORD milliseconds) { (void)milliseconds; abort(); }
 
 /*---------------------------------------------------------------------------
   The commands.

@@ -470,6 +470,11 @@
 #   SVCHTEST.EXE       on-target test of Windows XP's service host (ExAdvapi in
 #   SVCHTST1.DLL       svchost.exe): a group of services of its own, one made
 #   SVCHTST2.DLL       for Windows XP's host, one as Windows 2000 has them
+#   USERNAME.EXE       on-target test of GetUserName, GetUserNameEx and SSPI in a
+#                      thread that acts for a client at every level (ExAdvapi)
+#   MODREF.EXE         on-target test of references to DLLs (GetModuleHandleEx,
+#                      LdrAddRefDll; ExKernel, ExNtdll), and of DLLs that come
+#                      and go while other threads use the loader
 #   XPDVT.EXE          on-target test of Windows XP's DualView
 #   XPDVP.SYS          (VideoPortCreateSecondaryDisplay, ExNtos.sys): miniport
 #   XPDVD.DLL          and display driver of QEMU's bochs-display, one adapter
@@ -845,6 +850,10 @@ USB_DESCRIPTORS_TEST_BINARY="$REPO_DIR/build/usbmsdescriptorstest.exe"
 [ -f "$USB_DESCRIPTORS_TEST_BINARY" ] || fail "missing $USB_DESCRIPTORS_TEST_BINARY (run build/build.sh)"
 SDDL_TEXT_TEST_BINARY="$REPO_DIR/build/sddltexttest.exe"
 [ -f "$SDDL_TEXT_TEST_BINARY" ] || fail "missing $SDDL_TEXT_TEST_BINARY (run build/build.sh)"
+USER_NAME_TEST_BINARY="$REPO_DIR/build/usernametest.exe"
+[ -f "$USER_NAME_TEST_BINARY" ] || fail "missing $USER_NAME_TEST_BINARY (run build/build.sh)"
+MODULE_REFERENCE_TEST_BINARY="$REPO_DIR/build/modulereftest.exe"
+[ -f "$MODULE_REFERENCE_TEST_BINARY" ] || fail "missing $MODULE_REFERENCE_TEST_BINARY (run build/build.sh)"
 SERVICE_HOST_TEST_BINARY="$REPO_DIR/build/servicehosttest.exe"
 [ -f "$SERVICE_HOST_TEST_BINARY" ] || fail "missing $SERVICE_HOST_TEST_BINARY (run build/build.sh)"
 SERVICE_HOST_TEST_XP_SERVICE="$REPO_DIR/build/servicehosttest_xp.dll"
@@ -1092,6 +1101,8 @@ copy_text_crlf "$REPO_DIR/test/usbmsdescriptorstest.inf"        MSDESC.INF
 copy_text_crlf "$REPO_DIR/test/usbmsdescriptorstest_names.inf"  MSDESCN.INF
 mcopy -o -i "$FAT_TARGET" "$SDDL_TEXT_TEST_BINARY"           "::/SDDLTXT.EXE"
 mcopy -o -i "$FAT_TARGET" "$SERVICE_HOST_TEST_BINARY"        "::/SVCHTEST.EXE"
+mcopy -o -i "$FAT_TARGET" "$USER_NAME_TEST_BINARY"           "::/USERNAME.EXE"
+mcopy -o -i "$FAT_TARGET" "$MODULE_REFERENCE_TEST_BINARY"    "::/MODREF.EXE"
 mcopy -o -i "$FAT_TARGET" "$SERVICE_HOST_TEST_XP_SERVICE"    "::/SVCHTST1.DLL"
 mcopy -o -i "$FAT_TARGET" "$SERVICE_HOST_TEST_W2K_SERVICE"   "::/SVCHTST2.DLL"
 mcopy -o -i "$FAT_TARGET" "$XP_DUALVIEW_TEST_BINARY"         "::/XPDVT.EXE"

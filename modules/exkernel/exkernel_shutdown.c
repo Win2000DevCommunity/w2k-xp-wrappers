@@ -129,9 +129,8 @@ static void ExKernelFixUpMlang(void)
     /* Only the private-heap design (see above); XP's MLang needs nothing. */
     if (ExCoreFindImportSlot(mlang, "kernel32.dll", "HeapCreate") == NULL) return;
     if (!ExKernelIsResolvedImport(mlang, *slot)) return;
-    /* The genuine target first, so the hook is never reachable without it. */
-    g_genuineMlangHeapDestroy = (EXKERNEL_PFN_HeapDestroy)*slot;
-    ExCoreRedirectImport(mlang, "kernel32.dll", "HeapDestroy", (PVOID)ExKernelMlangHeapDestroy, NULL);
+    ExCoreRedirectImport(mlang, "kernel32.dll", "HeapDestroy", (PVOID)ExKernelMlangHeapDestroy,
+                         (PVOID *)&g_genuineMlangHeapDestroy);
 }
 
 /*===========================================================================
@@ -139,12 +138,8 @@ static void ExKernelFixUpMlang(void)
 ===========================================================================*/
 void ExKernelApplyModuleFixups(void)
 {
-    DWORD savedError;
     /* Every correction here rests on knowing when the process ends. */
-    if (g_genuineLdrShutdownProcess == NULL) return;
-    savedError = GetLastError();               /* GetModuleHandleW sets it on a miss */
-    ExKernelFixUpMlang();
-    SetLastError(savedError);
+    if (g_genuineLdrShutdownProcess != NULL) ExKernelFixUpMlang();
 }
 
 void ExKernelInitializeShutdownSemantics(HMODULE kernel32)
@@ -155,7 +150,6 @@ void ExKernelInitializeShutdownSemantics(HMODULE kernel32)
     if (exNtdll != NULL)
         g_reportShutdownToExNtdll =
             (EXKERNEL_PFN_NoteLoaderShutdown)GetProcAddress(exNtdll, "ExNtdllNoteLoaderShutdown");
-    ExKernelInterposeLoaderCall(kernel32, "LdrShutdownProcess", (PVOID)ExKernelLdrShutdownProcess,
-                                (PVOID *)&g_genuineLdrShutdownProcess);
-    ExKernelApplyModuleFixups();               /* DLLs loaded with the process */
+    ExCoreRedirectImport(kernel32, "ntdll.dll", "LdrShutdownProcess", (PVOID)ExKernelLdrShutdownProcess,
+                         (PVOID *)&g_genuineLdrShutdownProcess);
 }

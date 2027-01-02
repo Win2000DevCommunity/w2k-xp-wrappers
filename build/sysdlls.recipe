@@ -156,6 +156,8 @@ alias 1196 EnableTrace
 alias 1200 QueryServiceConfigW
 alias 1201 QueryServiceConfigA
 alias 1210 StartServiceCtrlDispatcherW
+alias 1220 GetUserNameW
+alias 1221 GetUserNameA
 redirect ChangeServiceConfigA ExAdvapi.ChangeServiceConfigA
 redirect ChangeServiceConfigW ExAdvapi.ChangeServiceConfigW
 redirect CloseTrace ExAdvapi.CloseTrace
@@ -200,6 +202,8 @@ redirect CryptVerifySignatureA ExAdvapi.CryptVerifySignatureA
 redirect CryptVerifySignatureW ExAdvapi.CryptVerifySignatureW
 redirect EnableTrace ExAdvapi.EnableTrace
 redirect GetTokenInformation ExAdvapi.GetTokenInformation
+redirect GetUserNameA ExAdvapi.GetUserNameA
+redirect GetUserNameW ExAdvapi.GetUserNameW
 redirect LookupAccountNameA ExAdvapi.LookupAccountNameA
 redirect LookupAccountNameW ExAdvapi.LookupAccountNameW
 redirect LookupAccountSidA ExAdvapi.LookupAccountSidA
@@ -851,6 +855,7 @@ forward 1286 any LdrEnumerateLoadedModules ExNtdll.LdrEnumerateLoadedModules
 forward 1287 any RtlNtPathNameToDosPathName ExNtdll.RtlNtPathNameToDosPathName
 forward 1288 any RtlpEnsureBufferSize ExNtdll.RtlpEnsureBufferSize
 forward 1289 any RtlMultiAppendUnicodeStringBuffer ExNtdll.RtlMultiAppendUnicodeStringBuffer
+forward 1290 any LdrAddRefDll ExNtdll.LdrAddRefDll
 alias 1300 RtlCaptureStackBackTrace
 alias 1301 RtlWalkFrameChain
 reroute LdrInitializeThunk InitializeThunk

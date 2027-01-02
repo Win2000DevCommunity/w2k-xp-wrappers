@@ -309,15 +309,6 @@ static LONG WINAPI FreeBinding(PVOID *binding)
     return g_bindingFree(binding);
 }
 
-/* Points one of the service's imports at `replacement`. The original is known before anybody can get there. */
-static BOOL TakeImport(HMODULE service, LPCSTR functionName, PVOID replacement, PVOID *original)
-{
-    PVOID *slot = ExCoreFindImportSlot(service, "rpcrt4.dll", functionName);
-    if (slot == NULL || *slot == NULL) return FALSE;
-    *original = *slot;
-    return ExCoreRedirectImport(service, "rpcrt4.dll", functionName, replacement, NULL);
-}
-
 /* services.exe registers another interface with the RPC runtime. It does that on one thread, its
    services start one after the other. */
 void ExaTakeWmiDeliveries(void)
@@ -328,6 +319,6 @@ void ExaTakeWmiDeliveries(void)
     areTaken = TRUE;
     InitializeCriticalSection(&g_listenersLock);
     /* First the end of a listener is seen, then there are listeners. */
-    if (TakeImport(service, "RpcBindingFree", (PVOID)FreeBinding, (PVOID *)&g_bindingFree))
-        TakeImport(service, "NdrAsyncClientCall", (PVOID)PutIntoQueue, (PVOID *)&g_asynchronousClientCall);
+    if (ExCoreRedirectImport(service, "rpcrt4.dll", "RpcBindingFree", (PVOID)FreeBinding, (PVOID *)&g_bindingFree))
+        ExCoreRedirectImport(service, "rpcrt4.dll", "NdrAsyncClientCall", (PVOID)PutIntoQueue, (PVOID *)&g_asynchronousClientCall);
 }
