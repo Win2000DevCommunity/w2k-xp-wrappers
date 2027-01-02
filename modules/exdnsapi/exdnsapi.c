@@ -14,7 +14,7 @@
   genuine Windows 2000 DnsRecordListFree; for a flat buffer it is the LocalFree
   that balances the DNS client's LocalAlloc. No DNS logic is reimplemented.
 ===========================================================================*/
-#include "excore.h"
+#include "exdnsapi_private.h"
 
 /* DNS_FREE_TYPE selector (windns.h). */
 #define DnsFreeFlat                 0   /* a single flat buffer (LocalAlloc'd)  */
@@ -63,6 +63,8 @@ static PFN_DnsRecordListFree ResolveRecordListFree(void)
                           XP+), so nothing of this kind can exist to free here;
                           we take no action rather than risk freeing a buffer
                           with the wrong allocator.
+    a structure of DnsQueryConfigAllocEx's, by its number
+                       -> everything in it, too (exdnsapi_configinfo.c).
 
   A NULL pointer is a no-op, as in the real API.
 ===========================================================================*/
@@ -80,6 +82,12 @@ VOID WINAPI ExDnsapiDnsFree(PVOID pData, int FreeType)
     }
     case DnsFreeFlat:
         LocalFree(pData);
+        break;
+    case EXDNS_CONFIG_NETWORK_INFORMATION:
+    case EXDNS_CONFIG_ADAPTER_INFORMATION:
+    case EXDNS_CONFIG_SEARCH_INFORMATION:
+    case EXDNS_CONFIG_NETINFO:
+        ExDnsFreeStructure(pData, (DWORD)FreeType);
         break;
     case DnsFreeParsedMessageFields:
     default:

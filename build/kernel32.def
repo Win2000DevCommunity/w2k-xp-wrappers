@@ -133,6 +133,7 @@ GetVolumeInformationW@32
 GetDriveTypeW@4
 LCMapStringW@24
 lstrcmpiW@8
+lstrcmpiA@8
 CompareStringA@24
 GetStringTypeA@20
 LCMapStringA@24
@@ -230,6 +231,9 @@ GetThreadContext@8
 SetThreadContext@8
 GetThreadTimes@20
 OpenFileMappingW@12
+OpenMutexW@12
+GetFileTime@16
+CreateHardLinkW@12
 OpenEventW@12
 SignalObjectAndWait@16
 IsBadStringPtrW@8

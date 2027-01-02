@@ -171,6 +171,13 @@ EXPORTS
     CloseCodeAuthzLevel=ExAdvapiSaferCloseLevel
     SaferGetLevelInformation=ExAdvapiSaferGetLevelInformation
     GetInformationCodeAuthzLevelW=ExAdvapiSaferGetLevelInformation
+    ; --- what the administrator's software restriction policy lets a file do
+    ;     (exadvapi_saferidentify.c), and the event for a refused one
+    ;     (exadvapi_saferevent.c) ---
+    SaferIdentifyLevel=ExAdvapiSaferIdentifyLevel
+    IdentifyCodeAuthzLevelW=ExAdvapiSaferIdentifyLevel
+    SaferRecordEventLogEntry=ExAdvapiSaferRecordEventLogEntry
+    SaferiRecordEventLogEntry=ExAdvapiSaferRecordEventLogEntry
     ; --- token trust test (exadvapi_tokentrust.c) ---
     IsTokenUntrusted=ExAdvapiIsTokenUntrusted
     ; --- GetTokenInformation XP-class compatibility (exadvapi_token.c):
@@ -326,3 +333,17 @@ EXPORTS
     ; Windows XP's LSA name lookup that answers whole SIDs (exadvapi_lookupnames.c;
     ; .NET programs that see Windows XP translate account names with it)
     LsaLookupNames2=ExAdvapiLsaLookupNames2
+    ; how long each type of credential can stay, and that the user's profile is there
+    ; (exadvapi_cred.c); what a credential's target may be called (exadvapi_credname.c,
+    ; on Windows XP netapi32.dll's, which forwards it here)
+    CredGetSessionTypes=ExAdvapiCredGetSessionTypes
+    CredProfileLoaded=ExAdvapiCredProfileLoaded
+    CredpValidateTargetName=ExAdvapiCredpValidateTargetName
+    ; Windows XP's idle tasks: work for the time when nobody uses the computer
+    ; (exadvapi_idletask.c; the ExSvcHost service keeps them)
+    RegisterIdleTask=ExAdvapiRegisterIdleTask
+    UnregisterIdleTask=ExAdvapiUnregisterIdleTask
+    ProcessIdleTasks=ExAdvapiProcessIdleTasks
+    ; winsta.dll's two functions about Windows XP's Help Assistant (exadvapi_helpassistant.c)
+    WinStationIsHelpAssistantSession=ExAdvapiWinStationIsHelpAssistantSession
+    RemoteAssistancePrepareSystemRestore=ExAdvapiRemoteAssistancePrepareSystemRestore

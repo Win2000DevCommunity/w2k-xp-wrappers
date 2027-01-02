@@ -42,3 +42,7 @@ CoQueryProxyBlanket@32
 CoMarshalInterThreadInterfaceInStream@12
 CoGetInterfaceAndReleaseStream@12
 StgCreateDocfile@16
+; the running object table and an interface's proxy class (test/autoplaytest.c)
+GetRunningObjectTable@8
+CreateClassMoniker@8
+CoGetPSClsid@8

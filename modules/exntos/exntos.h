@@ -1014,6 +1014,10 @@ typedef enum _EXN_XP_SERVICE {
     EXN_XP_SERVICE_OPEN_THREAD,                 /* NtOpenThread                  16 */
     EXN_XP_SERVICE_OPEN_THREAD_TOKEN,           /* NtOpenThreadToken             16 */
     EXN_XP_SERVICE_FILTER_TOKEN,                /* NtFilterToken                 24 */
+    EXN_XP_SERVICE_QUERY_OPEN_SUB_KEYS,         /* NtQueryOpenSubKeys             8: this one and the next two
+                                                   are for exntos_unloadkey.c                     */
+    EXN_XP_SERVICE_LOAD_KEY2,                   /* NtLoadKey2                    12 */
+    EXN_XP_SERVICE_RESTORE_KEY,                 /* NtRestoreKey                  12 */
     EXN_XP_SERVICE_PLUG_PLAY_CONTROL,           /* NtPlugPlayControl             12: not an export, but
                                                    exntos_devicerestart.c's */
     EXN_XP_SERVICE_COUNT
@@ -1217,6 +1221,23 @@ void    ExnBindAtaPassThrough(PVOID imageBase, ULONG imageSize);
 /* Windows XP's rule for a device whose driver has reported a failure: it can be
    started again (exntos_devicerestart.c). Called once the system's files can be read. */
 void    ExnStartDeviceRestartRule(void);
+
+/* Windows XP's FileShortNameInformation: another 8.3 name for a file (exntos_shortname.c).
+   DriverEntry, once. */
+void    ExnStartShortNameRule(void);
+
+/* Windows XP's NtUnloadKeyEx: a hive in use goes when its last key is closed
+   (exntos_unloadkey.c). Prepared by DriverEntry, asked for by ntdll
+   (IOCTL_EXNTOS_UNLOAD_KEY, include/exunloadkey.h). */
+#include "exunloadkey.h"
+void     ExnPrepareLateUnload(void);
+NTSTATUS ExnUnloadKeyEx(const EXNTOS_UNLOAD_KEY_REQUEST *request, CHAR previousMode);
+/* The registry's delete routine for key objects tells it about every key that is closed
+   (exntos_regcallback.c): which hive it is in, before it goes, and then that it has gone. */
+const void *ExnHiveOfClosingKey(const void *keyBody);
+void     ExnKeyOfHiveClosed(const void *hive);
+/* From now on that routine does so; FALSE: it cannot be reached. */
+BOOLEAN  ExnWatchClosedKeys(void);
 
 /* Windows XP's transfers of any length on a USB pipe, for Windows 2000's USB 1.1
    drivers (exntos_usbtransfer.c): called when usbd.sys and usbhub.sys are loaded. */

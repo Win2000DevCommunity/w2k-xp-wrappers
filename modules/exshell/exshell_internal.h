@@ -146,6 +146,10 @@ void ExShellServeDelegateFolders(EXSH_SHELLFOLDER *registryFolder);
    or gone (exshell_devicewatch.c). Does nothing in another one, and the second time. */
 void ExShellWatchDevices(void);
 
+/* In Explorer: running programs are asked before a disc's AUTORUN.INF starts something
+   (exshell_autoplay.c). Does nothing in another program, and the second time. */
+void ExShellServeAutoPlay(void);
+
 /* The Shell Item object (exshell_item.c): a new item for an absolute PIDL. */
 HRESULT ExShellCreateItemFromIDList(LPCITEMIDLIST absolute, EX_REFGUID riid, void **ppv);
 

@@ -75,6 +75,15 @@ forward 629 any LogonUserExA ExAdvapi.LogonUserExA
 forward 630 any SaferComputeTokenFromLevel ExAdvapi.SaferComputeTokenFromLevel
 forward 631 any ComputeAccessTokenFromCodeAuthzLevel ExAdvapi.ComputeAccessTokenFromCodeAuthzLevel
 forward 632 any LsaLookupNames2 ExAdvapi.LsaLookupNames2
+forward 633 any SaferIdentifyLevel ExAdvapi.SaferIdentifyLevel
+forward 634 any IdentifyCodeAuthzLevelW ExAdvapi.IdentifyCodeAuthzLevelW
+forward 635 any SaferRecordEventLogEntry ExAdvapi.SaferRecordEventLogEntry
+forward 636 any SaferiRecordEventLogEntry ExAdvapi.SaferiRecordEventLogEntry
+forward 637 any CredGetSessionTypes ExAdvapi.CredGetSessionTypes
+forward 638 any CredProfileLoaded ExAdvapi.CredProfileLoaded
+forward 639 any RegisterIdleTask ExAdvapi.RegisterIdleTask
+forward 640 any UnregisterIdleTask ExAdvapi.UnregisterIdleTask
+forward 641 any ProcessIdleTasks ExAdvapi.ProcessIdleTasks
 alias 1000 LsaLookupNames
 alias 1001 GetTokenInformation
 forward 1002 pin CredReadA ExAdvapi.CredReadA
@@ -283,6 +292,10 @@ dll DNSAPI.DLL 5.0.2195.7003
 forward 131 any DnsFree ExDnsapi.DnsFree
 forward 132 any DnsQueryConfigDword ExDnsapi.DnsQueryConfigDword
 forward 133 any DnsSetConfigDword ExDnsapi.DnsSetConfigDword
+forward 134 any DnsQueryConfigAllocEx ExDnsapi.DnsQueryConfigAllocEx
+forward 135 any DnsFreeConfigStructure ExDnsapi.DnsFreeConfigStructure
+alias 1100 DnsQueryConfig
+redirect DnsQueryConfig ExDnsapi.DnsQueryConfig
 end
 dll GDI32.DLL 5.0.2195.7011
 forward 546 any DdEntry1 ExGdi.DdEntry1
@@ -543,6 +556,20 @@ forward 980 any LZOpenFileW LZ32.LZOpenFileW
 forward 981 any LZRead LZ32.LZRead
 forward 982 any LZSeek LZ32.LZSeek
 forward 983 any LZStart LZ32.LZStart
+forward 984 any SetFileShortNameW ExKernel.SetFileShortNameW
+forward 985 any SetFileShortNameA ExKernel.SetFileShortNameA
+forward 986 any BaseCheckAppcompatCache ExKernel.BaseCheckAppcompatCache
+forward 987 any BaseUpdateAppcompatCache ExKernel.BaseUpdateAppcompatCache
+forward 988 any BaseFlushAppcompatCache ExKernel.BaseFlushAppcompatCache
+forward 989 any BaseDumpAppcompatCache ExKernel.BaseDumpAppcompatCache
+forward 990 any BaseInitAppcompatCache ExKernel.BaseInitAppcompatCache
+forward 991 any BaseCleanupAppcompatCache ExKernel.BaseCleanupAppcompatCache
+forward 992 any BaseInitAppcompatCacheSupport ExKernel.BaseInitAppcompatCacheSupport
+forward 993 any BaseCleanupAppcompatCacheSupport ExKernel.BaseCleanupAppcompatCacheSupport
+forward 994 any SetEnvironmentStringsW ExKernel.SetEnvironmentStringsW
+forward 995 any SetEnvironmentStringsA ExKernel.SetEnvironmentStringsA
+forward 996 any NeedCurrentDirectoryForExePathW ExKernel.NeedCurrentDirectoryForExePathW
+forward 997 any NeedCurrentDirectoryForExePathA ExKernel.NeedCurrentDirectoryForExePathA
 alias 1100 CopyFileExW
 alias 1101 CopyFileExA
 alias 1102 CompareStringW
@@ -745,6 +772,9 @@ redirect log10 ExMsvcrt.log10
 redirect modf ExMsvcrt.modf
 redirect pow ExMsvcrt.pow
 end
+dll NETAPI32.DLL 5.0.2195.7038
+forward 318 any CredpValidateTargetName ExAdvapi.CredpValidateTargetName
+end
 dll NTDLL.DLL 5.0.2195.7006
 routine OpenProcessTokenEx E90B000000CCCCCCCCCCCCCCCCCCCCCCF744240CFFFDFFFF7514FF742410FF74240CFF74240CE800000000C21000B80D0000C0C21000 call@39=NtOpenProcessToken
 routine OpenThreadTokenEx E90B000000CCCCCCCCCCCCCCCCCCCCCCF7442410FFFDFFFF7518FF742414FF742410FF742410FF742410E800000000C21400B80D0000C0C21400 call@43=NtOpenThreadToken
@@ -856,8 +886,18 @@ forward 1287 any RtlNtPathNameToDosPathName ExNtdll.RtlNtPathNameToDosPathName
 forward 1288 any RtlpEnsureBufferSize ExNtdll.RtlpEnsureBufferSize
 forward 1289 any RtlMultiAppendUnicodeStringBuffer ExNtdll.RtlMultiAppendUnicodeStringBuffer
 forward 1290 any LdrAddRefDll ExNtdll.LdrAddRefDll
+forward 1291 any RtlCreateBootStatusDataFile ExNtdll.RtlCreateBootStatusDataFile
+forward 1292 any RtlLockBootStatusData ExNtdll.RtlLockBootStatusData
+forward 1293 any RtlUnlockBootStatusData ExNtdll.RtlUnlockBootStatusData
+forward 1294 any RtlGetSetBootStatusData ExNtdll.RtlGetSetBootStatusData
+forward 1295 any NtUnloadKeyEx ExNtdll.NtUnloadKeyEx
+forward 1296 any ZwUnloadKeyEx ExNtdll.ZwUnloadKeyEx
+forward 1297 any RtlDllShutdownInProgress ExNtdll.RtlDllShutdownInProgress
+forward 1298 any RtlDuplicateUnicodeString ExNtdll.RtlDuplicateUnicodeString
+forward 1299 any RtlNtStatusToDosErrorNoTeb ExNtdll.RtlNtStatusToDosErrorNoTeb
 alias 1300 RtlCaptureStackBackTrace
 alias 1301 RtlWalkFrameChain
+forward 1302 any RtlIsThreadWithinLoaderCallout ExNtdll.RtlIsThreadWithinLoaderCallout
 reroute LdrInitializeThunk InitializeThunk
 reroute NtQueryInformationProcess QueryInformationProcess
 reroute NtQuerySystemInformation QuerySystemInformation
@@ -1083,6 +1123,7 @@ forward 720 any SHGetFolderPathAndSubDirA ExShell.SHGetFolderPathAndSubDirA
 forward 721 any SHCreateShellItem ExShell.SHCreateShellItem
 forward 722 any SHTestTokenMembership ExShell.SHTestTokenMembership
 forward 723 any SHSetLocalizedName ExShell.SHSetLocalizedName
+forward 724 any SHCreateQueryCancelAutoPlayMoniker ExShell.SHCreateQueryCancelAutoPlayMoniker
 forward 743 pin SHCreateFileExtractIconW ExShell.SHCreateFileExtractIconW
 forward 747 pin SHLimitInputEdit ExShell.SHLimitInputEdit
 forward 748 pin SHLimitInputCombo ExShell.SHLimitInputCombo
@@ -1385,6 +1426,12 @@ end
 dll WINSRV.DLL 5.0.2195.7029
 alias 1100 ConServerDllInitialization
 redirect ConServerDllInitialization NTDLL.ExConServerDllInitialization
+end
+dll WINSTA.DLL 5.0.2195.6701
+forward 69 any WinStationRegisterConsoleNotification ExUser.WinStationRegisterConsoleNotification
+forward 70 any WinStationUnRegisterConsoleNotification ExUser.WinStationUnRegisterConsoleNotification
+forward 71 any WinStationIsHelpAssistantSession ExAdvapi.WinStationIsHelpAssistantSession
+forward 72 any RemoteAssistancePrepareSystemRestore ExAdvapi.RemoteAssistancePrepareSystemRestore
 end
 dll WINTRUST.DLL 5.131.2195.6824
 forward 122 any CryptCATAdminRemoveCatalog ExTrust.CryptCATAdminRemoveCatalog

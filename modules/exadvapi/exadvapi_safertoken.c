@@ -115,7 +115,7 @@
   Every SID is built from fixed numbers, so the definitions are the same on
   every language of Windows 2000.
 ===========================================================================*/
-#include "excore.h"
+#include "exadvapi_safer.h"
 
 /*---------------------------------------------------------------------------
   Win32 and native declarations.
@@ -260,11 +260,6 @@ typedef struct _EXS_NATIVE {
 #define SAFER_POLICY_SANDBOX_INERT_     0x00020000u
 
 /* The levels. */
-#define SAFER_LEVELID_DISALLOWED_       0x00000u
-#define SAFER_LEVELID_UNTRUSTED_        0x01000u
-#define SAFER_LEVELID_CONSTRAINED_      0x10000u
-#define SAFER_LEVELID_NORMALUSER_       0x20000u
-#define SAFER_LEVELID_FULLYTRUSTED_     0x40000u
 
 /* CreateRestrictedToken's flags. */
 #define DISABLE_MAX_PRIVILEGE_          0x00000001u
@@ -392,23 +387,20 @@ typedef struct _EXS_LEVEL_DEFINITION {
 } EXS_LEVEL_DEFINITION;
 
 static const EXS_LEVEL_DEFINITION kLevelDefinitions[] = {
-    { SAFER_LEVELID_FULLYTRUSTED_, FALSE, FALSE, NULL, 0,
+    { SAFER_LEVELID_FULLYTRUSTED, FALSE, FALSE, NULL, 0,
       FALSE, 0, NULL, 0, NULL, 0, NULL },
-    { SAFER_LEVELID_NORMALUSER_, FALSE, TRUE, &kSidPrincipalSelf, 0,
+    { SAFER_LEVELID_NORMALUSER, FALSE, TRUE, &kSidPrincipalSelf, 0,
       FALSE, EXS_COUNT(kAdministrativeGroups), kAdministrativeGroups, 0, NULL, 0, NULL },
-    { SAFER_LEVELID_CONSTRAINED_, FALSE, TRUE, &kSidPrincipalSelf, 0x04000000u,
+    { SAFER_LEVELID_CONSTRAINED, FALSE, TRUE, &kSidPrincipalSelf, 0x04000000u,
       FALSE, EXS_COUNT(kAdministrativeGroups), kAdministrativeGroups,
       EXS_COUNT(kConstrainedUnrestrictedGroups), kConstrainedUnrestrictedGroups,
       EXS_COUNT(kConstrainedAddedRestrictingSids), kConstrainedAddedRestrictingSids },
-    { SAFER_LEVELID_UNTRUSTED_, FALSE, TRUE, &kSidPrincipalSelf, 0x03000000u,
+    { SAFER_LEVELID_UNTRUSTED, FALSE, TRUE, &kSidPrincipalSelf, 0x03000000u,
       TRUE, EXS_COUNT(kUntrustedKeptGroups), kUntrustedKeptGroups,
       0, NULL, EXS_COUNT(kUntrustedRestrictingSids), kUntrustedRestrictingSids },
-    { SAFER_LEVELID_DISALLOWED_, TRUE, FALSE, NULL, 0,
+    { SAFER_LEVELID_DISALLOWED, TRUE, FALSE, NULL, 0,
       FALSE, 0, NULL, 0, NULL, 0, NULL },
 };
-
-/* From exadvapi_safer.c: the level a live handle was created for. */
-BOOL ExAdvapiSaferLevelOfHandle(HANDLE hLevelHandle, DWORD *levelId);
 
 /*---------------------------------------------------------------------------
   Small helpers.
@@ -917,7 +909,7 @@ static NTSTATUS ExsComputeToken(const EXS_NATIVE *native, const EXS_LEVEL_DEFINI
         PVOID owner = (PVOID)level->defaultOwner;
         if (owner != NULL && native->EqualSid(owner, (PVOID)&kSidPrincipalSelf)) owner = userSid;
         status = ExsAddDefaultDaclAces(native, restricted, userSid, GENERIC_ALL_,
-                                       level->levelId < SAFER_LEVELID_NORMALUSER_ ? (PVOID)&kSidRestrictedCode : NULL,
+                                       level->levelId < SAFER_LEVELID_NORMALUSER ? (PVOID)&kSidRestrictedCode : NULL,
                                        GENERIC_ALL_);
         if (NT_SUCCESS_(status) && owner != NULL) status = ExsSetTokenOwner(native, restricted, owner);
     }
@@ -1027,7 +1019,7 @@ BOOL WINAPI ExAdvapiSaferComputeTokenFromLevel(HANDLE levelHandle, HANDLE inAcce
 {
     EXS_NATIVE                  native;
     const EXS_LEVEL_DEFINITION *level = NULL;
-    DWORD                       levelId = 0;
+    SAFER_VERDICT               verdict;
     ULONG                       i;
     NTSTATUS                    status;
 
@@ -1058,9 +1050,9 @@ BOOL WINAPI ExAdvapiSaferComputeTokenFromLevel(HANDLE levelHandle, HANDLE inAcce
         return TRUE;
     }
 
-    if (ExAdvapiSaferLevelOfHandle(levelHandle, &levelId)) {
+    if (ExSaferReadLevel(levelHandle, &verdict)) {
         for (i = 0; i < EXS_COUNT(kLevelDefinitions); i++)
-            if (kLevelDefinitions[i].levelId == levelId) level = &kLevelDefinitions[i];
+            if (kLevelDefinitions[i].levelId == verdict.Level) level = &kLevelDefinitions[i];
     }
     if (level == NULL) {
         status = STATUS_INVALID_HANDLE_;

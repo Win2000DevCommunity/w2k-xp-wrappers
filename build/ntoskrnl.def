@@ -235,3 +235,15 @@ IoWMIRegistrationControl@8
 RtlMultiByteToUnicodeN@20
 ; The table of well-known SIDs and privileges (exntos_seexports.c)
 SeExports DATA
+; A file's 8.3 name (exntos_shortname.c)
+ZwSetInformationFile@20
+RtlUnicodeStringToCountedOemString@12
+RtlGenerate8dot3Name@16
+FsRtlIsFatDbcsLegal@20
+FsRtlFindInTunnelCache@32
+FsRtlAddToTunnelCache@32
+FsRtlNotifyFullReportChange@36
+ExRaiseStatus@4
+IoGetBaseFileSystemDeviceObject@4
+; A hive that goes with its last key (exntos_unloadkey.c)
+ZwUnloadKey@4

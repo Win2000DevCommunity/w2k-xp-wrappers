@@ -191,3 +191,24 @@ EXPORTS
     ; Anti-Virus 2019's bl.ppl imports the A form
     EnumPageFilesW=ExKernelEnumPageFilesW
     EnumPageFilesA=ExKernelEnumPageFilesA
+    ; --- Windows XP's 8.3 name of a file (exkernel_shortname.c; the kernel's
+    ;     part is ExNtos.sys's, exntos_shortname.c) ---
+    SetFileShortNameW=ExKernelSetFileShortNameW
+    SetFileShortNameA=ExKernelSetFileShortNameA
+    ; --- Windows Server 2003's and Windows Vista's environment as a whole, and
+    ;     the search for programs in the current directory
+    ;     (exkernel_environment.c) ---
+    SetEnvironmentStringsW=ExKernelSetEnvironmentStringsW
+    SetEnvironmentStringsA=ExKernelSetEnvironmentStringsA
+    NeedCurrentDirectoryForExePathW=ExKernelNeedCurrentDirectoryForExePathW
+    NeedCurrentDirectoryForExePathA=ExKernelNeedCurrentDirectoryForExePathA
+    ; --- Windows XP's cache of the programs that need no compatibility layer
+    ;     (exkernel_appcompatcache.c): imm32 and apphelp import the first ---
+    BaseCheckAppcompatCache=ExKernelBaseCheckAppcompatCache
+    BaseUpdateAppcompatCache=ExKernelBaseUpdateAppcompatCache
+    BaseFlushAppcompatCache=ExKernelBaseFlushAppcompatCache
+    BaseDumpAppcompatCache=ExKernelBaseDumpAppcompatCache
+    BaseInitAppcompatCache=ExKernelBaseInitAppcompatCache
+    BaseCleanupAppcompatCache=ExKernelBaseCleanupAppcompatCache
+    BaseInitAppcompatCacheSupport=ExKernelBaseInitAppcompatCacheSupport
+    BaseCleanupAppcompatCacheSupport=ExKernelBaseCleanupAppcompatCacheSupport

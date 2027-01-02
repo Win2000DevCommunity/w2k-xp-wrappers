@@ -832,10 +832,11 @@ def test_integration(tree, crt, mfc, system):
     check(reply.startswith("OK status=0 calls=1 path=- name=%s\\msvcr90.dll" % crt),
           "integration: NULL search path still redirected", reply)
     reply = driver.call("CREATEPROC", "\\??\\" + APP + "\\WORD.EXE", search)
-    check(reply == "OK status=0 calls=1 dllpath=%s;%s;%s" % (crt, mfc, search),
-          "integration: CreateProcess gives the child its assembly directories", reply)
+    check(reply == "OK status=0 calls=1 dllpath=%s;%s;%s noted=1:\\??\\%s\\WORD.EXE" % (crt, mfc, search, APP),
+          "integration: CreateProcess gives the child its assembly directories, and the program is noted", reply)
     reply = driver.call("CREATEPROC", "\\??\\" + APP + "\\PLAIN.EXE", search)
-    check(reply == "OK status=0 calls=1 dllpath=%s" % search, "integration: unmanifested child unchanged", reply)
+    check(reply == "OK status=0 calls=1 dllpath=%s noted=1:\\??\\%s\\PLAIN.EXE" % (search, APP),
+          "integration: unmanifested child unchanged, and noted", reply)
     check(driver.call("FINDDLL", "msvcr90.dll") == "OK %s\\msvcr90.dll" % crt,
           "integration: msvcr90's DllMain check (FindActCtxSectionString via the process default)")
 
@@ -1127,7 +1128,7 @@ def test_system_default(root):
     check(reply.startswith("OK status=0 calls=1 path=%s name=%s " % (search, gdiplus_dll)),
           "system default: LoadLibrary through kernel32's slot", reply)
     reply = driver.call("CREATEPROC", "\\??\\" + APP + "\\GROOVE.EXE", search)
-    check(reply == "OK status=0 calls=1 dllpath=%s;%s" % (gdiplus, search),
+    check(reply == "OK status=0 calls=1 dllpath=%s;%s noted=1:\\??\\%s\\GROOVE.EXE" % (gdiplus, search, APP),
           "system default: CreateProcess of GROOVE.EXE", reply)
     driver.process.stdin.close(); driver.process.wait()
 

@@ -130,7 +130,8 @@ echo "== ExCore.dll (shared runtime) =="
 clang $CFLAGS ../core/excore.c    -o excore.obj
 clang $CFLAGS ../core/exformat.c  -o exformat.obj
 clang $CFLAGS ../core/exsession.c -o exsession.obj
-lld-link $LDDLL /base:0x5C000000 /dll excore.obj exformat.obj exsession.obj kernel32.lib \
+clang $CFLAGS ../core/exaskservice.c -o exaskservice.obj
+lld-link $LDDLL /base:0x5C000000 /dll excore.obj exformat.obj exsession.obj exaskservice.obj kernel32.lib \
          /def:../core/excore.def /implib:excore.lib /out:ExCore.dll
 
 echo "== excrypto.lib (shared cryptographic primitives, static library) =="
@@ -191,6 +192,12 @@ for entry in $MODULES; do
     if [ -f "../modules/$dir/$dir.rc" ]; then
         llvm-rc /I "../modules/$dir" /FO "$dir.res" "../modules/$dir/$dir.rc"
         objs="$objs $dir.res"
+    fi
+    # The module's messages in all languages (event log texts), when it has any:
+    # modules/<dir>/<dir>_messages.txt, a message table.
+    if [ -f "../modules/$dir/${dir}_messages.txt" ]; then
+        python3 ../tools/message_table.py "../modules/$dir/${dir}_messages.txt" "$dir-messages.res"
+        objs="$objs $dir-messages.res"
     fi
     lld-link $LDDLL /base:$base /dll $objs excore.lib excrypto.lib \
              kernel32.lib ole32.lib advapi32.lib ws2_32.lib user32.lib gdi32.lib $extralibs \
@@ -967,7 +974,11 @@ echo "== ExSvcHost.exe (LocalSystem bridge service for the service accounts) =="
 # exsvchost_systemdlls.c looks whether system32 still has the system DLLs Setup
 # has augmented, and starts Setup when Windows has replaced one;
 # exsvchost_tracefiles.c gives a trace session with several files the next one
-# (include/extracefiles.h), with ExAdvapi's routine for the header of a full one.
+# (include/extracefiles.h), with ExAdvapi's routine for the header of a full one;
+# exsvchost_bootstatus.c keeps Windows XP's boot status file and owns the cache of
+# the programs that need no compatibility layer;
+# exsvchost_idletasks.c keeps Windows XP's idle tasks (include/exidletasks.h);
+# exsvchost_pipe.c is how programs ask those parts that have a pipe.
 clang $CFLAGS ../modules/exsvchost/exsvchost.c -o exsvchost.obj
 clang $CFLAGS ../modules/exsvchost/exsvchost_jobclose.c -o exsvchost_jobclose.obj
 clang $CFLAGS ../modules/exsvchost/exsvchost_nla.c -o exsvchost_nla.obj
@@ -976,9 +987,12 @@ clang $CFLAGS ../modules/exsvchost/exsvchost_installer.c -o exsvchost_installer.
 clang $CFLAGS ../modules/exsvchost/exsvchost_systemdlls.c -o exsvchost_systemdlls.obj
 clang $CFLAGS ../modules/exsvchost/exsvchost_wmihost.c -o exsvchost_wmihost.obj
 clang $CFLAGS ../modules/exsvchost/exsvchost_tracefiles.c -o exsvchost_tracefiles.obj
+clang $CFLAGS ../modules/exsvchost/exsvchost_bootstatus.c -o exsvchost_bootstatus.obj
+clang $CFLAGS ../modules/exsvchost/exsvchost_idletasks.c -o exsvchost_idletasks.obj
+clang $CFLAGS ../modules/exsvchost/exsvchost_pipe.c -o exsvchost_pipe.obj
 clang $CFLAGS ../modules/exadvapi/exadvapi_tracefiles.c -o exsvchost_tracefileheader.obj
 lld-link $LDEXE exsvchost.obj exsvchost_jobclose.obj exsvchost_nla.obj exsvchost_wmibridge.obj exsvchost_installer.obj exsvchost_systemdlls.obj exsvchost_wmihost.obj exsvchost_tracefiles.obj \
-    exsvchost_tracefileheader.obj \
+    exsvchost_tracefileheader.obj exsvchost_bootstatus.obj exsvchost_idletasks.obj exsvchost_pipe.obj \
     kernel32.lib advapi32.lib \
     /out:ExSvcHost.exe
 PES="$PES ExSvcHost.exe"
@@ -1177,6 +1191,94 @@ clang $CFLAGS ../test/modulereftest.c -o modulereftest.obj
 lld-link $LDEXE modulereftest.obj kernel32.lib advapi32.lib user32.lib /out:modulereftest.exe
 PES="$PES modulereftest.exe"
 
+echo "== hiveunloadtest.exe (on-target test of NtUnloadKeyEx: a registry hive that is still in use) =="
+# HIVEUNL.EXE: what the kernel refuses; a hive nobody uses; one with open keys,
+# which goes with its last key and sets the event, whoever had that key; one
+# that is loaded again meanwhile; forty at once; then threads that do all of it
+# at the same time. The same answers on Windows XP. "HIVEUNL:" lines, console
+# and COM1. Run it as an administrator.
+clang $CFLAGS ../test/hiveunloadtest.c -o hiveunloadtest.obj
+lld-link $LDEXE hiveunloadtest.obj kernel32.lib advapi32.lib /out:hiveunloadtest.exe
+PES="$PES hiveunloadtest.exe"
+
+echo "== shortnametest.exe (on-target test of SetFileShortName: another 8.3 name for a file) =="
+# SHORTNAM.EXE: the names it gives and refuses, whom it refuses, that no other
+# file's names suffer, and threads that rename, look and create at once. The
+# same answers on Windows XP. "SHORTNAM:" lines, console and COM1. Run it as an
+# administrator; the folder for temporary files has to be on an NTFS volume.
+clang $CFLAGS ../test/shortnametest.c -o shortnametest.obj
+lld-link $LDEXE shortnametest.obj kernel32.lib /out:shortnametest.exe
+PES="$PES shortnametest.exe"
+
+echo "== xpbasefunctionstest.exe + .dll (on-target test of Windows XP's smaller ntdll and kernel32 functions) =="
+# XPBASEFN.EXE: the boot status file, copies of strings, all statuses as Win32
+# errors, what a DLL's entry point knows of the loader (CALLOUT.DLL), the
+# environment as a whole, the application compatibility cache. The same answers
+# on Windows XP, where it has the function. "XPBASEFN:" lines, console and COM1.
+clang $CFLAGS ../test/xpbasefunctionstest.c -o xpbasefunctionstest.obj
+clang $CFLAGS ../test/xpbasefunctionstest_dll.c -o xpbasefunctionstest_dll.obj
+printf 'LIBRARY CALLOUT.DLL\nEXPORTS\nCalloutAnswers\n' > xpbasefunctionstest_dll.def
+lld-link $LDEXE xpbasefunctionstest.obj kernel32.lib advapi32.lib /out:xpbasefunctionstest.exe
+lld-link $LDDLL /base:0x5E100000 /dll /noimplib xpbasefunctionstest_dll.obj kernel32.lib /def:xpbasefunctionstest_dll.def /out:xpbasefunctionstest.dll
+PES="$PES xpbasefunctionstest.exe xpbasefunctionstest.dll"
+
+echo "== idletasktest.exe (on-target test of Windows XP's idle tasks) =="
+# IDLETASK.EXE: RegisterIdleTask, UnregisterIdleTask and ProcessIdleTasks: a
+# task's two events, the order of the tasks, a program that ends with one, 512
+# of them, and threads and programs that come and go. With IDLE: the computer
+# left alone for Windows XP's twelve minutes. The same answers on Windows XP.
+# "IDLETASK:" lines, console and COM1. Run it as an administrator.
+clang $CFLAGS ../test/idletasktest.c -o idletasktest.obj
+lld-link $LDEXE idletasktest.obj kernel32.lib advapi32.lib user32.lib /out:idletasktest.exe
+PES="$PES idletasktest.exe"
+
+echo "== xpcredentialtest.exe (on-target test of Windows XP's stored credentials) =="
+# XPCRED.EXE: what a credential's target may be called (some 670 answers, by a
+# checksum Windows XP SP3 gives), how long each type stays, what CredWrite takes
+# and keeps, credentials of the logon session, and many threads. The same
+# answers on Windows XP. "XPCRED:" lines, console and COM1.
+clang $CFLAGS ../test/xpcredentialtest.c -o xpcredentialtest.obj
+lld-link $LDEXE xpcredentialtest.obj kernel32.lib /out:xpcredentialtest.exe
+PES="$PES xpcredentialtest.exe"
+
+echo "== saferpolicytest.exe (on-target test of Windows XP's software restriction policies) =="
+# SAFERPOL.EXE: SaferIdentifyLevel with rules of every kind, which of several
+# counts, what SaferGetLevelInformation says about it, the log and the event of
+# a file that was refused, and threads that ask while the rules change. The same
+# answers on Windows XP. "SAFERPOL:" lines, console and COM1. Run it as an
+# administrator.
+clang $CFLAGS ../test/saferpolicytest.c -o saferpolicytest.obj
+lld-link $LDEXE saferpolicytest.obj kernel32.lib advapi32.lib /out:saferpolicytest.exe
+PES="$PES saferpolicytest.exe"
+
+echo "== dnsconfigtest.exe (on-target test of what dnsapi tells programs about the DNS client) =="
+# DNSCONF.EXE: DnsQueryConfigAllocEx, DnsFreeConfigStructure, DnsQueryConfig and
+# DnsFree against GetComputerNameEx, IP Helper and the registry, also with a
+# domain name and a search list, and many threads. The same answers on Windows
+# XP. "DNSCONF:" lines, console and COM1. Run it as an administrator.
+clang $CFLAGS ../test/dnsconfigtest.c -o dnsconfigtest.obj
+lld-link $LDEXE dnsconfigtest.obj kernel32.lib advapi32.lib /out:dnsconfigtest.exe
+PES="$PES dnsconfigtest.exe"
+
+echo "== autoplaytest.exe (on-target test of programs that refuse AutoPlay) =="
+# AUTOPLAY.EXE: SHCreateQueryCancelAutoPlayMoniker, IQueryCancelAutoPlay between
+# two programs with every proxy class there is, and Explorer, which asks the
+# window in front and the running objects before a disc may start something.
+# "AUTOPLAY:" lines, console and COM1. Run it in a logged-on session.
+clang $CFLAGS ../test/autoplaytest.c -o autoplaytest.obj
+lld-link $LDEXE autoplaytest.obj kernel32.lib ole32.lib user32.lib advapi32.lib /out:autoplaytest.exe
+PES="$PES autoplaytest.exe"
+
+echo "== consolenotificationtest.exe (on-target test of winsta's notifications of the console) =="
+# CONSNOTE.EXE: WinStationRegisterConsoleNotification and its counterpart next to
+# wtsapi32's, with the workstation locked and unlocked (the harness unlocks it),
+# WinStationIsHelpAssistantSession, RemoteAssistancePrepareSystemRestore, and
+# many threads. The same answers on Windows XP. "CONSNOTE:" lines, console and
+# COM1. Run it as an administrator in a logged-on session.
+clang $CFLAGS ../test/consolenotificationtest.c -o consolenotificationtest.obj
+lld-link $LDEXE consolenotificationtest.obj kernel32.lib user32.lib advapi32.lib /out:consolenotificationtest.exe
+PES="$PES consolenotificationtest.exe"
+
 echo "== drivermodelstest.exe (on-target test of Windows XP's choice of an INF's models section) =="
 # DRVMODEL.EXE: INF files written by the test, with the sections Windows XP
 # knows ([Manufacturer] with decorated names for a processor, a version, a kind
@@ -1334,7 +1436,8 @@ EXNTOS_PARTS="exntos exntos_procinfo exntos_imagename exntos_handleinfo exntos_n
               exntos_classlibrary exntos_classcodes exntos_cdromcodes exntos_aacscodes exntos_mountcodes \
               exntos_atacodes exntos_usbcodes exntos_securitycodes exntos_ipcodes exntos_diskwmi exntos_ndiswmi \
               exntos_wmilib exntos_machinewmi exntos_keyboardwmi exntos_usbwmi exntos_brightness exntos_ldm exntos_dynamicdisks \
-              exntos_xpversion exntos_seexports exntos_usbtransfer exntos_usbmsdescriptors exntos_devicerestart"
+              exntos_xpversion exntos_seexports exntos_usbtransfer exntos_usbmsdescriptors exntos_devicerestart exntos_shortname \
+              exntos_unloadkey"
 for driver_source in $EXNTOS_PARTS; do
     clang $EXNTOS_CFLAGS ../modules/exntos/$driver_source.c -o $driver_source.obj
 done

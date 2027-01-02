@@ -164,3 +164,5 @@ CloseClipboard@0
 GetClipboardData@4
 SetClipboardData@8
 MessageBeep@4
+keybd_event@16
+RegisterWindowMessageW@4

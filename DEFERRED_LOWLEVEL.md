@@ -5867,6 +5867,102 @@ a part of ExWrapper's loaded by a client's thread. Different from Windows XP: at
 
 (WMI's service ended once on 2027-01-01 while two test programs pressed it, with no record of Dr. Watson's, and never again in 30 watched rounds of the same. The first fault above ends a program in exactly this way. That it was this one cannot be shown.)
 
+### B65. A registry hive that somebody still uses could not be unloaded, and a file kept the 8.3 name it was given -- DONE: NtUnloadKeyEx and SetFileShortName as on Windows XP (ExNtos.sys `exntos_unloadkey.c`, `exntos_shortname.c`; ExNtdll `exntdll_unloadkey.c`; ExKernel `exkernel_shortname.c`), 2027-01-02
+
+**What it is about.** Two things only the kernel can do. Windows XP unloads a user's registry at the end of a session with NtUnloadKeyEx: the hive goes when its last key is closed, and an event says so. Windows 2000 refuses such a hive, and it stays until Windows is shut down. SetFileShortName gives a file another 8.3 name: backup programs need it to put a file back as it was.
+
+**NtUnloadKeyEx.** What Windows XP's kernel answers and when stands in the header of `exntos_unloadkey.c` (ntoskrnl 5.1.2600.5512, read with its symbols). On Windows 2000 NtUnloadKey does the unloading. For a hive in use ExNtos.sys keeps a record and a thread that lives as long as there are records; the registry's own routine for a key that is closed wakes it.
+Each look at a hive stops the registry for everybody, so the thread looks when a key of that hive was closed, and rests after some looks in vain. While a hive waits, NtUnloadKey, NtLoadKey, NtLoadKey2 and NtRestoreKey give Windows XP's answers for it: their entries in the kernel's service table lead to ExNtos.sys from the first such hive on, in memory only.
+
+**SetFileShortName.** Windows 2000's NTFS has no such request. But it can give a file both of its names in one transaction: it does so for a program that saves a file by deleting it and making it again with the 8.3 name it knows (the kernel's tunnel cache remembers the long name). So the file is renamed to its new short name, and for this one rename, on this thread, the tunnel cache knows the pair of names.
+Nobody finds the file without its long name at any moment. Five imports of ntfs.sys are redirected in memory from the first call on; for every other thread the kernel's routines answer as always. (A way with two renames that change a letter's case kept the long name, too, but made NTFS say that the volume is damaged when another program opened the file in between. It is not used.)
+
+**Different from Windows XP.** `exntos_shortname.c` lists it: FILE_FLAG_BACKUP_SEMANTICS is not asked for; a directory has only its short name for an instant, and its short name cannot be changed while a file in it is open; while Windows makes no short names (NtfsDisable8dot3NameCreation), none can be set. In safe mode, without ExNtos.sys, NtUnloadKeyEx is NtUnloadKey.
+
+**Tested.** HIVEUNL.EXE (`test/hiveunloadtest.c`) 68 of 68 and SHORTNAM.EXE (`test/shortnametest.c`) 64 of 64, on Windows XP SP3 and on Windows 2000, with one processor and with two, each with minutes of many threads; the volume is clean afterwards.
+
+### B66. Smaller functions of Windows XP's ntdll and kernel32 -- DONE (ExNtdll `exntdll_bootstatus.c`, `exntdll_loadercallout.c`, `exntdll_statuserror.c`; ExKernel `exkernel_environment.c`, `exkernel_appcompatcache.c`; ExSvcHost `exsvchost_bootstatus.c`), 2027-01-02
+
+| Function | What it does, and how it is done here |
+|---|---|
+| `RtlLockBootStatusData`, `RtlUnlockBootStatusData`, `RtlGetSetBootStatusData`, `RtlCreateBootStatusDataFile` | `bootstat.dat` in the Windows folder: whether the last start and the last shutdown went well, and the recovery menu's two settings. The functions are Windows XP's. What Windows XP's boot loader, service controller and kernel write into the file, ExWrapper's service writes here: it knows when Windows has started and when it is shut down |
+| `RtlIsThreadWithinLoaderCallout`, `RtlDllShutdownInProgress` | Whether this thread is inside a DLL's initialisation, and whether the program is ending. Windows XP's loader keeps a variable for the first; Windows 2000's leaves its exception record on the thread's stack for as long as it calls entry points, and that is looked for. Which record it is, ExNtdll learns from its own start |
+| `RtlNtStatusToDosErrorNoTeb` | The Win32 error of a status without a trace in the thread. Windows 2000's table, and the 116 statuses more that Windows XP's has |
+| `RtlDuplicateUnicodeString` | A copy of a string, with a final NUL or without. Was in ExNtdll already; ntdll exports it now for every program (`RtlNtPathNameToDosPathName` and `RtlpEnsureBufferSize` since B60) |
+| `SetEnvironmentStringsW` / `A`, `NeedCurrentDirectoryForExePathW` / `A` | Windows Server 2003's and Windows Vista's; Windows XP has neither. A whole new environment at once, and the variable that keeps programs from being looked for in the current directory |
+| `BaseCheckAppcompatCache` and the seven functions around it | The 96 programs that ran last and need no compatibility layer: one piece of shared memory with Windows XP's names and layout, saved in the registry when Windows is shut down. CreateProcess fills it (ExKernel), ExWrapper's service owns it |
+
+**Tested.** XPBASEFN.EXE (`test/xpbasefunctionstest.c`, CALLOUT.DLL): 106 of 106 on Windows XP SP3; 135 of 135 on Windows 2000, where the functions Windows XP does not have are there as well.
+
+### B67. Stored credentials: every name was taken, and each of them stayed for ever -- DONE: Windows XP's names, and how long a credential stays (ExAdvapi `exadvapi_credname.c`, `exadvapi_credstore.c`, `exadvapi_cred.c`), 2027-01-02
+
+**What was there.** CredWrite, CredRead and their companions, which keep a user's credentials in the user's part of the registry, sealed with CryptProtectData. They took every name for a target, and a credential that was to end with the session was there the next day.
+
+**What Windows XP does** (lsasrv.dll and netapi32.dll of Windows XP SP3, read with their symbols). A credential for a domain has a target of one of eight forms -- a server, a share, `*.domain`, `domain\*`, a user, `*Session`, `*` --, and the user's name has to fit. netapi32's CredpValidateTargetName is that check, for the control panel "Stored User Names and Passwords". CredGetSessionTypes says how long each type of credential can stay, CredProfileLoaded tells the LSA that the user's profile is there.
+
+**What is done.** The same rules, in ExAdvapi, for CredWrite, CredRead and CredDelete, and as netapi32's first export. A credential of the logon session is in a volatile part of the user's registry, one for each session: Windows never writes it to the disk, and it goes with the session. The user's profile is the store, so there is nothing that CredProfileLoaded would have to read.
+
+**Different from Windows XP.** Secrets longer than 512 bytes and the types 5 to 7, which Windows Vista added, are taken. Without a loaded profile no type can stay at all; Windows XP could still keep credentials of the session.
+
+**Tested.** XPCRED.EXE (`test/xpcredentialtest.c`): 68 of 68 on Windows XP SP3 and on Windows 2000; among them 669 answers about names, held to Windows XP's as a whole.
+
+### B68. Software restriction policies: a level could be asked for, the policy could not -- DONE: SaferIdentifyLevel, SaferRecordEventLogEntry and what belongs to them (ExAdvapi `exadvapi_saferidentify.c`, `exadvapi_saferpolicy.c`, `exadvapi_saferevent.c`), 2027-01-02
+
+**What was there.** The levels and the restricted tokens made from them (SaferCreateLevel, SaferComputeTokenFromLevel). What the administrator's policy says about a file, nobody could say: Windows Installer, cmd.exe and the shell of Windows XP ask exactly that.
+
+**What Windows XP does** (advapi32.dll 5.1.2600.5755, read with its symbols). The policy's rules are in the registry (`exadvapi_saferpolicy.c` has the keys): by a file's hash, its path, its publisher or the zone it came from, each at a level, for the computer and for the user, and a default level for everything else. SaferIdentifyLevel finds the rule that counts; the order is in the header of `exadvapi_saferidentify.c`.
+SaferGetLevelInformation then tells which one it was. A program that refuses a file tells the administrator with SaferRecordEventLogEntry; and every answer can go to a log file.
+
+**What is done.** All of it, with Windows XP's order, errors and words. A file's own path counts, also on a drive made with SUBST. The publisher is the one Windows 2000's WinVerifyTrust finds, looked for in crypt32's stores "Trusted Publishers" and "Untrusted Certificates". Windows 2000's ntdll has no texts for the four events, so they are in ExAdvapi.dll, in the 24 languages of ExWrapper's windows (`exadvapi_messages.txt`, made into a message table by `tools/message_table.py`); the installer registers the event source.
+
+**Different from Windows XP.** The rules are read for each question; Windows XP reads them again when the key has changed. The friendly name and the description of a level are not served. Windows 2000's own CreateProcess does not ask the policy, and is not made to: a rule is for the programs that ask.
+
+**Tested.** SAFERPOL.EXE (`test/saferpolicytest.c`): 126 of 126 on Windows XP SP3 and on Windows 2000, with the rules changing under the threads that ask.
+
+### B69. Nobody could leave work for the time when the computer is not used -- DONE: Windows XP's idle tasks (ExAdvapi `exadvapi_idletask.c`, ExSvcHost `exsvchost_idletasks.c`), 2027-01-02
+
+**What it is about.** RegisterIdleTask gives a program two events: "start", when nobody has used the computer for twelve minutes, and "stop", when somebody comes back. ProcessIdleTasks lets all of them work at once ("rundll32 advapi32.dll,ProcessIdleTasks"). On Windows XP the Task Scheduler service keeps the tasks; the rules stand in `include/exidletasks.h` (advapi32 and schedsvc.dll of Windows XP SP3, read with their symbols).
+
+**What is done.** ExWrapper's service keeps them by the same rules: what counts as use of the computer (keyboard and mouse, processors, each disk, the battery, a program that needs the display, a screen saver), the looks that confirm it, the order of the tasks, and a program that ends with a task. Without a task its thread sleeps. Programs ask it over a named pipe, as for a job's memory limit before; that code is one now (`core/exaskservice.c`, `exsvchost_pipe.c`).
+
+**A fault found with it.** When eight threads asked the service at the same moment, one could be sent away after three attempts, and its request was lost: a task was never unregistered, and ProcessIdleTasks waited for it. A program waits for the service now as long as it has said it would.
+
+**Different from Windows XP.** On a Windows 2000 Server with Terminal Services, the keyboard and mouse of remote sessions are not seen.
+
+**Tested.** IDLETASK.EXE (`test/idletasktest.c`): 45 of 45 on Windows 2000 and 44 of 44 on Windows XP SP3, with threads and programs that come and go (the service has as many handles afterwards as before). `IDLETASK IDLE` leaves the computer alone for Windows XP's twelve minutes, on both.
+
+### B70. dnsapi told programs half of a name, and nothing of the network -- DONE: DnsQueryConfigAllocEx, DnsFreeConfigStructure, and DnsQueryConfig as on Windows XP (ExDnsapi `exdnsapi_configinfo.c`), 2027-01-02
+
+**What it is about.** Windows XP's ipconfig, nslookup, Winsock's name service providers and Internet Connection Sharing ask dnsapi.dll for the DNS client's configuration: names, servers, addresses, the search list, the network as a whole. Windows 2000's has DnsQueryConfig alone, for a part of it, and it counts the characters of a UTF-16 name as bytes: a program with a buffer of the size it was told got half the name.
+
+**What is done.** Windows 2000's dnsapi.dll knows all of it and tells it by functions of its own, which Windows XP no longer has (DnsGetNetworkInformation and others). ExDnsapi asks those and gives the answers in Windows XP's form: names in three encodings, lists of addresses, and the structures 0x10001, 0x10003 and 0x20001, whose layouts are in `exdnsapi_private.h`. So a program sees the configuration that this DNS client works with. The augmented dnsapi sends DnsQueryConfig to it; the original is at ordinal 1100.
+
+**Tested.** DNSCONF.EXE (`test/dnsconfigtest.c`): 52 of 52 on Windows XP SP3 and on Windows 2000, against GetComputerNameEx, IP Helper and the registry, with and without a domain name and a search list. Two computers in the same network give the same answers to all 34 numbers, except for the interface's number, which is the system's own.
+
+### B71. A running program could not refuse AutoPlay -- DONE: SHCreateQueryCancelAutoPlayMoniker, and Explorer asks the running objects (ExShell `exshell_autoplay.c`), 2027-01-02
+
+**What it is about.** A program that writes a CD, or installs itself from several of them, does not want a disc to start something in between. On Windows 2000 it is asked only when it is in front: the window there gets the message "QueryCancelAutoPlay". On Windows XP an object in COM's running object table is asked as well, wherever its program is.
+
+**What Windows XP does** (shell32 6.0.2900.5512, read with its symbols, and watched with real discs). The window in front is asked first and has one second. Then the objects: of each class named in the registry (`exshell_autoplay.c` has the key), and the one of SHCreateQueryCancelAutoPlayMoniker. They get the drive, what is on the disc, its label and its serial number, and have three seconds; S_FALSE is a no.
+
+**What is done.** In Explorer two of shell32's imports lead to ExShell, in memory: the message goes to the window in front with Windows XP's parameters (Windows 2000's has none), and when nobody has refused there, the objects are asked. Explorer and the object are in two programs; COM's proxy class for the interface has come with Internet Explorer 6, without which ExWrapper is not installed.
+
+**Found with it.** Windows 2000's COM leaves an event behind each time a multithreaded apartment that has called another program ends while the program has an apartment of another kind, as Explorer's desktop is: one handle for each disc. The apartment of the asking threads is kept once an object has been found.
+
+**Different from Windows XP.** An audio CD or a film starts without a question, as on every Windows 2000.
+
+**Tested.** AUTOPLAY.EXE (`test/autoplaytest.c`): on Windows 2000 61 of 61, with minutes of questions from many threads and of discs one after the other; on Windows XP SP3 31 of 31, where a folder as a drive starts nothing. With real discs, which the harness puts in, both systems decide the same in each of five cases.
+
+### B72. Nobody could watch the console from winsta.dll, and a registration was not counted -- DONE: Windows XP's console notifications and its two functions for Remote Assistance (ExUser `exuser_session.c`, ExAdvapi `exadvapi_helpassistant.c`), 2027-01-02
+
+**What it is about.** WTSRegisterSessionNotification was there. winsta's WinStationRegisterConsoleNotification, on which Windows XP builds it, takes any window, counts how often one was registered, and wants it taken back as often.
+
+**What is done.** One list for both pairs of functions, with Windows XP's counts and answers; a window that is gone leaves it. WinStationIsHelpAssistantSession says whether a session is that of somebody who helps over Remote Assistance, by its user and its protocol, as Windows XP's terminal server does. RemoteAssistancePrepareSystemRestore keeps what open invitations need before an older registry is put in place. Remote Assistance itself is not a part of Windows 2000.
+
+**Different from Windows XP.** The list is the process's own, not the system's: a registration for another program's window ends with the process that has made it.
+
+**Tested.** CONSNOTE.EXE (`test/consolenotificationtest.c`): 64 of 64 on Windows 2000, 50 of 50 on Windows XP SP3 (where the key of the invitations is closed to administrators), with the workstation really locked and unlocked.
+
 ## C. Implementable, but data- or UI-heavy (scheduled after the pure functions)
 
 Not blocked on a missing primitive, just larger:

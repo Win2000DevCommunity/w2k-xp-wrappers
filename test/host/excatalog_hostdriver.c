@@ -15,6 +15,8 @@
 #include "excatalog.h"
 #include "excrypto.h"
 
+#define MOST_FILES 128          /* the system DLLs, pristine and augmented, and Windows Installer's */
+
 static unsigned char *ReadWhole(const char *path, unsigned int *size)
 {
     FILE *file = fopen(path, "rb");
@@ -114,7 +116,7 @@ static EXCAT_RSA_PUBLIC_KEY PublicKey(int key)
 
 int main(int argc, char **argv)
 {
-    static unsigned char root[4096], signer[4096], catalog[262144], hashes[64 * EXCAT_SHA1_BYTES];
+    static unsigned char root[4096], signer[4096], catalog[262144], hashes[MOST_FILES * EXCAT_SHA1_BYTES];
     static const unsigned char rootSerial[] = { 0x1a, 0x2b, 0x3c, 0x01 }, signerSerial[] = { 0x1a, 0x2b, 0x3c, 0x02 };
     unsigned int rootBytes = 0, signerBytes = 0, catalogBytes = 0, size, i;
     char path[1024];
@@ -134,7 +136,7 @@ int main(int argc, char **argv)
         EXCAT_CERTIFICATE_SPEC spec;
         EXCAT_CATALOG_SPEC catalogSpec;
         unsigned int count = (unsigned int)argc - 6;
-        if (!LoadKeys(argv[2]) || count > 64) { fprintf(stderr, "bad keys or too many files\n"); return 2; }
+        if (!LoadKeys(argv[2]) || count > MOST_FILES) { fprintf(stderr, "bad keys or too many files\n"); return 2; }
 
         memset(&spec, 0, sizeof(spec));
         spec.isAuthority = 1;

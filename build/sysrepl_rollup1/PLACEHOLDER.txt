@@ -1,7 +1,8 @@
-sysrepl_rollup1/ -- the build's 23 augmented Windows 2000 system DLLs (KERNEL32, NTDLL, ADVAPI32,
+sysrepl_rollup1/ -- the build's 31 augmented Windows 2000 system DLLs (KERNEL32, NTDLL, ADVAPI32,
 USER32, GDI32, SHELL32, OLE32, SHLWAPI, RPCRT4, WS2_32, MSV1_0, MSVCRT, DNSAPI, IPHLPAPI, DBGHELP,
-PSAPI, WTSAPI32, OLEAUT32, CRYPT32, COMCTL32, WINSPOOL.DRV, URLMON, ACTIVEDS), each a Windows 2000
-SP4 + Update Rollup 1 system file with forwarder exports added. They derive from licensed Microsoft
+PSAPI, WTSAPI32, OLEAUT32, CRYPT32, COMCTL32, WINSPOOL.DRV, URLMON, ACTIVEDS, HID, IMM32, MSAFD,
+SETUPAPI, WINTRUST, WINSRV, NETAPI32, WINSTA), each a Windows 2000 SP4 + Update Rollup 1 system file
+with forwarder exports added. They derive from licensed Microsoft
 binaries and are NOT redistributed, in this repository or in the package: the package carries only
 build/sysdlls.recipe, the description of the export-table edits, and the installer applies it to the
 user's OWN system DLLs (in their language, at their update level; modules/exsetupgui/exwrapsetup.c,

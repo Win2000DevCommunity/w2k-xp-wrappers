@@ -590,6 +590,50 @@ if wait_for_serial 'GAES3-MODREF-RC' 400; then
     log "references to DLLs, and DLLs that come and go (ExKernel, ExNtdll) test:"
     grep -a 'MODREF: FAIL\|MODREF: RESULT\|GAES3-MODREF' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
 fi
+if wait_for_serial 'GAES3-HIVEUNL-RC' 600; then
+    log "NtUnloadKeyEx, a registry hive that is still in use (ExNtdll, ExNtos.sys) test:"
+    grep -a 'HIVEUNL: FAIL\|HIVEUNL: RESULT\|GAES3-HIVEUNL' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
+if wait_for_serial 'GAES3-SHORTNAM-RC' 600; then
+    log "SetFileShortName, another 8.3 name for a file (ExKernel, ExNtos.sys) test:"
+    grep -a 'SHORTNAM: FAIL\|SHORTNAM: RESULT\|GAES3-SHORTNAM' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
+if wait_for_serial 'GAES3-XPBASEFN-RC' 600; then
+    log "Windows XP's smaller ntdll and kernel32 functions (ExNtdll, ExKernel) test:"
+    grep -a 'XPBASEFN: FAIL\|XPBASEFN: RESULT\|GAES3-XPBASEFN' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
+if wait_for_serial 'GAES3-IDLETASK-RC' 600; then
+    log "Windows XP's idle tasks (ExAdvapi, ExSvcHost) test:"
+    grep -a 'IDLETASK: FAIL\|IDLETASK: RESULT\|GAES3-IDLETASK' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
+if wait_for_serial 'GAES3-XPCRED-RC' 600; then
+    log "Windows XP's stored credentials (ExAdvapi) test:"
+    grep -a 'XPCRED: FAIL\|XPCRED: RESULT\|GAES3-XPCRED' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
+if wait_for_serial 'GAES3-SAFERPOL-RC' 600; then
+    log "Windows XP's software restriction policies (ExAdvapi) test:"
+    grep -a 'SAFERPOL: FAIL\|SAFERPOL: RESULT\|GAES3-SAFERPOL' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
+if wait_for_serial 'GAES3-DNSCONF-RC' 600; then
+    log "the DNS client's configuration (ExDnsapi) test:"
+    grep -a 'DNSCONF: FAIL\|DNSCONF: RESULT\|GAES3-DNSCONF' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
+if wait_for_serial 'GAES3-AUTOPLAY-RC' 600; then
+    log "programs that refuse AutoPlay (ExShell, Explorer) test:"
+    grep -a 'AUTOPLAY: FAIL\|AUTOPLAY: RESULT\|GAES3-AUTOPLAY' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
+# CONSNOTE.EXE locks the workstation as SVCSESS.EXE does, and waits for it to be
+# unlocked.
+if wait_for_serial 'CONSNOTE: LOCKED' 300; then
+    log "unlocking the workstation for CONSNOTE.EXE"
+    sleep 5
+    drive_guest key ctrl+alt+delete; sleep 6
+    drive_guest key ret
+fi
+if wait_for_serial 'GAES3-CONSNOTE-RC' 600; then
+    log "winsta's console notifications (ExUser, ExAdvapi) test:"
+    grep -a 'CONSNOTE: FAIL\|CONSNOTE: RESULT\|GAES3-CONSNOTE' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"
+fi
 if wait_for_serial 'GAES3-XPDVT-RC' 1200; then
     log "Windows XP's DualView, one adapter with two displays (ExNtos.sys) test$([ "${EXW_DUALVIEW:-0}" = 1 ] || echo ", skipped without the adapter (EXW_DUALVIEW=1)"):"
     grep -a 'XPDVT: FAIL\|XPDVT: RESULT\|GAES3-XPDVT' "$SERIAL_LOG" | tr -d '\r' | sed 's/^/    /' | tee -a "$RUN_LOG"

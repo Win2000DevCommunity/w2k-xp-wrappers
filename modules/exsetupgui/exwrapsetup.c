@@ -67,6 +67,8 @@
     * "Run as newer NT" in Windows Explorer's menu for programs and Windows
       Installer packages: ExSpoofGui, which finds out which Windows the program
       needs (Section 10s).
+    * The event source of the software restriction policies, whose texts are in a
+      module (Section 10t).
     * Add/Remove Programs registration, so it appears and uninstalls normally.
 
   ONE BINARY, THREE ROLES
@@ -4098,8 +4100,8 @@ static BOOL EventSourceExists(const WCHAR *logAndSource)
     return TRUE;
 }
 
-/* TRUE when the source is still exactly as RegisterFaultrepEventSource wrote it. */
-static BOOL EventSourceIsExWrappers(const WCHAR *logAndSource)
+/* TRUE when the source is still exactly as RegisterEventSourceFor wrote it. */
+static BOOL EventSourceIsExWrappers(const WCHAR *logAndSource, const WCHAR *eventMessageFile)
 {
     static WCHAR path[260], messageFile[MAX_PATH];
     HKEY key;
@@ -4111,7 +4113,7 @@ static BOOL EventSourceIsExWrappers(const WCHAR *logAndSource)
            type == REG_EXPAND_SZ;
     if (same) {
         messageFile[size / sizeof(WCHAR)] = 0;
-        same = WSameFileName(messageFile, kFaultrepMessageFile) &&
+        same = WSameFileName(messageFile, eventMessageFile) &&
                RegQueryValueExW(key, L"TypesSupported", 0, &type, (BYTE *)&types, &typesSize) == ERROR_SUCCESS &&
                type == REG_DWORD && types == EVENT_SOURCE_TYPES_SUPPORTED;
     }
@@ -4119,15 +4121,15 @@ static BOOL EventSourceIsExWrappers(const WCHAR *logAndSource)
     return same;
 }
 
-static BOOL RegisterFaultrepEventSource(const WCHAR *logAndSource)
+static BOOL RegisterEventSourceFor(const WCHAR *logAndSource, const WCHAR *eventMessageFile)
 {
     static WCHAR path[260];
     HKEY key;
     BOOL written;
     EventSourceKeyPath(path, logAndSource);
     if (!OpenHklmWrite(path, &key)) return FALSE;
-    written = RegSetValueExW(key, L"EventMessageFile", 0, REG_EXPAND_SZ, (const BYTE *)kFaultrepMessageFile,
-                             (WLen(kFaultrepMessageFile) + 1) * sizeof(WCHAR)) == ERROR_SUCCESS;
+    written = RegSetValueExW(key, L"EventMessageFile", 0, REG_EXPAND_SZ, (const BYTE *)eventMessageFile,
+                             (WLen(eventMessageFile) + 1) * sizeof(WCHAR)) == ERROR_SUCCESS;
     RegSetDword(key, L"TypesSupported", EVENT_SOURCE_TYPES_SUPPORTED);
     RegCloseKey(key);
     return written;
@@ -4161,7 +4163,7 @@ static void InstallFaultrepEventSources(HKEY record)
         if (EventSourceExists(name))
             ours = heldBefore;                               /* another program's stays its own */
         else
-            ours = RegisterFaultrepEventSource(name);
+            ours = RegisterEventSourceFor(name, kFaultrepMessageFile);
         if (ours && record && recorded < XPSYS_MAX_EVENT_SOURCES)
             RegRecordItem(record, "XpEventSource", recorded++, name);
     }
@@ -4175,11 +4177,38 @@ static void RemoveFaultrepEventSources(HKEY record)
     static WCHAR names[XPSYS_MAX_EVENT_SOURCES][64], path[260];
     int count = ReadRecordedEventSources(names), i;
     for (i = 0; i < count; i++) {
-        if (!names[i][0] || !EventSourceIsExWrappers(names[i])) continue;
+        if (!names[i][0] || !EventSourceIsExWrappers(names[i], kFaultrepMessageFile)) continue;
         EventSourceKeyPath(path, names[i]);
         RegDeleteKeyW(HKEY_LOCAL_MACHINE, path);
     }
     if (record) RegSetDword(record, L"XpEventSourceCount", 0);
+}
+
+/*===========================================================================
+  Section 10t -- the event source of the software restriction policies.
+
+  ExAdvapi writes an event when a file is refused by them (SaferRecordEventLogEntry,
+  modules/exadvapi/exadvapi_saferevent.c); the Event Viewer finds its text, in the
+  reader's language, in the message file of the event's source. The source's name
+  and the event's numbers are Windows XP's.
+
+  It names a file of ExWrapper's, so the uninstallation knows it again without a
+  record: a source that somebody else has registered is left alone.
+===========================================================================*/
+static const WCHAR kSaferEventSource[] = L"Application\\Software Restriction Policies";
+static const WCHAR kSaferMessageFile[] = L"%SystemRoot%\\System32\\ExAdvapi.dll";
+
+static void RegisterSaferEventSource(void)
+{
+    if (!EventSourceExists(kSaferEventSource)) RegisterEventSourceFor(kSaferEventSource, kSaferMessageFile);
+}
+
+static void UnregisterSaferEventSource(void)
+{
+    static WCHAR path[260];
+    if (!EventSourceIsExWrappers(kSaferEventSource, kSaferMessageFile)) return;
+    EventSourceKeyPath(path, kSaferEventSource);
+    RegDeleteKeyW(HKEY_LOCAL_MACHINE, path);
 }
 
 /* The state of one InstallXpSystemFiles run, shared by its two passes (the
@@ -4528,7 +4557,7 @@ static void RemoveXpSystemFiles(void)
   system32, all this is done once more from there (Section 10r).
 ===========================================================================*/
 #define SYSAUG_RECIPE_NAME    L"sysdlls.recipe"
-#define SYSAUG_MAX_DLLS       40u             /* the recipe names 23 today           */
+#define SYSAUG_MAX_DLLS       40u             /* the recipe names 31 today           */
 #define SYSAUG_MAX_FILE_BYTES (32u << 20)     /* shell32, the largest, is ~2.3 MB    */
 #define SYSAUG_OUTPUT_SLACK   (1u << 20)      /* room for the appended .exfwd section */
 #define SYSAUG_CATALOG_BYTES  (256u << 10)
@@ -9467,6 +9496,7 @@ static void DoInstall(void)
     CreateDirectoryW(g_wbemDir, 0);
     wbemCount = EnumerateAndAct(L"wbem", L"*.dll", ACT_COPY_WBEM, rec, "WbemModule");
     if (rec) RegSetDword(rec, L"WbemModuleCount", (DWORD)wbemCount);
+    RegisterSaferEventSource();                            /* Section 10t */
     ProgressStep();
 
     /* ---- Step 1b: Windows XP side-by-side assemblies -> %SystemRoot%\WinSxS
@@ -9873,8 +9903,8 @@ static void DoInstall(void)
   nothing to do but delete ExWrapper's own, unprotected files.
 ===========================================================================*/
 
-#define UNINST_MAX_FILES 64u   /* the backups hold 18 system DLLs and the
-                                  Windows Installer files today */
+#define UNINST_MAX_FILES 64u   /* the backups hold 31 system DLLs and some ten of
+                                  Windows Installer's, Windows Media's and MSXML's today */
 
 /* The files the backups folder holds -- Windows' own copy of each file the
    install replaced -- as StageWindowsFiles staged them; and the backups that
@@ -10303,6 +10333,7 @@ static void DoUninstall(void)
     RemoveXpPrograms();                                    /* Section 10n */
     RemoveXpWmi();                                         /* Section 10p */
     RemoveFaultrepEventSources(0);
+    UnregisterSaferEventSource();                          /* Section 10t */
     RemoveXpAlgorithmEntries();
     RemoveNetworkLocationAwareness();
 

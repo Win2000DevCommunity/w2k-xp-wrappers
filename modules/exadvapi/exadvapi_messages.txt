@@ -1,0 +1,152 @@
+# exadvapi_messages.txt -- the texts of ExAdvapi.dll's messages, one for each
+# language Windows 2000 was sold in (tools/message_table.py makes the resource).
+#
+# They are for the events of the source "Software Restriction Policies"
+# (exadvapi_saferevent.c): a program has refused a file because of the
+# administrator's policy.
+#     %1  the file      %2  the identifier of the rule      %3  the rule's path
+# The Event Viewer takes the text in its own language.
+
+[0x0409 English]
+0xC0000361 Access to %1 was refused: the default level of the software restriction policies does not allow it.
+0xC0000362 Access to %1 was refused by the software restriction rule %2 for the path %3.
+0xC0000363 Access to %1 was refused by the software restriction policies because of its publisher.
+0xC0000364 Access to %1 was refused by the software restriction rule %2.
+
+[0x0407 German]
+0xC0000361 Der Zugriff auf %1 wurde verweigert: Die Standardsicherheitsstufe der Richtlinien für Softwareeinschränkung lässt ihn nicht zu.
+0xC0000362 Der Zugriff auf %1 wurde durch die Softwareeinschränkungsregel %2 für den Pfad %3 verweigert.
+0xC0000363 Der Zugriff auf %1 wurde durch die Richtlinien für Softwareeinschränkung wegen des Herausgebers verweigert.
+0xC0000364 Der Zugriff auf %1 wurde durch die Softwareeinschränkungsregel %2 verweigert.
+
+[0x040C French]
+0xC0000361 L'accès à %1 a été refusé : le niveau par défaut des stratégies de restriction logicielle ne l'autorise pas.
+0xC0000362 L'accès à %1 a été refusé par la règle de restriction logicielle %2 pour le chemin d'accès %3.
+0xC0000363 L'accès à %1 a été refusé par les stratégies de restriction logicielle à cause de son éditeur.
+0xC0000364 L'accès à %1 a été refusé par la règle de restriction logicielle %2.
+
+[0x0C0A Spanish]
+0xC0000361 Se denegó el acceso a %1: el nivel predeterminado de las directivas de restricción de software no lo permite.
+0xC0000362 La regla de restricción de software %2 para la ruta de acceso %3 denegó el acceso a %1.
+0xC0000363 Las directivas de restricción de software denegaron el acceso a %1 a causa de su editor.
+0xC0000364 La regla de restricción de software %2 denegó el acceso a %1.
+
+[0x0410 Italian]
+0xC0000361 L'accesso a %1 è stato negato: il livello predefinito dei criteri di restrizione software non lo consente.
+0xC0000362 L'accesso a %1 è stato negato dalla regola di restrizione software %2 per il percorso %3.
+0xC0000363 L'accesso a %1 è stato negato dai criteri di restrizione software a causa dell'autore.
+0xC0000364 L'accesso a %1 è stato negato dalla regola di restrizione software %2.
+
+[0x0416 Portuguese (Brazil)]
+0xC0000361 O acesso a %1 foi negado: o nível padrão das diretivas de restrição de software não o permite.
+0xC0000362 O acesso a %1 foi negado pela regra de restrição de software %2 para o caminho %3.
+0xC0000363 O acesso a %1 foi negado pelas diretivas de restrição de software por causa do seu editor.
+0xC0000364 O acesso a %1 foi negado pela regra de restrição de software %2.
+
+[0x0816 Portuguese (Portugal)]
+0xC0000361 O acesso a %1 foi negado: o nível predefinido das políticas de restrição de software não o permite.
+0xC0000362 O acesso a %1 foi negado pela regra de restrição de software %2 para o caminho %3.
+0xC0000363 O acesso a %1 foi negado pelas políticas de restrição de software por causa do seu editor.
+0xC0000364 O acesso a %1 foi negado pela regra de restrição de software %2.
+
+[0x0413 Dutch]
+0xC0000361 De toegang tot %1 is geweigerd: het standaardniveau van het softwarerestrictiebeleid staat deze niet toe.
+0xC0000362 De toegang tot %1 is geweigerd door de softwarerestrictieregel %2 voor het pad %3.
+0xC0000363 De toegang tot %1 is door het softwarerestrictiebeleid geweigerd vanwege de uitgever.
+0xC0000364 De toegang tot %1 is geweigerd door de softwarerestrictieregel %2.
+
+[0x041D Swedish]
+0xC0000361 Åtkomst till %1 nekades: standardnivån i principerna för programvarubegränsning tillåter den inte.
+0xC0000362 Åtkomst till %1 nekades av programvarubegränsningsregeln %2 för sökvägen %3.
+0xC0000363 Åtkomst till %1 nekades av principerna för programvarubegränsning på grund av utgivaren.
+0xC0000364 Åtkomst till %1 nekades av programvarubegränsningsregeln %2.
+
+[0x0406 Danish]
+0xC0000361 Adgang til %1 blev nægtet: standardniveauet i politikkerne for softwarebegrænsning tillader den ikke.
+0xC0000362 Adgang til %1 blev nægtet af softwarebegrænsningsreglen %2 for stien %3.
+0xC0000363 Adgang til %1 blev nægtet af politikkerne for softwarebegrænsning på grund af udgiveren.
+0xC0000364 Adgang til %1 blev nægtet af softwarebegrænsningsreglen %2.
+
+[0x0414 Norwegian]
+0xC0000361 Tilgang til %1 ble nektet: standardnivået i policyene for programvarebegrensning tillater den ikke.
+0xC0000362 Tilgang til %1 ble nektet av programvarebegrensningsregelen %2 for banen %3.
+0xC0000363 Tilgang til %1 ble nektet av policyene for programvarebegrensning på grunn av utgiveren.
+0xC0000364 Tilgang til %1 ble nektet av programvarebegrensningsregelen %2.
+
+[0x040B Finnish]
+0xC0000361 Kohteen %1 käyttö estettiin: ohjelmistorajoituskäytäntöjen oletustaso ei salli sitä.
+0xC0000362 Ohjelmistorajoitussääntö %2, joka koskee polkua %3, esti kohteen %1 käytön.
+0xC0000363 Ohjelmistorajoituskäytännöt estivät kohteen %1 käytön sen julkaisijan vuoksi.
+0xC0000364 Ohjelmistorajoitussääntö %2 esti kohteen %1 käytön.
+
+[0x0405 Czech]
+0xC0000361 Přístup k %1 byl odepřen: výchozí úroveň zásad omezení softwaru jej nepovoluje.
+0xC0000362 Přístup k %1 byl odepřen pravidlem omezení softwaru %2 pro cestu %3.
+0xC0000363 Přístup k %1 byl odepřen zásadami omezení softwaru kvůli jeho vydavateli.
+0xC0000364 Přístup k %1 byl odepřen pravidlem omezení softwaru %2.
+
+[0x040E Hungarian]
+0xC0000361 A hozzáférés megtagadva ehhez: %1. A szoftverkorlátozó házirend alapértelmezett szintje nem engedélyezi.
+0xC0000362 A hozzáférést ehhez: %1, a(z) %2 szoftverkorlátozó szabály tagadta meg a következő elérési útra: %3.
+0xC0000363 A hozzáférést ehhez: %1, a szoftverkorlátozó házirend a gyártó miatt tagadta meg.
+0xC0000364 A hozzáférést ehhez: %1, a(z) %2 szoftverkorlátozó szabály tagadta meg.
+
+[0x0415 Polish]
+0xC0000361 Odmówiono dostępu do %1: domyślny poziom zasad ograniczeń oprogramowania na to nie zezwala.
+0xC0000362 Dostępu do %1 odmówiła reguła ograniczeń oprogramowania %2 dla ścieżki %3.
+0xC0000363 Zasady ograniczeń oprogramowania odmówiły dostępu do %1 z powodu wydawcy.
+0xC0000364 Dostępu do %1 odmówiła reguła ograniczeń oprogramowania %2.
+
+[0x0419 Russian]
+0xC0000361 Отказано в доступе к %1: его не разрешает уровень безопасности по умолчанию политики ограниченного использования программ.
+0xC0000362 В доступе к %1 отказано правилом ограниченного использования программ %2 для пути %3.
+0xC0000363 В доступе к %1 отказано политикой ограниченного использования программ из-за издателя.
+0xC0000364 В доступе к %1 отказано правилом ограниченного использования программ %2.
+
+[0x0408 Greek]
+0xC0000361 Δεν επιτράπηκε η πρόσβαση στο %1: δεν την επιτρέπει το προεπιλεγμένο επίπεδο των πολιτικών περιορισμού λογισμικού.
+0xC0000362 Η πρόσβαση στο %1 δεν επιτράπηκε από τον κανόνα περιορισμού λογισμικού %2 για τη διαδρομή %3.
+0xC0000363 Η πρόσβαση στο %1 δεν επιτράπηκε από τις πολιτικές περιορισμού λογισμικού εξαιτίας του εκδότη του.
+0xC0000364 Η πρόσβαση στο %1 δεν επιτράπηκε από τον κανόνα περιορισμού λογισμικού %2.
+
+[0x041F Turkish]
+0xC0000361 %1 öğesine erişim reddedildi: yazılım kısıtlama ilkelerinin varsayılan düzeyi buna izin vermiyor.
+0xC0000362 %1 öğesine erişim, %3 yolu için olan %2 yazılım kısıtlama kuralı tarafından reddedildi.
+0xC0000363 %1 öğesine erişim, yayımcısı nedeniyle yazılım kısıtlama ilkeleri tarafından reddedildi.
+0xC0000364 %1 öğesine erişim, %2 yazılım kısıtlama kuralı tarafından reddedildi.
+
+[0x0411 Japanese]
+0xC0000361 %1 へのアクセスは拒否されました。ソフトウェアの制限のポリシーの既定のレベルで許可されていません。
+0xC0000362 %1 へのアクセスは、パス %3 に対するソフトウェアの制限の規則 %2 によって拒否されました。
+0xC0000363 %1 へのアクセスは、発行元のため、ソフトウェアの制限のポリシーによって拒否されました。
+0xC0000364 %1 へのアクセスは、ソフトウェアの制限の規則 %2 によって拒否されました。
+
+[0x0412 Korean]
+0xC0000361 %1에 대한 액세스가 거부되었습니다. 소프트웨어 제한 정책의 기본 수준에서 허용되지 않습니다.
+0xC0000362 경로 %3에 대한 소프트웨어 제한 규칙 %2에 의해 %1에 대한 액세스가 거부되었습니다.
+0xC0000363 게시자 때문에 소프트웨어 제한 정책에 의해 %1에 대한 액세스가 거부되었습니다.
+0xC0000364 소프트웨어 제한 규칙 %2에 의해 %1에 대한 액세스가 거부되었습니다.
+
+[0x0804 Chinese (Simplified)]
+0xC0000361 对 %1 的访问被拒绝: 软件限制策略的默认级别不允许该访问。
+0xC0000362 针对路径 %3 的软件限制规则 %2 拒绝了对 %1 的访问。
+0xC0000363 由于其发行者，软件限制策略拒绝了对 %1 的访问。
+0xC0000364 软件限制规则 %2 拒绝了对 %1 的访问。
+
+[0x0404 Chinese (Traditional)]
+0xC0000361 存取 %1 被拒: 軟體限制原則的預設等級不允許此存取。
+0xC0000362 路徑 %3 的軟體限制規則 %2 拒絕了對 %1 的存取。
+0xC0000363 因為其發行者，軟體限制原則拒絕了對 %1 的存取。
+0xC0000364 軟體限制規則 %2 拒絕了對 %1 的存取。
+
+[0x0401 Arabic]
+0xC0000361 تم رفض الوصول إلى %1: لا يسمح به المستوى الافتراضي لنهج تقييد البرامج.
+0xC0000362 تم رفض الوصول إلى %1 بواسطة قاعدة تقييد البرامج %2 للمسار %3.
+0xC0000363 تم رفض الوصول إلى %1 بواسطة نهج تقييد البرامج بسبب الناشر.
+0xC0000364 تم رفض الوصول إلى %1 بواسطة قاعدة تقييد البرامج %2.
+
+[0x040D Hebrew]
+0xC0000361 הגישה אל %1 נדחתה: רמת ברירת המחדל של מדיניות הגבלת התוכנה אינה מתירה אותה.
+0xC0000362 הגישה אל %1 נדחתה על-ידי כלל הגבלת התוכנה %2 עבור הנתיב %3.
+0xC0000363 הגישה אל %1 נדחתה על-ידי מדיניות הגבלת התוכנה בגלל המפרסם.
+0xC0000364 הגישה אל %1 נדחתה על-ידי כלל הגבלת התוכנה %2.

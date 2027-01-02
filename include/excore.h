@@ -381,6 +381,19 @@ EXCORE_API BOOL WINAPI ExCoreRedirectImport(HMODULE module, LPCSTR importedDllNa
                                             PVOID *original);
 
 /*
+ * ExCoreAskService
+ *   Asks a part of the ExSvcHost service, which has the named pipe `pipeName`:
+ *   one request, one answer of exactly `answerBytes` (core/exaskservice.c). 0 when
+ *   the answer has come; ERROR_SERVICE_NOT_ACTIVE when nobody serves the pipe;
+ *   otherwise what went wrong on the way. What the service thinks of the request
+ *   is in the answer. `waitMilliseconds` is for a pipe that others keep busy; the
+ *   service takes its time for the answer. The service sees the calling thread's
+ *   identity, an impersonated one, too.
+ */
+EXCORE_API DWORD WINAPI ExCoreAskService(LPCWSTR pipeName, const void *request, DWORD requestBytes, void *answer,
+                                         DWORD answerBytes, DWORD waitMilliseconds);
+
+/*
  * ExCoreGetProcessImagePath
  *   The running executable's full Win32 path, as CreateProcess recorded it in
  *   PEB->ProcessParameters->ImagePathName. Returns a pointer into the process

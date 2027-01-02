@@ -252,6 +252,19 @@ static void CopyCounted(WCHAR *target, size_t capacity, const WCHAR *source, siz
     target[i] = 0;
 }
 
+/* The cache of the programs that need no compatibility layer (exkernel_appcompatcache.c): what it
+   is told of a program that starts. */
+static int   g_notedPrograms;
+static WCHAR g_notedProgram[1024];
+void ExKernelNoteStartedProgram(PCWSTR programPath, PVOID environment)
+{
+    size_t characters = 0;
+    (void)environment;
+    while (programPath[characters] != 0) characters++;
+    CopyCounted(g_notedProgram, 1024, programPath, characters);
+    g_notedPrograms++;
+}
+
 static NTSTATUS WINAPI GenuineLdrLoadDll(PWSTR dllPath, PULONG dllCharacteristics,
                                          EXSXS_UNICODE_STRING *dllName, PVOID *dllHandle)
 {
@@ -668,12 +681,14 @@ static void CommandCreateProcess(char **f)
     EXSXS_UNICODE_STRING imageString, pathString;
     PVOID parameters = NULL;
     NTSTATUS status;
-    int callsBefore = g_genuineCreateCalls;
+    int callsBefore = g_genuineCreateCalls, notedBefore = g_notedPrograms;
     InitString(&imageString, image);
     InitString(&pathString, dllPath);
     status = create(&parameters, &imageString, &pathString, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
     printf("OK status=%lx calls=%d dllpath=", (unsigned long)status, g_genuineCreateCalls - callsBefore);
-    PrintWide(g_seenChildPath); putchar('\n');
+    PrintWide(g_seenChildPath);
+    printf(" noted=%d:", g_notedPrograms - notedBefore);
+    PrintWide(g_notedProgram); putchar('\n');
     free(image); free(dllPath);
 }
 

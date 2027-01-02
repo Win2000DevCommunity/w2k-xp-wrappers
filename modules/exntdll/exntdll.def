@@ -179,6 +179,17 @@ EXPORTS
     LdrEnumerateLoadedModules=ExNtdllLdrEnumerateLoadedModules
     ; --- one more user of a DLL, or the DLL for good (exntdll_addrefdll.c) ---
     LdrAddRefDll=ExNtdllLdrAddRefDll
+    ; --- is this thread inside a DLL's initialisation? (exntdll_loadercallout.c) ---
+    RtlIsThreadWithinLoaderCallout=ExNtdllRtlIsThreadWithinLoaderCallout
+    ; --- \SystemRoot\bootstat.dat: how the last start and the last session
+    ;     went (exntdll_bootstatus.c) ---
+    RtlLockBootStatusData=ExNtdllRtlLockBootStatusData
+    RtlUnlockBootStatusData=ExNtdllRtlUnlockBootStatusData
+    RtlGetSetBootStatusData=ExNtdllRtlGetSetBootStatusData
+    RtlCreateBootStatusDataFile=ExNtdllRtlCreateBootStatusDataFile
+    ; --- a hive that is unloaded when its last key is closed (exntdll_unloadkey.c) ---
+    NtUnloadKeyEx=ExNtdllNtUnloadKeyEx
+    ZwUnloadKeyEx=ExNtdllNtUnloadKeyEx
     RtlNtPathNameToDosPathName=ExNtdllRtlNtPathNameToDosPathName
     ; --- Windows Vista's slim reader/writer locks, condition variables and
     ;     one-time initialization (exntdll_vistasync.c): Vista SP2's own

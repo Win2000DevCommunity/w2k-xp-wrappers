@@ -83,6 +83,7 @@
 ===========================================================================*/
 #include "exsxs_private.h"
 #include "exkernel_loader.h"
+#include "exkernel_appcompatcache.h"
 #include "exknowndlls.h"
 
 __declspec(dllimport) DWORD WINAPI TlsAlloc(void);
@@ -851,6 +852,16 @@ static WCHAR *ExSxsPrepareChildSearchPath(const EXSXS_UNICODE_STRING *imagePathN
     return childPath;
 }
 
+/* The new program goes into the cache of the programs that need no compatibility layer
+   (exkernel_appcompatcache.c), as Windows XP's CreateProcess sees to. */
+static void ExSxsNoteStartedProgram(const EXSXS_UNICODE_STRING *imagePathName, PVOID environment)
+{
+    WCHAR *imagePath = ExSxsWcsDupN(imagePathName->Buffer, imagePathName->Length / sizeof(WCHAR));
+    if (imagePath == NULL) return;
+    ExKernelNoteStartedProgram(imagePath, environment);
+    ExSxsFree(imagePath);
+}
+
 static NTSTATUS WINAPI ExSxsRtlCreateProcessParameters(
     PVOID *processParameters, EXSXS_UNICODE_STRING *imagePathName, EXSXS_UNICODE_STRING *dllPath,
     EXSXS_UNICODE_STRING *currentDirectory, EXSXS_UNICODE_STRING *commandLine, PVOID environment,
@@ -874,6 +885,7 @@ static NTSTATUS WINAPI ExSxsRtlCreateProcessParameters(
         if (TlsGetValue(g_reentrancySlot) == NULL) {
             TlsSetValue(g_reentrancySlot, (PVOID)1);
             childSearchPath = ExSxsPrepareChildSearchPath(imagePathName, dllPath, newProcess);
+            ExSxsNoteStartedProgram(imagePathName, environment);
             TlsSetValue(g_reentrancySlot, NULL);
         }
         SetLastError(savedError);

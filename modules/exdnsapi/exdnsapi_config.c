@@ -36,7 +36,7 @@
   user sets later. Reading is Windows XP's code: the new name first (a program or
   a policy made for Windows XP may have written it), then the older one.
 ===========================================================================*/
-#include "excore.h"
+#include "exdnsapi_private.h"
 
 typedef HANDLE HKEY;
 __declspec(dllimport) LONG    WINAPI RegOpenKeyExW(HKEY key, LPCWSTR subKey, DWORD options, DWORD access, HKEY *opened);
@@ -183,12 +183,22 @@ static LONG ReadOlderForm(const DNS_PROPERTY *property, LPCWSTR adapter, DWORD *
     return error;
 }
 
-DWORD WINAPI ExDnsQueryConfigDword(DWORD configId, LPCWSTR adapter)
+LONG ExDnsReadNumber(DWORD configId, LPCWSTR adapter, DWORD *number)
 {
     const DNS_PROPERTY *property = FindProperty(configId, adapter);
-    DWORD number = 0;
-    if (property == NULL) return 0;
-    if (ReadPresentForm(property, adapter, &number) != 0 && ReadOlderForm(property, adapter, &number) != 0) number = property->Default;
+    LONG error;
+    *number = 0;
+    if (property == NULL) return ERROR_INVALID_PARAMETER_;
+    error = ReadPresentForm(property, adapter, number);
+    if (error == 0 || ReadOlderForm(property, adapter, number) == 0) return 0;
+    *number = property->Default;
+    return error;
+}
+
+DWORD WINAPI ExDnsQueryConfigDword(DWORD configId, LPCWSTR adapter)
+{
+    DWORD number;
+    ExDnsReadNumber(configId, adapter, &number);
     return number;
 }
 

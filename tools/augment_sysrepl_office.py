@@ -576,7 +576,18 @@ XP_KERNEL32_EXKERNEL = (
     "GetSystemRegistryQuota", "GetFirmwareEnvironmentVariableW", "GetFirmwareEnvironmentVariableA",
     "SetFirmwareEnvironmentVariableW", "SetFirmwareEnvironmentVariableA", "GetNumaProcessorNode",
     "GetNumaNodeProcessorMask", "GetNumaAvailableMemoryNode", "GetNumaProcessorMap", "GetNumaAvailableMemory",
-    "NumaVirtualQueryNode", "SetUserGeoID", "EnumSystemGeoID")
+    "NumaVirtualQueryNode", "SetUserGeoID", "EnumSystemGeoID",
+    # The 8.3 name of a file (exkernel_shortname.c and ExNtos.sys): ntbackup,
+    # fsutil and System Restore import it.
+    "SetFileShortNameW", "SetFileShortNameA",
+    # The cache of the programs that need no compatibility layer
+    # (exkernel_appcompatcache.c): imm32 and apphelp import the first.
+    "BaseCheckAppcompatCache", "BaseUpdateAppcompatCache", "BaseFlushAppcompatCache", "BaseDumpAppcompatCache",
+    "BaseInitAppcompatCache", "BaseCleanupAppcompatCache", "BaseInitAppcompatCacheSupport",
+    "BaseCleanupAppcompatCacheSupport",
+    # Windows Server 2003's and Windows Vista's (exkernel_environment.c).
+    "SetEnvironmentStringsW", "SetEnvironmentStringsA",
+    "NeedCurrentDirectoryForExePathW", "NeedCurrentDirectoryForExePathA")
 
 # What Windows XP's kernel32 forwards to ntdll itself, forwarded the same way:
 # the pointer encoding with the machine's cookie and RestoreLastError (ExNtdll,
@@ -682,7 +693,31 @@ FORWARDERS = {
         # Windows XP's LSA name lookup that answers whole SIDs
         # (exadvapi_lookupnames.c): .NET programs turn account names into SIDs
         # with it when they see Windows XP, as in an installation for it.
-        "LsaLookupNames2")],
+        "LsaLookupNames2",
+        # Windows XP's software restriction policies for a file, under both of
+        # XP's names, and the event for one that was refused
+        # (exadvapi_saferidentify.c, exadvapi_saferevent.c): cmd.exe, shell32
+        # and Windows Installer ask them.
+        "SaferIdentifyLevel", "IdentifyCodeAuthzLevelW", "SaferRecordEventLogEntry", "SaferiRecordEventLogEntry",
+        # How long credentials can stay (exadvapi_cred.c): keymgr, credui and
+        # the Remote Desktop client; userenv tells of a loaded profile.
+        "CredGetSessionTypes", "CredProfileLoaded",
+        # Windows XP's idle tasks (exadvapi_idletask.c): System Restore, the
+        # prefetcher, and "rundll32 advapi32.dll,ProcessIdleTasks".
+        "RegisterIdleTask", "UnregisterIdleTask", "ProcessIdleTasks")],
+    # What a stored credential's target may be called (exadvapi_credname.c):
+    # the control panel's "Stored User Names and Passwords" (keymgr.dll) asks
+    # netapi32 for it, as its first ordinal by name.
+    "NETAPI32.DLL": [("CredpValidateTargetName", "ExAdvapi.CredpValidateTargetName")],
+    # winsta: Windows XP's windows that are told of a logon or a locked
+    # workstation (exuser_session.c, the list behind wtsapi32's
+    # WTSRegisterSessionNotification), and its two questions about the Help
+    # Assistant of Remote Assistance (exadvapi_helpassistant.c). winsta.dll
+    # joins the set.
+    "WINSTA.DLL": [("WinStationRegisterConsoleNotification", "ExUser.WinStationRegisterConsoleNotification"),
+                   ("WinStationUnRegisterConsoleNotification", "ExUser.WinStationUnRegisterConsoleNotification"),
+                   ("WinStationIsHelpAssistantSession", "ExAdvapi.WinStationIsHelpAssistantSession"),
+                   ("RemoteAssistancePrepareSystemRestore", "ExAdvapi.RemoteAssistancePrepareSystemRestore")],
     "OLE32.DLL": [(name, "ExOle." + name) for name in (
         "CoRegisterInitializeSpy", "CoRevokeInitializeSpy", "CoGetProcessIdentifier")],
     # shlwapi: only functions the machine's shlwapi lacks. Those it has at
@@ -784,7 +819,11 @@ FORWARDERS = {
     # dnsapi: the numbers of the DNS client's configuration (exdnsapi_config.c),
     # which Windows XP's WMI provider cimwin32.dll imports statically.
     # (DnsFree is an earlier build's, see augment_system_dlls.sh.)
-    "DNSAPI.DLL": [(name, "ExDnsapi." + name) for name in ("DnsQueryConfigDword", "DnsSetConfigDword")],
+    # DnsQueryConfigAllocEx and DnsFreeConfigStructure (exdnsapi_configinfo.c):
+    # the computer's names, DNS servers and search list for Windows XP's
+    # ipconfig, nslookup and Winsock providers.
+    "DNSAPI.DLL": [(name, "ExDnsapi." + name) for name in (
+        "DnsQueryConfigDword", "DnsSetConfigDword", "DnsQueryConfigAllocEx", "DnsFreeConfigStructure")],
     # psapi: Windows XP's GetPerformanceInfo, which Chromium Embedded looks up
     # for its memory statistics, and GetProcessImageFileNameA beside the W
     # form the augmented psapi already forwards (Mypal imports the W form;
@@ -836,7 +875,10 @@ FORWARDERS = {
     # is another function's in Windows 2000's shell32.
     "SHELL32.DLL": [(name, "ExShell." + name) for name in (
         "SHGetFolderPathAndSubDirW", "SHGetFolderPathAndSubDirA", "SHCreateShellItem",
-        "SHTestTokenMembership", "SHSetLocalizedName")] + [
+        "SHTestTokenMembership", "SHSetLocalizedName",
+        # Programs that do not want AutoPlay while they run -- CD writers, setup
+        # programs -- register an object for this moniker (exshell_autoplay.c).
+        "SHCreateQueryCancelAutoPlayMoniker")] + [
         ("SHCreateFileExtractIconW", "ExShell.SHCreateFileExtractIconW", 743),    # XP's ordinal
         # The portable devices of Windows Media Player 10 and 11 in Explorer
         # (audiodev.dll, wpdshext.dll) import these by Windows XP's ordinals; XP
@@ -973,7 +1015,22 @@ FORWARDERS = {
             # Windows XP's reference to a DLL that is there (exntdll_addrefdll.c):
             # what GetModuleHandleEx takes, for system components that ask
             # ntdll for it.
-            "LdrAddRefDll")],
+            "LdrAddRefDll",
+            # Windows XP's boot status file, kept by ExWrapper's service
+            # (exntdll_bootstatus.c, exsvchost_bootstatus.c): System Properties,
+            # services.exe and smss.exe of Windows XP import them.
+            "RtlCreateBootStatusDataFile", "RtlLockBootStatusData", "RtlUnlockBootStatusData",
+            "RtlGetSetBootStatusData",
+            # Windows XP's unloading of a registry hive that is still in use
+            # (exntdll_unloadkey.c, ExNtos.sys): userenv.dll unloads the users'
+            # profiles with it.
+            "NtUnloadKeyEx", "ZwUnloadKeyEx",
+            # Three ExNtdll had and ntdll did not export, each brought to Windows
+            # XP's rules first (exntdll.c, exntdll_statuserror.c), and the question
+            # whether the thread runs a DLL's entry point
+            # (exntdll_loadercallout.c): imm32, apphelp and advapi32.
+            "RtlDllShutdownInProgress", "RtlDuplicateUnicodeString", "RtlNtStatusToDosErrorNoTeb",
+            "RtlIsThreadWithinLoaderCallout")],
     # Media Player Classic - Home Cinema 1.7.13's crash reporter (CrashRpt.dll)
     # imports DisableProcessWindowsGhosting: Windows XP's opt-out of window
     # ghosting, which Windows 2000's window manager does not do (ExUser).
@@ -1663,6 +1720,13 @@ WTSAPI32_FIRST_ALIAS = 1100
 WTSAPI32_REDIRECTS = ("WTSEnumerateSessionsW", "WTSEnumerateSessionsA",
                       "WTSQuerySessionInformationW", "WTSQuerySessionInformationA")
 
+# dnsapi's DnsQueryConfig, answered by ExDnsapi (exdnsapi_configinfo.c):
+# Windows XP's, which knows the computer's names as well, and gives a UTF-16
+# name whole. ExDnsapi does not need the original, which nothing in Windows
+# 2000 calls; it stays reachable at ordinal DNSAPI_FIRST_ALIAS.
+DNSAPI_FIRST_ALIAS = 1100
+DNSAPI_REDIRECTS = ("DnsQueryConfig",)
+
 # setupapi's pSetupSetGlobalFlags, repointed at ExSetup: Windows XP's sets the
 # flags through pSetupModifyGlobalFlags, which keeps the bits its process pins
 # -- from the start PSPGF_MINIMAL_EMBEDDED | PSPGF_NO_SCE_EMBEDDED (setupapi
@@ -1741,6 +1805,8 @@ REDIRECTS = {"ADVAPI32.DLL": [(name, "ExAdvapi." + name, CRYPTOAPI_FIRST_ALIAS +
                               for index, name in enumerate(WINSRV_REDIRECTS)],
              "WTSAPI32.DLL": [(name, "ExAdvapi." + name, WTSAPI32_FIRST_ALIAS + index)
                               for index, name in enumerate(WTSAPI32_REDIRECTS)],
+             "DNSAPI.DLL":   [(name, "ExDnsapi." + name, DNSAPI_FIRST_ALIAS + index)
+                              for index, name in enumerate(DNSAPI_REDIRECTS)],
              "SETUPAPI.DLL": [(name, "ExSetup." + name, SETUPAPI_FIRST_ALIAS + index)
                               for index, name in enumerate(SETUPAPI_REDIRECTS)],
              "WINTRUST.DLL": [(name, "ExTrust." + name, WINTRUST_FIRST_ALIAS + index)

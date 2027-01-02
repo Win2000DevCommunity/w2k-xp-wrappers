@@ -61,7 +61,6 @@ typedef USHORT *PUSHORT;
 /* ntdll routines resolved on demand through ExCore (they ARE present on
    Windows 2000; only the newer wrappers around them are missing). */
 typedef WCHAR (WINAPI *PFN_RtlUpcaseUnicodeChar)(WCHAR SourceCharacter);
-typedef ULONG (WINAPI *PFN_RtlNtStatusToDosError)(NTSTATUS Status);
 
 /* Flags for RtlFindCharInUnicodeString. */
 #define RTL_FIND_CHAR_COMPLEMENT_SET   0x00000001
@@ -74,6 +73,9 @@ typedef ULONG (WINAPI *PFN_RtlNtStatusToDosError)(NTSTATUS Status);
    an empty source (and requires bit0). (An earlier copy had these two swapped.) */
 #define RTL_DUPLICATE_NULL_TERMINATE   0x00000001
 #define RTL_DUPLICATE_ALLOCATE_NULL    0x00000002
+
+/* The longest counted string: its length is an even USHORT. */
+#define LONGEST_STRING_BYTES           0xFFFE
 
 
 /*===========================================================================
@@ -160,7 +162,7 @@ NTSTATUS WINAPI ExNtdllRtlValidateUnicodeString(ULONG Flags, PCUNICODE_STRING St
     if ((String->Length % sizeof(WCHAR)) != 0 ||
         (String->MaximumLength % sizeof(WCHAR)) != 0 ||
         String->Length > String->MaximumLength ||
-        (String->Length != 0 && String->Buffer == NULL))
+        ((String->Length != 0 || String->MaximumLength != 0) && String->Buffer == NULL))
         return STATUS_INVALID_PARAMETER;
     return STATUS_SUCCESS;
 }
@@ -214,31 +216,38 @@ NTSTATUS WINAPI ExNtdllRtlFindCharInUnicodeString(ULONG Flags, PCUNICODE_STRING 
     return STATUS_NOT_FOUND;
 }
 
-/* RtlDuplicateUnicodeString: deep-copy Source into Dest, allocating the copy
-   from the process heap (freed later by RtlFreeUnicodeString, which uses the
-   same heap). */
+/* RtlDuplicateUnicodeString: a copy of a string in the process heap (freed
+   later by RtlFreeUnicodeString, which uses the same heap). As Windows XP's:
+   no source is an empty one; an empty copy has no buffer, unless
+   ALLOCATE_NULL asks for the NUL alone, which needs NULL_TERMINATE, too; a
+   string that leaves no room for its NUL is STATUS_NAME_TOO_LONG. */
 NTSTATUS WINAPI ExNtdllRtlDuplicateUnicodeString(ULONG Flags, PCUNICODE_STRING Source,
                                                  PUNICODE_STRING Dest)
 {
     BOOLEAN nullTerminate = (Flags & RTL_DUPLICATE_NULL_TERMINATE) ? 1 : 0;
+    BOOLEAN allocateNull = (Flags & RTL_DUPLICATE_ALLOCATE_NULL) ? 1 : 0;
     USHORT  bytes, capacity;
+    PWSTR   copy = NULL;
+    NTSTATUS status;
 
-    if (Dest == NULL || Source == NULL ||
-        (Flags & ~(RTL_DUPLICATE_ALLOCATE_NULL | RTL_DUPLICATE_NULL_TERMINATE)) != 0)
+    if ((Flags & ~(RTL_DUPLICATE_ALLOCATE_NULL | RTL_DUPLICATE_NULL_TERMINATE)) != 0 || Dest == NULL ||
+        (allocateNull && !nullTerminate))
         return STATUS_INVALID_PARAMETER;
+    status = ExNtdllRtlValidateUnicodeString(0, Source);
+    if (status < 0) return status;
 
-    bytes = Source->Length;
-    if (bytes == 0 && !(Flags & RTL_DUPLICATE_ALLOCATE_NULL) && !nullTerminate) {
-        Dest->Length = 0; Dest->MaximumLength = 0; Dest->Buffer = NULL;
-        return STATUS_SUCCESS;
-    }
-
+    bytes = Source != NULL ? Source->Length : 0;
+    if (nullTerminate && bytes == LONGEST_STRING_BYTES) return STATUS_NAME_TOO_LONG;
     capacity = (USHORT)(bytes + (nullTerminate ? sizeof(WCHAR) : 0));
-    Dest->Buffer = (PWSTR)HeapAlloc(GetProcessHeap(), 0, capacity ? capacity : sizeof(WCHAR));
-    if (Dest->Buffer == NULL) return STATUS_NO_MEMORY;
-
-    { USHORT k; for (k = 0; k < bytes; k++) ((BYTE *)Dest->Buffer)[k] = ((const BYTE *)Source->Buffer)[k]; }
-    if (nullTerminate) Dest->Buffer[bytes / sizeof(WCHAR)] = 0;
+    if (bytes == 0 && !allocateNull) capacity = 0;
+    if (capacity != 0) {
+        USHORT index;
+        copy = (PWSTR)HeapAlloc(GetProcessHeap(), 0, capacity);
+        if (copy == NULL) return STATUS_NO_MEMORY;
+        for (index = 0; index < bytes; index++) ((BYTE *)copy)[index] = ((const BYTE *)Source->Buffer)[index];
+        if (nullTerminate) copy[bytes / sizeof(WCHAR)] = 0;
+    }
+    Dest->Buffer        = copy;
     Dest->Length        = bytes;
     Dest->MaximumLength = capacity;
     return STATUS_SUCCESS;
@@ -267,15 +276,6 @@ NTSTATUS WINAPI ExNtdllRtlGetLengthWithoutTrailingPathSeperators(ULONG Flags,
 /*===========================================================================
   Status / error / environment helpers.
 ===========================================================================*/
-
-/* RtlNtStatusToDosErrorNoTeb: map an NTSTATUS to a Win32 error without
-   recording it anywhere (delegates to the W2K-native mapper). */
-ULONG WINAPI ExNtdllRtlNtStatusToDosErrorNoTeb(NTSTATUS Status)
-{
-    PFN_RtlNtStatusToDosError map =
-        (PFN_RtlNtStatusToDosError)ExCoreGetNtRoutine("RtlNtStatusToDosError");
-    return map ? map(Status) : 317u;   /* 317 = ERROR_MR_MID_NOT_FOUND */
-}
 
 /* The counted-string Rtl last-error accessors are thin, documented aliases of
    the Win32 GetLastError/SetLastError (which read and write the same TEB
@@ -1190,6 +1190,10 @@ ULONG WINAPI ExNtdllRtlRemoveVectoredExceptionHandler(PVOID Handle)
 /* Implemented in exntdll_keyedevent.c (same module, linked together). */
 extern void ExNtdllKeyedEventThreadDetach(void);
 
+/* Implemented in exntdll_loadercallout.c: what the loader's own frame looks
+ * like while it calls this entry point. */
+extern void ExNtdllLearnLoaderRegistration(void);
+
 /* Implemented in exntdll_rtlmisc.c: the process-shutdown flag that backs
  * RtlDllShutdownInProgress. ExKernel's loader layer sets it first, when
  * kernel32 calls LdrShutdownProcess (ExNtdllNoteLoaderShutdown); our own
@@ -1200,6 +1204,8 @@ extern volatile LONG g_exNtdllShutdownInProgress;
 BOOL WINAPI DllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved)
 {
     if (reason == DLL_PROCESS_ATTACH) {
+        /* For RtlIsThreadWithinLoaderCallout. */
+        ExNtdllLearnLoaderRegistration();
         /* Process-wide state lives here (vectored exception handlers,
            activation contexts, keyed events): mapped until the process ends
            (core/excore.c, ExCorePinModuleForProcessLifetime). */

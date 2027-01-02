@@ -13,49 +13,44 @@
  *     CredReadW  / CredReadA          retrieve one credential by target+type
  *     CredEnumerateW / CredEnumerateA list credentials matching a filter
  *     CredDeleteW / CredDeleteA       remove a credential
+ *     CredRenameW / CredRenameA       give one another target
  *     CredFree                        release any Cred*-returned buffer
+ *     CredGetSessionTypes             how long each type of them can stay
+ *     CredProfileLoaded               the user's profile is there now
  *
  * The signatures, the single-allocation return model and the error codes were
- * reverse-engineered from XP's advapi32.dll with Ghidra (REA): CredReadW etc.
- * are BOOL functions that SetLastError and return a single buffer the caller
- * frees with CredFree, which is literally LocalFree; CredpConvertCredential
- * returns ERROR_INVALID_PARAMETER (0x57) for a NULL credential and
- * ERROR_NOT_ENOUGH_MEMORY (8) on allocation failure; and the credential blob is
- * encrypted at rest (XP uses SystemFunction040 / RtlEncryptMemory over an
- * lsass-side store reached by RPC).
+ * reverse-engineered from XP's advapi32.dll and lsasrv.dll with Ghidra (REA):
+ * CredReadW etc. are BOOL functions that SetLastError and return a single buffer
+ * the caller frees with CredFree, which is literally LocalFree. What may be
+ * written is lsass's rule (CredpValidateCredential, CrediWrite), and the error for
+ * what may not is made of its status as CredpNtStatusToWinStatus makes it:
+ *   - flags a function does not know: ERROR_INVALID_FLAGS;
+ *   - a user's name that a credential for a domain cannot have:
+ *     ERROR_BAD_USERNAME;
+ *   - a target's name, a text or a number of attributes that is too long, a
+ *     persistence there is not: ERROR_INVALID_PARAMETER;
+ *   - no profile for what is to stay, or the policy against credentials for
+ *     domains: ERROR_NO_SUCH_LOGON_SESSION.
  *
- * HOW IT IS IMPLEMENTED (genuinely, no stubs)
- * -------------------------------------------
- * XP's real transport is RPC to lsass, which owns the vault. That transport is
- * not the contract an application depends on -- the contract is "a credential I
- * write can be read, enumerated and deleted, and its secret is not stored in
- * clear text." This module honours that contract entirely on primitives
- * Windows 2000 already ships:
+ * HOW IT IS IMPLEMENTED
+ * ---------------------
+ * XP's transport is RPC to lsass, which owns the vault. Here each process reads
+ * and writes the vault itself: exadvapi_credstore.c has where it is, how it is
+ * sealed, and which part of it ends with the logon session;
+ * exadvapi_credname.c has the rules for the names. What is stored is this
+ * module's own flat form of a credential; it is not the format of XP's vault
+ * files, which no application reads.
  *
- *   * Storage: a per-user registry subtree under
- *       HKCU\Software\ExWrapper\CredentialStore\<type>\<target>
- *     one REG_BINARY value per credential (value name = the target name, which
- *     makes lookup and the case-insensitive matching the vault uses fall out of
- *     the registry's own case-insensitive value-name semantics). A credential
- *     is keyed by (TargetName, Type), exactly as the real vault keys it, so the
- *     type lives in the subkey path.
- *   * Encryption at rest: the serialized credential is sealed with Windows
- *     2000's own DPAPI (crypt32!CryptProtectData, resolved on demand so the
- *     module carries no static crypt32 dependency) under the current user, and
- *     unsealed with CryptUnprotectData on read. DPAPI shipped in Windows 2000,
- *     so the secret is genuinely protected, as on XP -- not stored in clear.
- *
- * SCOPE (stated honestly): this is the core read/write/enumerate/delete/free
- * cluster that applications actually use. The marshalling helpers
- * (CredMarshal/Unmarshal/Cred*DomainCredentials/CredGetTargetInfo/CredRename)
- * are a separate follow-on and are tracked in DEFERRED_LOWLEVEL.md, not stubbed
- * here. The at-rest format is this module's own (DPAPI-sealed); it is not the
- * byte-compatible XP vault format, because no application reads another
- * machine's raw vault -- the API round-trip is the contract, and that is what
- * the comparative test validates identically on W2K (shim) and XP (native).
+ * WHERE IT DIFFERS FROM WINDOWS XP
+ * --------------------------------
+ *   - XP takes secrets of up to 512 bytes, newer Windows of 2560, and only four
+ *     types. Programs written for newer Windows use both: what Windows XP does
+ *     not know is kept as it comes.
+ *   - CredEnumerate knows Windows Vista's CRED_ENUMERATE_ALL_CREDENTIALS.
  *==========================================================================*/
 
-#include "excore.h"
+#include "exadvapi_credname.h"
+#include "exadvapi_credstore.h"
 
 /*----------------------------------------------------------------------------
  * Block copy/clear are defined once in exadvapi.c (same DLL); declare, don't
@@ -65,30 +60,26 @@ void *memcpy(void *dst, const void *src, unsigned int n);
 void *memset(void *dst, int value, unsigned int n);
 
 /*----------------------------------------------------------------------------
- * Win32 error codes, registry constants and DPAPI flags used below (the
- * freestanding excore.h does not declare them).
+ * Win32 error codes and limits used below (the freestanding excore.h does not
+ * declare them).
  *--------------------------------------------------------------------------*/
-#define ERROR_SUCCESS_              0L
-#define ERROR_FILE_NOT_FOUND_       2L
 #define ERROR_NOT_ENOUGH_MEMORY_    8L
 #define ERROR_INVALID_PARAMETER_    87L
+#define ERROR_ALREADY_EXISTS_       183L
 #define ERROR_INVALID_FLAGS_        1004L
 #define ERROR_NOT_FOUND_            1168L     /* the Cred "no such credential" code */
-#define ERROR_NO_MORE_ITEMS_        259L
-#define ERROR_MORE_DATA_            234L
-#define ERROR_NOT_SUPPORTED_        50L
+#define ERROR_BAD_USERNAME_         2202L
 
-#define HKEY_CURRENT_USER_          ((HANDLE)(ULONG_PTR)0x80000001u)
-#define KEY_ALL_ACCESS_             0x000F003Fu
-#define REG_BINARY_                 3u
-#define CRYPTPROTECT_UI_FORBIDDEN_  0x1u
-
-/* Credential types span 1..CRED_TYPE_MAXIMUM; enumerate covers them all. */
-#define CRED_TYPE_MINIMUM_          1u
-#define CRED_TYPE_MAXIMUM_          7u
-
-/* CRED_ENUMERATE_ALL_CREDENTIALS: Filter must then be NULL. */
-#define CRED_ENUMERATE_ALL_         0x1u
+/* wincred.h */
+#define CRED_PRESERVE_CREDENTIAL_BLOB_ 0x1u   /* CredWrite: the secret stays as it is      */
+#define CRED_ENUMERATE_ALL_         0x1u      /* CredEnumerate: Filter must then be NULL   */
+#define CRED_FLAGS_KNOWN_           0xFu      /* of a credential                           */
+#define CRED_FLAGS_USERNAME_TARGET_ 0x4u
+#define CRED_MAX_STRING_LENGTH_     256u
+#define CRED_MAX_USERNAME_LENGTH_   513u
+#define CRED_MAX_ATTRIBUTES_        64u
+#define CRED_MAX_VALUE_SIZE_        256u
+#define CRED_MOST_SESSION_TYPES_    1005u     /* CredGetSessionTypes                       */
 
 /* Serialized-blob magic/version, so a corrupt or foreign value is rejected. */
 #define CRED_FLAT_MAGIC_            0x43784557u   /* 'WExC' */
@@ -154,23 +145,9 @@ typedef struct _CRED_FLAT_HDR {
                                                  /* 0 means the field is absent */
 } CRED_FLAT_HDR;
 
-/* DPAPI plaintext/ciphertext descriptor. */
-typedef struct _DATA_BLOB { DWORD cbData; BYTE *pbData; } DATA_BLOB;
-
 /*----------------------------------------------------------------------------
- * Imports. Registry + heap + time come from Windows 2000 directly; DPAPI is
- * resolved on demand (crypt32 is not in the module's static link set).
+ * Imports.
  *--------------------------------------------------------------------------*/
-__declspec(dllimport) LONG  WINAPI RegCreateKeyExW(HANDLE,LPCWSTR,DWORD,LPWSTR,DWORD,DWORD,PVOID,HANDLE*,PDWORD);
-__declspec(dllimport) LONG  WINAPI RegOpenKeyExW(HANDLE,LPCWSTR,DWORD,DWORD,HANDLE*);
-__declspec(dllimport) LONG  WINAPI RegSetValueExW(HANDLE,LPCWSTR,DWORD,DWORD,const BYTE*,DWORD);
-__declspec(dllimport) LONG  WINAPI RegQueryValueExW(HANDLE,LPCWSTR,PDWORD,PDWORD,BYTE*,PDWORD);
-__declspec(dllimport) LONG  WINAPI RegDeleteValueW(HANDLE,LPCWSTR);
-__declspec(dllimport) LONG  WINAPI RegEnumValueW(HANDLE,DWORD,LPWSTR,PDWORD,PDWORD,PDWORD,BYTE*,PDWORD);
-__declspec(dllimport) LONG  WINAPI RegCloseKey(HANDLE);
-
-__declspec(dllimport) HANDLE WINAPI LoadLibraryA(LPCSTR);
-__declspec(dllimport) FARPROC WINAPI GetProcAddress(HANDLE,LPCSTR);
 __declspec(dllimport) PVOID  WINAPI LocalAlloc(UINT,SIZE_T);
 __declspec(dllimport) PVOID  WINAPI LocalFree(PVOID);
 __declspec(dllimport) VOID   WINAPI GetSystemTimeAsFileTime(LPFILETIME);
@@ -193,95 +170,6 @@ static DWORD WStrLen(LPCWSTR s)
     DWORD n = 0;
     if (s) while (s[n]) n++;
     return n;
-}
-
-/* Append the decimal spelling of a small credential type to a wide buffer that
-   already holds the store path and a trailing backslash. Type is 1..7, so one
-   or two digits; the buffer must have room. */
-static void AppendTypeDigits(LPWSTR buffer, DWORD type)
-{
-    WCHAR tmp[12];
-    int   i = 0, j;
-    DWORD end = WStrLen(buffer);
-    if (type == 0) { tmp[i++] = '0'; }
-    else while (type) { tmp[i++] = (WCHAR)('0' + (type % 10u)); type /= 10u; }
-    for (j = 0; j < i; j++) buffer[end + j] = tmp[i - 1 - j];   /* reverse */
-    buffer[end + i] = 0;
-}
-
-/* Build HKCU\Software\ExWrapper\CredentialStore\<type> into 'pathOut' and open
-   (or, when create is TRUE, create) it. Returns a Win32 error code. */
-static DWORD OpenStoreKey(DWORD type, BOOL create, HANDLE *keyOut)
-{
-    /* Built element-by-element so the module needs no wide string-literal data
-       section (deterministic across the freestanding build). */
-    static const WCHAR base[] = {
-        'S','o','f','t','w','a','r','e','\\','E','x','W','r','a','p','p','e','r',
-        '\\','C','r','e','d','e','n','t','i','a','l','S','t','o','r','e','\\', 0 };
-    WCHAR  path[64];
-    DWORD  i = 0, disposition = 0;
-    LONG   rc;
-
-    for (i = 0; base[i]; i++) path[i] = base[i];
-    path[i] = 0;
-    AppendTypeDigits(path, type);          /* ...CredentialStore\<type> */
-
-    if (create)
-        rc = RegCreateKeyExW(HKEY_CURRENT_USER_, path, 0, NULL, 0,
-                             KEY_ALL_ACCESS_, NULL, keyOut, &disposition);
-    else
-        rc = RegOpenKeyExW(HKEY_CURRENT_USER_, path, 0, KEY_ALL_ACCESS_, keyOut);
-    return (DWORD)rc;
-}
-
-/*---- DPAPI, resolved on demand ---------------------------------------------*/
-typedef BOOL (WINAPI *PFN_CryptProtectData)(DATA_BLOB*, LPCWSTR, DATA_BLOB*, PVOID, PVOID, DWORD, DATA_BLOB*);
-typedef BOOL (WINAPI *PFN_CryptUnprotectData)(DATA_BLOB*, LPWSTR*, DATA_BLOB*, PVOID, PVOID, DWORD, DATA_BLOB*);
-static PFN_CryptProtectData   g_protect;
-static PFN_CryptUnprotectData g_unprotect;
-
-static BOOL EnsureDpapi(void)
-{
-    HANDLE crypt32;
-    if (g_protect && g_unprotect) return TRUE;
-    crypt32 = LoadLibraryA("crypt32.dll");
-    if (!crypt32) return FALSE;
-    g_protect   = (PFN_CryptProtectData)   GetProcAddress(crypt32, "CryptProtectData");
-    g_unprotect = (PFN_CryptUnprotectData) GetProcAddress(crypt32, "CryptUnprotectData");
-    return (g_protect && g_unprotect) ? TRUE : FALSE;
-}
-
-/* A non-NULL data description. Windows 2000's early DPAPI (unlike XP+) rejects
-   a NULL szDataDescr from CryptProtectData with ERROR_INVALID_PARAMETER, so one
-   is always supplied. Built element-by-element (no wide string-literal section). */
-static const WCHAR g_credDescr[] = {
-    'E','x','W','r','a','p','p','e','r',' ','C','r','e','d','e','n','t','i','a','l', 0 };
-
-/* Seal 'in' with the current user's DPAPI key. On success *out points at a
-   DPAPI-allocated (LocalAlloc) buffer the caller must LocalFree. */
-static DWORD ProtectBuffer(const BYTE *in, DWORD inLen, BYTE **out, DWORD *outLen)
-{
-    DATA_BLOB plain, sealed;
-    if (!EnsureDpapi()) return ERROR_NOT_SUPPORTED_;
-    plain.cbData = inLen; plain.pbData = (BYTE *)in;
-    sealed.cbData = 0;    sealed.pbData = NULL;
-    if (!g_protect(&plain, g_credDescr, NULL, NULL, NULL, CRYPTPROTECT_UI_FORBIDDEN_, &sealed))
-        return GetLastError();
-    *out = sealed.pbData; *outLen = sealed.cbData;
-    return 0;
-}
-
-/* Unseal; *out is a DPAPI-allocated (LocalAlloc) buffer the caller LocalFrees. */
-static DWORD UnprotectBuffer(const BYTE *in, DWORD inLen, BYTE **out, DWORD *outLen)
-{
-    DATA_BLOB sealed, plain;
-    if (!EnsureDpapi()) return ERROR_NOT_SUPPORTED_;
-    sealed.cbData = inLen; sealed.pbData = (BYTE *)in;
-    plain.cbData = 0;      plain.pbData = NULL;
-    if (!g_unprotect(&sealed, NULL, NULL, NULL, NULL, CRYPTPROTECT_UI_FORBIDDEN_, &plain))
-        return GetLastError();
-    *out = plain.pbData; *outLen = plain.cbData;
-    return 0;
 }
 
 /*============================================================================
@@ -441,115 +329,189 @@ static DWORD MaterializeCredential(BYTE *dst, const BYTE *flat, DWORD flatLen)
 }
 
 /*============================================================================
- * SECTION 3 -- the store (registry + DPAPI)
+ * SECTION 3 -- what may be stored
  *==========================================================================*/
 
-/* Store a sealed credential value under (type, targetName). */
-static DWORD StorePut(DWORD type, LPCWSTR targetName, const BYTE *sealed, DWORD sealedLen)
+/* lsass's status as the error a Cred* function sets (CredpNtStatusToWinStatus). */
+static DWORD ErrorOfStatus(NTSTATUS status)
 {
-    HANDLE key;
-    DWORD  e = OpenStoreKey(type, TRUE, &key);
-    if (e) return e;
-    e = (DWORD)RegSetValueExW(key, targetName, 0, REG_BINARY_, sealed, sealedLen);
-    RegCloseKey(key);
-    return e;
+    typedef ULONG (WINAPI *PFN_RtlNtStatusToDosError)(NTSTATUS);
+    PFN_RtlNtStatusToDosError toDosError = (PFN_RtlNtStatusToDosError)ExCoreGetNtRoutine("RtlNtStatusToDosError");
+    if (status == 0) return 0;
+    if (status == (NTSTATUS)0xC0000062L /* STATUS_INVALID_ACCOUNT_NAME */) return ERROR_BAD_USERNAME_;
+    return toDosError != NULL ? toDosError(status) : ERROR_INVALID_PARAMETER_;
 }
 
-/*
- * StoreGet -- read and unseal the credential under (type, targetName). On
- * success *flatOut is a DPAPI-allocated (LocalAlloc) plaintext the caller
- * LocalFrees. Missing credential -> ERROR_NOT_FOUND.
- */
-static DWORD StoreGet(DWORD type, LPCWSTR targetName, BYTE **flatOut, DWORD *flatLenOut)
+static BOOL IsTypeOfXp(DWORD type) { return type >= CRED_TYPE_GENERIC_ && type <= CRED_TYPE_DOMAIN_VISIBLE_PASSWORD_; }
+
+/* A target's name as it is stored, LocalAlloc'ed: its one true form for the types Windows XP
+   knows, and a name as it comes for newer ones. */
+static DWORD CanonicalTarget(LPCWSTR targetName, DWORD type, ULONG targetNameType, LPWSTR *userName, const ULONG *persist,
+                             LPWSTR *canonicalTarget, ULONG *targetKind)
 {
-    HANDLE key;
-    DWORD  e, valType = 0, sealedLen = 0;
-    BYTE  *sealed;
-    LONG   rc;
+    DWORD  characters, error;
+    ULONG  bytes;
+    LPWSTR copy;
 
-    e = OpenStoreKey(type, FALSE, &key);
-    if (e) return ERROR_NOT_FOUND_;                 /* no subkey for this type */
+    if (targetName == NULL || !ExCredStoreHasType(type)) return ERROR_INVALID_PARAMETER_;
+    characters = WStrLen(targetName) + 1;
+    copy = (LPWSTR)LocalAlloc(LMEM_FIXED_, characters * sizeof(WCHAR));
+    if (copy == NULL) return ERROR_NOT_ENOUGH_MEMORY_;
+    memcpy(copy, targetName, characters * sizeof(WCHAR));
+    if (IsTypeOfXp(type)) error = ErrorOfStatus(ExAdvapiCredpValidateTargetName(copy, type, targetNameType, userName, persist, &bytes,
+                                                                                targetKind, NULL));
+    else                  error = characters > 1 ? 0 : ERROR_INVALID_PARAMETER_;
+    if (error != 0) { LocalFree(copy); return error; }
+    *canonicalTarget = copy;
+    return 0;
+}
 
-    rc = RegQueryValueExW(key, targetName, NULL, &valType, NULL, &sealedLen);
-    if (rc != 0 || sealedLen == 0) { RegCloseKey(key); return ERROR_NOT_FOUND_; }
+static BOOL IsSameText(LPCWSTR first, LPCWSTR second)
+{
+    while (*first != 0 && *first == *second) { first++; second++; }
+    return *first == *second;
+}
 
-    sealed = (BYTE *)LocalAlloc(LMEM_FIXED_, sealedLen);
-    if (!sealed) { RegCloseKey(key); return ERROR_NOT_ENOUGH_MEMORY_; }
+static BOOL AreAttributesValid(const CREDENTIALW *credential)
+{
+    DWORD i;
+    ULONG bytes;
+    if (credential->AttributeCount > CRED_MAX_ATTRIBUTES_) return FALSE;
+    if (credential->AttributeCount != 0 && credential->Attributes == NULL) return FALSE;
+    for (i = 0; i < credential->AttributeCount; i++) {
+        const CREDENTIAL_ATTRIBUTEW *attribute = &credential->Attributes[i];
+        if (!ExCredIsText(attribute->Keyword, CRED_MAX_STRING_LENGTH_, FALSE, &bytes) ||
+            attribute->ValueSize > CRED_MAX_VALUE_SIZE_ || (attribute->ValueSize != 0 && attribute->Value == NULL))
+            return FALSE;
+    }
+    return TRUE;
+}
 
-    rc = RegQueryValueExW(key, targetName, NULL, &valType, sealed, &sealedLen);
-    RegCloseKey(key);
-    if (rc != 0) { LocalFree(sealed); return ERROR_NOT_FOUND_; }
+/* The credential as it is to be stored: a copy of the caller's with names in their one true form.
+   Its TargetName is LocalAlloc'ed, and so is *userName when it is not NULL. */
+static DWORD CheckCredential(const CREDENTIALW *given, CREDENTIALW *checked, LPWSTR *userName)
+{
+    ULONG bytes, targetKind = CREDP_TARGET_SERVER;
+    BOOL isUserNameTarget;
+    DWORD error;
 
-    e = UnprotectBuffer(sealed, sealedLen, flatOut, flatLenOut);
-    LocalFree(sealed);
-    return e;
+    *userName = NULL;
+    if (given == NULL || (given->Flags & ~CRED_FLAGS_KNOWN_) != 0) return ERROR_INVALID_PARAMETER_;
+    memcpy(checked, given, sizeof(*checked));
+    checked->Flags &= CRED_FLAGS_USERNAME_TARGET_;              /* the others are for the store to set */
+    isUserNameTarget = checked->Flags != 0;
+    if (isUserNameTarget && (!IsTypeOfXp(given->Type) || given->Type == CRED_TYPE_GENERIC_)) return ERROR_INVALID_PARAMETER_;
+    if (given->Persist < CRED_PERSIST_SESSION_ || given->Persist > CRED_PERSIST_ENTERPRISE_ ||
+        !ExCredIsText(given->Comment, CRED_MAX_STRING_LENGTH_, TRUE, &bytes) ||
+        !ExCredIsText(given->TargetAlias, CRED_MAX_STRING_LENGTH_, TRUE, &bytes) ||
+        !ExCredIsText(given->UserName, CRED_MAX_USERNAME_LENGTH_, TRUE, &bytes) ||
+        (given->CredentialBlobSize != 0 && given->CredentialBlob == NULL) || !AreAttributesValid(given))
+        return ERROR_INVALID_PARAMETER_;
+    error = CanonicalTarget(given->TargetName, given->Type, isUserNameTarget ? CREDP_IS_USER_NAME_TARGET : CREDP_IS_NO_USER_NAME_TARGET,
+                            (LPWSTR *)&given->UserName, &given->Persist, &checked->TargetName, &targetKind);
+    if (error != 0) return error;
+    /* An alias that says the same as the target says nothing. */
+    if (checked->TargetAlias != NULL && targetKind == CREDP_TARGET_SERVER && IsSameText(checked->TargetAlias, checked->TargetName))
+        checked->TargetAlias = NULL;
+    if (IsTypeOfXp(given->Type) && given->Type != CRED_TYPE_GENERIC_) {
+        error = (given->CredentialBlobSize & 1) != 0 ? ERROR_INVALID_PARAMETER_             /* a password is text */
+                                                     : ErrorOfStatus(ExCredCanonicalUserName(given->UserName, given->Type, userName));
+        if (error != 0) { LocalFree(checked->TargetName); return error; }
+        checked->UserName = *userName;
+    }
+    return 0;
 }
 
 /*============================================================================
  * SECTION 4 -- the exported Cred* functions (wide)
  *==========================================================================*/
 
+static BOOL Succeed(DWORD error)
+{
+    if (error != 0) SetLastError(error);
+    return error == 0;
+}
+
+/* One stored credential, in one LocalAlloc'ed block. */
+static DWORD ReadStored(LPCWSTR targetName, DWORD type, CREDENTIALW **credential)
+{
+    BYTE *flat, *block;
+    DWORD flatLen, size, error = ExCredStoreGet(type, targetName, &flat, &flatLen);
+
+    if (error != 0) return error;
+    size = MaterializeCredential(NULL, flat, flatLen);
+    block = size != 0 ? (BYTE *)LocalAlloc(LMEM_FIXED_, size) : NULL;
+    if (block != NULL) MaterializeCredential(block, flat, flatLen);
+    LocalFree(flat);
+    if (block == NULL) return size != 0 ? ERROR_NOT_ENOUGH_MEMORY_ : ERROR_NOT_FOUND_;
+    *credential = (CREDENTIALW *)block;
+    return 0;
+}
+
+static DWORD WriteChecked(const CREDENTIALW *credential)
+{
+    BYTE *flat;
+    DWORD flatLen, error = SerializeCredential(credential, &flat, &flatLen);
+    if (error != 0) return error;
+    error = ExCredStorePut(credential->Persist, credential->Type, credential->TargetName, flat, flatLen);
+    LocalFree(flat);
+    return error;
+}
+
 /* BOOL CredWriteW(PCREDENTIALW Credential, DWORD Flags) */
 BOOL WINAPI ExAdvapiCredWriteW(CREDENTIALW *credential, DWORD flags)
 {
-    BYTE *flat = NULL, *sealed = NULL;
-    DWORD flatLen = 0, sealedLen = 0, e;
-    (void)flags;                                   /* reserved; honoured as 0 */
+    CREDENTIALW checked, *stored = NULL;
+    LPWSTR userName;
+    DWORD error;
 
-    e = SerializeCredential(credential, &flat, &flatLen);
-    if (e) { SetLastError(e); return FALSE; }
-
-    e = ProtectBuffer(flat, flatLen, &sealed, &sealedLen);
-    LocalFree(flat);
-    if (e) { SetLastError(e); return FALSE; }
-
-    e = StorePut(credential->Type, credential->TargetName, sealed, sealedLen);
-    LocalFree(sealed);                             /* DPAPI-allocated          */
-    if (e) { SetLastError(e); return FALSE; }
-    return TRUE;
+    if ((flags & ~CRED_PRESERVE_CREDENTIAL_BLOB_) != 0) return Succeed(ERROR_INVALID_FLAGS_);
+    error = CheckCredential(credential, &checked, &userName);
+    if (error != 0) return Succeed(error);
+    if (flags == CRED_PRESERVE_CREDENTIAL_BLOB_) {
+        error = checked.CredentialBlobSize != 0 ? ERROR_INVALID_PARAMETER_ : ReadStored(checked.TargetName, checked.Type, &stored);
+        if (error == 0) {
+            checked.CredentialBlob = stored->CredentialBlob;
+            checked.CredentialBlobSize = stored->CredentialBlobSize;
+        }
+    }
+    if (error == 0) error = WriteChecked(&checked);
+    if (stored != NULL) LocalFree(stored);
+    if (userName != NULL) LocalFree(userName);
+    LocalFree(checked.TargetName);
+    return Succeed(error);
 }
 
 /* BOOL CredReadW(LPCWSTR TargetName, DWORD Type, DWORD Flags, PCREDENTIALW *Credential) */
 BOOL WINAPI ExAdvapiCredReadW(LPCWSTR targetName, DWORD type, DWORD flags, CREDENTIALW **credential)
 {
-    BYTE *flat = NULL, *out;
-    DWORD flatLen = 0, size, e;
-    (void)flags;
+    LPWSTR canonicalTarget;
+    DWORD error;
 
-    if (!targetName || !credential) { SetLastError(ERROR_INVALID_PARAMETER_); return FALSE; }
+    if (targetName == NULL || credential == NULL) return Succeed(ERROR_INVALID_PARAMETER_);
     *credential = NULL;
-
-    e = StoreGet(type, targetName, &flat, &flatLen);
-    if (e) { SetLastError(e); return FALSE; }
-
-    size = MaterializeCredential(NULL, flat, flatLen);
-    if (!size) { LocalFree(flat); SetLastError(ERROR_NOT_FOUND_); return FALSE; }
-
-    out = (BYTE *)LocalAlloc(LMEM_FIXED_, size);
-    if (!out) { LocalFree(flat); SetLastError(ERROR_NOT_ENOUGH_MEMORY_); return FALSE; }
-
-    MaterializeCredential(out, flat, flatLen);
-    LocalFree(flat);
-    *credential = (CREDENTIALW *)out;
-    return TRUE;
+    if (flags != 0) return Succeed(ERROR_INVALID_FLAGS_);
+    error = CanonicalTarget(targetName, type, CREDP_MAY_BE_USER_NAME_TARGET, NULL, NULL, &canonicalTarget, NULL);
+    if (error == 0) {
+        error = ReadStored(canonicalTarget, type, credential);
+        LocalFree(canonicalTarget);
+    }
+    return Succeed(error);
 }
 
 /* BOOL CredDeleteW(LPCWSTR TargetName, DWORD Type, DWORD Flags) */
 BOOL WINAPI ExAdvapiCredDeleteW(LPCWSTR targetName, DWORD type, DWORD flags)
 {
-    HANDLE key;
-    DWORD  e;
-    LONG   rc;
-    (void)flags;
+    LPWSTR canonicalTarget;
+    DWORD error;
 
-    if (!targetName) { SetLastError(ERROR_INVALID_PARAMETER_); return FALSE; }
-
-    e = OpenStoreKey(type, FALSE, &key);
-    if (e) { SetLastError(ERROR_NOT_FOUND_); return FALSE; }
-    rc = RegDeleteValueW(key, targetName);
-    RegCloseKey(key);
-    if (rc != 0) { SetLastError(ERROR_NOT_FOUND_); return FALSE; }
-    return TRUE;
+    if (flags != 0) return Succeed(targetName != NULL ? ERROR_INVALID_FLAGS_ : ERROR_INVALID_PARAMETER_);
+    error = CanonicalTarget(targetName, type, CREDP_MAY_BE_USER_NAME_TARGET, NULL, NULL, &canonicalTarget, NULL);
+    if (error == 0) {
+        error = ExCredStoreDelete(type, canonicalTarget);
+        LocalFree(canonicalTarget);
+    }
+    return Succeed(error);
 }
 
 /* Case-insensitive test of whether 'target' starts with 'prefix' (prefixLen
@@ -569,105 +531,111 @@ static BOOL TargetMatchesFilter(LPCWSTR target, LPCWSTR prefix, DWORD prefixLen)
     return TRUE;
 }
 
+/* The credentials CredEnumerate has found so far, each in its flat form. */
+typedef struct _FOUND_CREDENTIAL {
+    struct _FOUND_CREDENTIAL *Next;
+    DWORD                     Bytes;            /* as a CREDENTIALW with all it points at */
+    DWORD                     FlatBytes;
+    BYTE                      Flat[1];
+} FOUND_CREDENTIAL;
+
+typedef struct _CREDENTIAL_SEARCH {
+    LPCWSTR            Prefix;
+    DWORD              PrefixCharacters;
+    FOUND_CREDENTIAL  *First;
+    FOUND_CREDENTIAL **End;
+    DWORD              Count;
+    DWORD              TotalBytes;
+} CREDENTIAL_SEARCH;
+
+static DWORD CollectMatching(void *context, DWORD type, LPCWSTR targetName, const BYTE *data, DWORD dataBytes)
+{
+    CREDENTIAL_SEARCH *search = (CREDENTIAL_SEARCH *)context;
+    FOUND_CREDENTIAL *found;
+    DWORD bytes;
+    (void)type;
+
+    if (!TargetMatchesFilter(targetName, search->Prefix, search->PrefixCharacters)) return 0;
+    bytes = MaterializeCredential(NULL, data, dataBytes);
+    if (bytes == 0) return 0;                                   /* not one of ours */
+    found = (FOUND_CREDENTIAL *)LocalAlloc(LMEM_FIXED_, sizeof(*found) + dataBytes);
+    if (found == NULL) return ERROR_NOT_ENOUGH_MEMORY_;
+    found->Next = NULL;
+    found->Bytes = bytes;
+    found->FlatBytes = dataBytes;
+    memcpy(found->Flat, data, dataBytes);
+    *search->End = found;
+    search->End = &found->Next;
+    search->Count++;
+    search->TotalBytes += bytes;
+    return 0;
+}
+
 /*
  * BOOL CredEnumerateW(LPCWSTR Filter, DWORD Flags, DWORD *Count, PCREDENTIALW **Credentials)
  *
- * Walks every credential type, matching each target against the filter (a name
- * prefix, optionally ending in '*'). The matches are returned in ONE allocation
- * -- an array of Count pointers followed by the credentials they point at --
- * so CredFree releases the whole result. No match -> ERROR_NOT_FOUND.
+ * Every credential whose target matches the filter (a name prefix, optionally ending in '*').
+ * They are returned in ONE allocation -- an array of Count pointers followed by the credentials
+ * they point at -- so CredFree releases the whole result. No match -> ERROR_NOT_FOUND.
  */
-#define CRED_ENUM_NAME_CHARS 1024u          /* value-name buffer (heap, reused) */
-
 BOOL WINAPI ExAdvapiCredEnumerateW(LPCWSTR filter, DWORD flags, DWORD *count, CREDENTIALW ***credentials)
 {
-    LPCWSTR prefix = NULL;                   /* match directly against the filter */
-    DWORD   prefixLen = 0, type, total, found = 0, i;
-    BYTE   *block, *writePtr;
-    CREDENTIALW **array;
-    WCHAR  *nameBuf;
+    CREDENTIAL_SEARCH search;
+    FOUND_CREDENTIAL *found;
+    CREDENTIALW **array = NULL;
+    BYTE *end;
+    DWORD error, index = 0;
 
-    if (!count || !credentials) { SetLastError(ERROR_INVALID_PARAMETER_); return FALSE; }
+    if (!count || !credentials) return Succeed(ERROR_INVALID_PARAMETER_);
     *count = 0; *credentials = NULL;
+    if ((flags & ~CRED_ENUMERATE_ALL_) != 0 || (flags != 0 && filter != NULL)) return Succeed(ERROR_INVALID_FLAGS_);
 
-    /* CRED_ENUMERATE_ALL_CREDENTIALS requires a NULL filter. */
-    if ((flags & CRED_ENUMERATE_ALL_) && filter != NULL) {
-        SetLastError(ERROR_INVALID_FLAGS_);
-        return FALSE;
+    memset(&search, 0, sizeof(search));
+    search.End = &search.First;
+    if (filter != NULL) {                    /* prefix = filter minus a trailing '*' */
+        search.Prefix = filter;
+        search.PrefixCharacters = WStrLen(filter);
+        if (search.PrefixCharacters != 0 && filter[search.PrefixCharacters - 1] == '*') search.PrefixCharacters--;
     }
-    if (filter) {                            /* prefix = filter minus a trailing '*' */
-        prefixLen = WStrLen(filter);
-        if (prefixLen && filter[prefixLen - 1] == '*') prefixLen--;
-        prefix = filter;
+    error = ExCredStoreVisit(CollectMatching, &search);
+    if (error == 0 && search.Count == 0) error = ERROR_NOT_FOUND_;
+    if (error == 0) {
+        array = (CREDENTIALW **)LocalAlloc(LMEM_FIXED_, search.Count * (DWORD)sizeof(CREDENTIALW *) + search.TotalBytes);
+        if (array == NULL) error = ERROR_NOT_ENOUGH_MEMORY_;
     }
-
-    /* One reusable heap buffer for enumerated value names (keeps the stack
-       frame small -- large stack arrays would need the unlinkable __chkstk). */
-    nameBuf = (WCHAR *)LocalAlloc(LMEM_FIXED_, CRED_ENUM_NAME_CHARS * sizeof(WCHAR));
-    if (!nameBuf) { SetLastError(ERROR_NOT_ENOUGH_MEMORY_); return FALSE; }
-
-    /* Pass 1: count matches and sum the single-allocation size they need. */
-    total = 0;
-    for (type = CRED_TYPE_MINIMUM_; type <= CRED_TYPE_MAXIMUM_; type++) {
-        HANDLE key; DWORD idx = 0;
-        if (OpenStoreKey(type, FALSE, &key) != 0) continue;
-        for (;;) {
-            DWORD nameLen = CRED_ENUM_NAME_CHARS;
-            LONG  rc = RegEnumValueW(key, idx, nameBuf, &nameLen, NULL, NULL, NULL, NULL);
-            if (rc == ERROR_NO_MORE_ITEMS_) break;
-            idx++;
-            if (rc != 0) continue;                   /* skip oversized/odd names */
-            if (!TargetMatchesFilter(nameBuf, prefix, prefixLen)) continue;
-            {
-                BYTE *flat = NULL; DWORD flatLen = 0, size;
-                if (StoreGet(type, nameBuf, &flat, &flatLen) != 0) continue;
-                size = MaterializeCredential(NULL, flat, flatLen);
-                LocalFree(flat);
-                if (!size) continue;
-                total += (DWORD)sizeof(CREDENTIALW *) + size;
-                found++;
-            }
+    end = (BYTE *)(array + search.Count);
+    while ((found = search.First) != NULL) {
+        if (error == 0) {
+            array[index++] = (CREDENTIALW *)end;
+            MaterializeCredential(end, found->Flat, found->FlatBytes);
+            end += found->Bytes;
         }
-        RegCloseKey(key);
+        search.First = found->Next;
+        LocalFree(found);
     }
-
-    if (found == 0) { LocalFree(nameBuf); SetLastError(ERROR_NOT_FOUND_); return FALSE; }
-
-    block = (BYTE *)LocalAlloc(LMEM_FIXED_, total);
-    if (!block) { LocalFree(nameBuf); SetLastError(ERROR_NOT_ENOUGH_MEMORY_); return FALSE; }
-    array    = (CREDENTIALW **)block;                      /* the pointer array */
-    writePtr = block + found * (DWORD)sizeof(CREDENTIALW *);
-
-    /* Pass 2: re-walk, materialize each match into the block (stop at 'found'
-       so a concurrent writer cannot overflow the allocation). */
-    i = 0;
-    for (type = CRED_TYPE_MINIMUM_; type <= CRED_TYPE_MAXIMUM_ && i < found; type++) {
-        HANDLE key; DWORD idx = 0;
-        if (OpenStoreKey(type, FALSE, &key) != 0) continue;
-        for (; i < found;) {
-            DWORD nameLen = CRED_ENUM_NAME_CHARS;
-            LONG  rc = RegEnumValueW(key, idx, nameBuf, &nameLen, NULL, NULL, NULL, NULL);
-            if (rc == ERROR_NO_MORE_ITEMS_) break;
-            idx++;
-            if (rc != 0) continue;
-            if (!TargetMatchesFilter(nameBuf, prefix, prefixLen)) continue;
-            {
-                BYTE *flat = NULL; DWORD flatLen = 0, size;
-                if (StoreGet(type, nameBuf, &flat, &flatLen) != 0) continue;
-                size = MaterializeCredential(writePtr, flat, flatLen);
-                LocalFree(flat);
-                if (!size) continue;
-                array[i] = (CREDENTIALW *)writePtr;
-                writePtr += size;
-                i++;
-            }
-        }
-        RegCloseKey(key);
+    if (error == 0) {
+        *count = search.Count;
+        *credentials = array;
     }
+    return Succeed(error);
+}
 
-    LocalFree(nameBuf);
-    *count = i;
-    *credentials = array;
+/* BOOL CredGetSessionTypes(DWORD MaximumPersistCount, LPDWORD MaximumPersist): for each type --
+   the array's index -- how long a credential of it can stay at most. Types there are not: 0. */
+BOOL WINAPI ExAdvapiCredGetSessionTypes(DWORD maximumPersistCount, DWORD *maximumPersist)
+{
+    DWORD type;
+    if ((maximumPersistCount != 0 && maximumPersist == NULL) || maximumPersistCount > CRED_MOST_SESSION_TYPES_)
+        return Succeed(ERROR_INVALID_PARAMETER_);
+    for (type = 0; type < maximumPersistCount; type++) maximumPersist[type] = ExCredStoreLongestPersistence(type);
+    return TRUE;
+}
+
+/* BOOL CredProfileLoaded(void): on Windows XP, userenv.dll tells lsass that the caller's profile
+   has been loaded, and lsass reads what is stored there. Here nothing has to be read before
+   somebody asks for it: the user's hive is there, and the credentials with it. */
+BOOL WINAPI ExAdvapiCredProfileLoaded(void)
+{
     return TRUE;
 }
 
@@ -680,25 +648,38 @@ VOID WINAPI ExAdvapiCredFree(PVOID buffer)
 static LPWSTR WidenDup(LPCSTR s);   /* defined with the ANSI variants below */
 
 /*
- * BOOL CredRenameW(OldTargetName, NewTargetName, Type, Flags) -- move a stored
- * credential to a new target name. Implemented on this module's own store: read
- * the existing credential, re-point its TargetName, write it under the new name,
- * then delete the old entry. A missing source yields ERROR_NOT_FOUND (from the
- * read); the credential's secret and attributes are preserved by the round-trip.
+ * BOOL CredRenameW(OldTargetName, NewTargetName, Type, Flags) -- give a stored credential another
+ * target. It keeps its secret, its attributes and how long it stays. There must be none for the new
+ * target yet: ERROR_ALREADY_EXISTS.
  */
 BOOL WINAPI ExAdvapiCredRenameW(LPCWSTR oldTarget, LPCWSTR newTarget, DWORD type, DWORD flags)
 {
-    CREDENTIALW *cred = NULL;
-    BOOL ok;
-    (void)flags;
-    if (oldTarget == NULL || newTarget == NULL) { SetLastError(ERROR_INVALID_PARAMETER_); return FALSE; }
+    LPWSTR canonicalOldTarget = NULL, canonicalNewTarget = NULL;
+    CREDENTIALW *credential = NULL, *existing = NULL;
+    ULONG targetKind = CREDP_TARGET_SERVER;
+    DWORD error;
 
-    if (!ExAdvapiCredReadW(oldTarget, type, 0, &cred)) return FALSE;   /* sets last error */
-    cred->TargetName = (LPWSTR)newTarget;                             /* the rename */
-    ok = ExAdvapiCredWriteW(cred, 0);
-    ExAdvapiCredFree(cred);
-    if (ok) ExAdvapiCredDeleteW(oldTarget, type, 0);                 /* drop the old entry */
-    return ok;
+    if (oldTarget == NULL || newTarget == NULL) return Succeed(ERROR_INVALID_PARAMETER_);
+    if (flags != 0) return Succeed(ERROR_INVALID_FLAGS_);
+    error = CanonicalTarget(oldTarget, type, CREDP_MAY_BE_USER_NAME_TARGET, NULL, NULL, &canonicalOldTarget, &targetKind);
+    if (error == 0) error = ReadStored(canonicalOldTarget, type, &credential);
+    if (error == 0 && targetKind == CREDP_TARGET_SESSION) error = ERROR_INVALID_PARAMETER_;
+    if (error == 0)
+        error = CanonicalTarget(newTarget, type,
+                                (credential->Flags & CRED_FLAGS_USERNAME_TARGET_) != 0 ? CREDP_IS_USER_NAME_TARGET
+                                                                                       : CREDP_IS_NO_USER_NAME_TARGET,
+                                &credential->UserName, &credential->Persist, &canonicalNewTarget, NULL);
+    if (error == 0 && ReadStored(canonicalNewTarget, type, &existing) == 0) error = ERROR_ALREADY_EXISTS_;
+    if (error == 0) {
+        credential->TargetName = canonicalNewTarget;
+        error = WriteChecked(credential);
+        if (error == 0) ExCredStoreDelete(type, canonicalOldTarget);
+    }
+    if (existing != NULL) LocalFree(existing);
+    if (credential != NULL) LocalFree(credential);
+    if (canonicalNewTarget != NULL) LocalFree(canonicalNewTarget);
+    if (canonicalOldTarget != NULL) LocalFree(canonicalOldTarget);
+    return Succeed(error);
 }
 
 /* BOOL CredRenameA(...) -- widen both names through CP_ACP and forward. */

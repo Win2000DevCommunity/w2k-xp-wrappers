@@ -26,3 +26,4 @@ EXPORTS
     ExCoreIsOnlyThread
     ExCoreGuardedCall
     ExCoreGuardedCallFiltered
+    ExCoreAskService

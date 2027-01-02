@@ -343,6 +343,7 @@ HRESULT WINAPI ExShellSHGetDesktopFolder(EXSH_SHELLFOLDER **desktop)
         if (desktop != NULL) *desktop = NULL;
         return EX_E_FAIL;
     }
+    ExShellServeAutoPlay();
     result = native(desktop);
     if (EX_SUCCEEDED(result) && desktop != NULL) AnswerAsWindowsXpFor(*desktop);
     return result;

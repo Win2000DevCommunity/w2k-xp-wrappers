@@ -14,6 +14,8 @@ EXPORTS
     PrintWindow=ExUserPrintWindow
     WTSRegisterSessionNotification=ExUserWTSRegisterSessionNotification
     WTSUnRegisterSessionNotification=ExUserWTSUnRegisterSessionNotification
+    WinStationRegisterConsoleNotification=ExUserWinStationRegisterConsoleNotification
+    WinStationUnRegisterConsoleNotification=ExUserWinStationUnRegisterConsoleNotification
     ; --- Windows XP's raw input (exuser_raw*.c): SDL2.dll, which Steam's
     ;     SteamUI.dll and its other modules import statically ---
     GetRawInputDeviceList=ExUserGetRawInputDeviceList

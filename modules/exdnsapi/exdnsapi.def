@@ -6,9 +6,15 @@
 ; added to the system dnsapi.dll for DnsFree points at this implementation.
 ; DnsQueryConfigDword and DnsSetConfigDword (exdnsapi_config.c): the numbers of
 ; the DNS client's configuration, for Windows XP's WMI provider cimwin32.dll.
+; DnsQueryConfigAllocEx, DnsFreeConfigStructure and Windows XP's DnsQueryConfig
+; (exdnsapi_configinfo.c): the computer's names and its network, for Windows XP's
+; ipconfig, nslookup and Winsock providers.
 ;============================================================================
 LIBRARY ExDnsapi.dll
 EXPORTS
     DnsFree=ExDnsapiDnsFree
     DnsQueryConfigDword=ExDnsQueryConfigDword
     DnsSetConfigDword=ExDnsSetConfigDword
+    DnsQueryConfigAllocEx=ExDnsQueryConfigAllocEx
+    DnsFreeConfigStructure=ExDnsFreeConfigStructure
+    DnsQueryConfig=ExDnsQueryConfig

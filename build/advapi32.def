@@ -198,3 +198,11 @@ AddAccessAllowedObjectAce@28
 AddAccessDeniedObjectAce@28
 AddAuditAccessObjectAce@36
 RegEnumKeyW@16
+RegisterEventSourceW@8
+ReportEventW@36
+DeregisterEventSource@4
+LsaRetrievePrivateData@12
+LsaStorePrivateData@12
+OpenEventLogW@8
+ReadEventLogW@28
+CloseEventLog@4

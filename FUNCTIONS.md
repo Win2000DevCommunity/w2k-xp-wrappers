@@ -14,36 +14,38 @@ The counts below are taken from what the installer package ships, by
 says whether this file, README.md and ARCHITECTURE.md are up to date):
 
 <!-- function-inventory:summary:begin (written by tools/function_inventory.py) -->
-**1180 functions programs reach on Windows 2000 with ExWrapper**: 661 new exports of Windows 2000's own system DLLs (forwarders to the modules and routines inside the DLLs), 181 Windows XP names for functions Windows 2000 exports by ordinal only or under another name, 256 existing exports repointed to Windows XP's behaviour, and the 82 exports of the new DLLs (uxtheme.dll, bcrypt.dll, ncobjapi.dll) -- across 29 system DLLs. The 36 module DLLs export 1213 functions in all: 956 reached by programs, 83 ExWrapper's own interfaces between its parts, 10 entry points Windows calls (COM, LSA, Winsock, a co-installer), 87 superseded (the system DLL now serves the function itself: Windows XP's name on its own export, or a routine inside it) and 77 implemented but not exported by their system DLL.
+**1222 functions programs reach on Windows 2000 with ExWrapper**: 702 new exports of Windows 2000's own system DLLs (forwarders to the modules and routines inside the DLLs), 181 Windows XP names for functions Windows 2000 exports by ordinal only or under another name, 257 existing exports repointed to Windows XP's behaviour, and the 82 exports of the new DLLs (uxtheme.dll, bcrypt.dll, ncobjapi.dll) -- across 31 system DLLs. The 36 module DLLs export 1253 functions in all: 998 reached by programs, 84 ExWrapper's own interfaces between its parts, 10 entry points Windows calls (COM, LSA, Winsock, a co-installer), 87 superseded (the system DLL now serves the function itself: Windows XP's name on its own export, or a routine inside it) and 74 implemented but not exported by their system DLL.
 
 | System DLL | New exports | XP names for Windows 2000's own functions | Repointed to Windows XP's behaviour |
 |---|---|---|---|
 | activeds.dll | 2 | 0 | 0 |
-| advapi32.dll | 70 | 0 | 79 |
+| advapi32.dll | 79 | 0 | 79 |
 | comctl32.dll | 0 | 25 | 0 |
 | crypt32.dll | 5 | 0 | 1 |
 | dbghelp.dll | 3 | 0 | 0 |
-| dnsapi.dll | 3 | 0 | 0 |
+| dnsapi.dll | 5 | 0 | 1 |
 | gdi32.dll | 57 | 0 | 0 |
 | hid.dll | 3 | 0 | 0 |
 | imm32.dll | 1 | 0 | 0 |
 | iphlpapi.dll | 35 | 0 | 0 |
-| kernel32.dll | 154 | 0 | 41 |
+| kernel32.dll | 168 | 0 | 41 |
 | msafd.dll | 0 | 0 | 1 |
 | msv1_0.dll | 0 | 0 | 2 |
 | msvcrt.dll | 79 | 0 | 14 |
-| ntdll.dll | 101 | 0 | 9 |
+| netapi32.dll | 1 | 0 | 0 |
+| ntdll.dll | 111 | 0 | 9 |
 | ole32.dll | 3 | 0 | 2 |
 | oleaut32.dll | 56 | 0 | 23 |
 | psapi.dll | 5 | 0 | 0 |
 | rpcrt4.dll | 10 | 0 | 2 |
 | setupapi.dll | 13 | 34 | 11 |
-| shell32.dll | 11 | 111 | 2 |
+| shell32.dll | 12 | 111 | 2 |
 | shlwapi.dll | 16 | 11 | 0 |
 | urlmon.dll | 5 | 0 | 0 |
 | user32.dll | 15 | 0 | 59 |
 | winspool.drv | 2 | 0 | 2 |
 | winsrv.dll | 0 | 0 | 1 |
+| winsta.dll | 4 | 0 | 0 |
 | wintrust.dll | 2 | 0 | 3 |
 | ws2_32.dll | 7 | 0 | 0 |
 | wtsapi32.dll | 3 | 0 | 4 |
@@ -52,31 +54,31 @@ says whether this file, README.md and ARCHITECTURE.md are up to date):
 |---|---|---|---|---|---|---|
 | Bcrypt.dll | 14 | 14 | 0 | 0 | 0 | 0 |
 | ExAds.dll | 2 | 2 | 0 | 0 | 0 | 0 |
-| ExAdvapi.dll | 201 | 154 | 43 | 0 | 4 | 0 |
+| ExAdvapi.dll | 213 | 166 | 43 | 0 | 4 | 0 |
 | ExComctl.dll | 27 | 0 | 1 | 0 | 25 | 1 |
 | ExCompat.dll | 0 | 0 | 0 | 0 | 0 | 0 |
 | ExConsrv.dll | 1 | 0 | 0 | 0 | 0 | 1 |
-| ExCore.dll | 18 | 0 | 18 | 0 | 0 | 0 |
+| ExCore.dll | 19 | 0 | 19 | 0 | 0 | 0 |
 | ExCrypt.dll | 6 | 6 | 0 | 0 | 0 | 0 |
 | ExDbghelp.dll | 2 | 2 | 0 | 0 | 0 | 0 |
-| ExDnsapi.dll | 3 | 3 | 0 | 0 | 0 | 0 |
+| ExDnsapi.dll | 6 | 6 | 0 | 0 | 0 | 0 |
 | ExGdi.dll | 63 | 57 | 0 | 0 | 0 | 6 |
 | ExHid.dll | 3 | 3 | 0 | 0 | 0 | 0 |
-| ExKernel.dll | 114 | 106 | 2 | 0 | 4 | 2 |
+| ExKernel.dll | 128 | 120 | 2 | 0 | 4 | 2 |
 | ExMsi.dll | 3 | 0 | 1 | 0 | 2 | 0 |
 | ExMsvcrt.dll | 93 | 93 | 0 | 0 | 0 | 0 |
 | ExNls.dll | 59 | 59 | 0 | 0 | 0 | 0 |
-| ExNtdll.dll | 174 | 95 | 8 | 0 | 6 | 65 |
+| ExNtdll.dll | 181 | 105 | 8 | 0 | 6 | 62 |
 | ExOle.dll | 6 | 5 | 0 | 0 | 1 | 0 |
 | ExOleaut.dll | 79 | 79 | 0 | 0 | 0 | 0 |
 | ExRpcrt4.dll | 13 | 12 | 1 | 0 | 0 | 0 |
 | ExSetup.dll | 25 | 24 | 0 | 1 | 0 | 0 |
-| ExShell.dll | 47 | 13 | 0 | 0 | 34 | 0 |
+| ExShell.dll | 48 | 14 | 0 | 0 | 34 | 0 |
 | ExShlwap.dll | 27 | 16 | 0 | 0 | 11 | 0 |
 | ExSpool.dll | 4 | 4 | 0 | 0 | 0 | 0 |
 | ExTrust.dll | 5 | 5 | 0 | 0 | 0 | 0 |
 | ExUrlmon.dll | 5 | 5 | 0 | 0 | 0 | 0 |
-| ExUser.dll | 79 | 77 | 0 | 0 | 0 | 2 |
+| ExUser.dll | 81 | 79 | 0 | 0 | 0 | 2 |
 | ExVersion.dll | 5 | 5 | 0 | 0 | 0 | 0 |
 | ExW2kSvc.dll | 10 | 2 | 4 | 4 | 0 | 0 |
 | ExWbem.dll | 4 | 0 | 0 | 4 | 0 | 0 |
@@ -150,7 +152,7 @@ export. One routine is an export of its own: ntdll's `DbgUiRemoteBreakin`,
 the thread Windows XP's DebugBreakProcess starts in another process, which may
 have no ExWrapper module (A2).
 
-## `exntdll` — NTDLL.DLL  (174 exports: 95 reached by programs; 8 ExWrapper interfaces; 6 superseded; 65 not yet exported by the system DLL)
+## `exntdll` — NTDLL.DLL  (181 exports: 105 reached by programs; 8 ExWrapper interfaces; 6 superseded; 62 not yet exported by the system DLL)
 
 Native API / RtlXxx, heap, sync, native calls; the sixteen IPv4 / IPv6 text
 routines (`RtlIpv4StringToAddress*`, `RtlIpv6StringToAddress*`,
@@ -205,9 +207,9 @@ processors (`test/vistasynctest.c`)
 - ✓ `RtlDecodePointer` ‹ntdll.dll (new)›
 - ✓ `RtlDecodeSystemPointer` ‹ntdll.dll (new)›
 - ✓ `RtlDeleteElementGenericTableAvl` ‹implemented here, not yet exported by ntdll.dll›
-- ✓ `RtlDllShutdownInProgress` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlDllShutdownInProgress` ‹ntdll.dll (new)›
 - ✓ `RtlDowncaseUnicodeChar` ‹implemented here, not yet exported by ntdll.dll›
-- ✓ `RtlDuplicateUnicodeString` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlDuplicateUnicodeString` ‹ntdll.dll (new)›
 - ✓ `RtlEncodePointer` ‹ntdll.dll (new)›
 - ✓ `RtlEncodeSystemPointer` ‹ntdll.dll (new)›
 - ✓ `RtlEnumerateGenericTableAvl` ‹implemented here, not yet exported by ntdll.dll›
@@ -258,7 +260,7 @@ processors (`test/vistasynctest.c`)
 - ✓ `RtlLookupElementGenericTableAvl` ‹implemented here, not yet exported by ntdll.dll›
 - ✓ `RtlMapSecurityErrorToNtStatus` ‹implemented here, not yet exported by ntdll.dll›
 - ✓ `RtlMultiAppendUnicodeStringBuffer` ‹ntdll.dll (new)›
-- ✓ `RtlNtStatusToDosErrorNoTeb` ‹implemented here, not yet exported by ntdll.dll›
+- ✓ `RtlNtStatusToDosErrorNoTeb` ‹ntdll.dll (new)›
 - ✓ `RtlNumberGenericTableElementsAvl` ‹implemented here, not yet exported by ntdll.dll›
 - ✓ `RtlPopFrame` ‹implemented here, not yet exported by ntdll.dll›
 - ✓ `RtlPushFrame` ‹implemented here, not yet exported by ntdll.dll›
@@ -350,8 +352,15 @@ processors (`test/vistasynctest.c`)
 - ✓ `LdrEnumerateLoadedModules` ‹ntdll.dll (new)›
 - ✓ `RtlNtPathNameToDosPathName` ‹ntdll.dll (new)›
 - ✓ `LdrAddRefDll` ‹ntdll.dll (new)›
+- ✓ `NtUnloadKeyEx` ‹ntdll.dll (new)›
+- ✓ `RtlCreateBootStatusDataFile` ‹ntdll.dll (new)›
+- ✓ `RtlGetSetBootStatusData` ‹ntdll.dll (new)›
+- ✓ `RtlIsThreadWithinLoaderCallout` ‹ntdll.dll (new)›
+- ✓ `RtlLockBootStatusData` ‹ntdll.dll (new)›
+- ✓ `RtlUnlockBootStatusData` ‹ntdll.dll (new)›
+- ✓ `ZwUnloadKeyEx` ‹ntdll.dll (new)›
 
-## `exkernel` — KERNEL32.DLL, PSAPI.DLL  (114 exports: 106 reached by programs; 2 ExWrapper interfaces; 4 superseded; 2 not yet exported by the system DLL)
+## `exkernel` — KERNEL32.DLL, PSAPI.DLL  (128 exports: 120 reached by programs; 2 ExWrapper interfaces; 4 superseded; 2 not yet exported by the system DLL)
 
 Core Win32: version spoof, geo (Windows XP's GetGeoInfo, GetUserGeoID, SetUserGeoID and
 EnumSystemGeoID over Windows XP's geo.nls table, exkernel_geo.c), Wow64, etc. -- kernel32's
@@ -523,8 +532,22 @@ the callback run in the program, the crash handed to the debugger that was set b
 - ✓ `EnumSystemGeoID` ‹kernel32.dll (new)›
 - ✓ `EnumPageFilesA` ‹psapi.dll (new)›
 - ✓ `EnumPageFilesW` ‹psapi.dll (new)›
+- ✓ `BaseCheckAppcompatCache` ‹kernel32.dll (new)›
+- ✓ `BaseCleanupAppcompatCache` ‹kernel32.dll (new)›
+- ✓ `BaseCleanupAppcompatCacheSupport` ‹kernel32.dll (new)›
+- ✓ `BaseDumpAppcompatCache` ‹kernel32.dll (new)›
+- ✓ `BaseFlushAppcompatCache` ‹kernel32.dll (new)›
+- ✓ `BaseInitAppcompatCache` ‹kernel32.dll (new)›
+- ✓ `BaseInitAppcompatCacheSupport` ‹kernel32.dll (new)›
+- ✓ `BaseUpdateAppcompatCache` ‹kernel32.dll (new)›
+- ✓ `NeedCurrentDirectoryForExePathA` ‹kernel32.dll (new)›
+- ✓ `NeedCurrentDirectoryForExePathW` ‹kernel32.dll (new)›
+- ✓ `SetEnvironmentStringsA` ‹kernel32.dll (new)›
+- ✓ `SetEnvironmentStringsW` ‹kernel32.dll (new)›
+- ✓ `SetFileShortNameA` ‹kernel32.dll (new)›
+- ✓ `SetFileShortNameW` ‹kernel32.dll (new)›
 
-## `exadvapi` — ADVAPI32.DLL  (201 exports: 154 reached by programs; 43 ExWrapper interfaces; 4 superseded)
+## `exadvapi` — ADVAPI32.DLL  (213 exports: 166 reached by programs; 43 ExWrapper interfaces; 4 superseded)
 
 Security, services (SCM), registry, token, LSA, crypto
 
@@ -729,6 +752,18 @@ Security, services (SCM), registry, token, LSA, crypto
 - ✓ `ExAdvapiSecurityClientStartup` ‹ExWrapper interface›
 - ✓ `GetUserNameA` ‹advapi32.dll (Windows XP's behaviour, repointed)›
 - ✓ `GetUserNameW` ‹advapi32.dll (Windows XP's behaviour, repointed)›
+- ✓ `CredGetSessionTypes` ‹advapi32.dll (new)›
+- ✓ `CredProfileLoaded` ‹advapi32.dll (new)›
+- ✓ `CredpValidateTargetName` ‹netapi32.dll (new)›
+- ✓ `IdentifyCodeAuthzLevelW` ‹advapi32.dll (new)›
+- ✓ `ProcessIdleTasks` ‹advapi32.dll (new)›
+- ✓ `RegisterIdleTask` ‹advapi32.dll (new)›
+- ✓ `RemoteAssistancePrepareSystemRestore` ‹winsta.dll (new)›
+- ✓ `SaferIdentifyLevel` ‹advapi32.dll (new)›
+- ✓ `SaferiRecordEventLogEntry` ‹advapi32.dll (new)›
+- ✓ `SaferRecordEventLogEntry` ‹advapi32.dll (new)›
+- ✓ `UnregisterIdleTask` ‹advapi32.dll (new)›
+- ✓ `WinStationIsHelpAssistantSession` ‹winsta.dll (new)›
 
 ## `exuxtheme` — UXTHEME.DLL  (53 exports: 48 named, 5 by ordinal only; 53 reached by programs)
 
@@ -889,7 +924,7 @@ C runtime additions
 - ✓ `wcsncat_s` ‹msvcrt.dll (new)›
 - ✓ `wcsncpy_s` ‹msvcrt.dll (new)›
 
-## `exshell` — SHELL32.DLL  (47 exports: 13 reached by programs; 34 superseded)
+## `exshell` — SHELL32.DLL  (48 exports: 14 reached by programs; 34 superseded)
 
 Shell: SHGetFolderPath and friends
 
@@ -940,6 +975,7 @@ Shell: SHGetFolderPath and friends
 - ✓ `SHGetAttributesFromDataObject` ‹shell32.dll (new)›
 - ✓ `SHLimitInputCombo` ‹shell32.dll (new)›
 - ✓ `SHLimitInputEdit` ‹shell32.dll (new)›
+- ✓ `SHCreateQueryCancelAutoPlayMoniker` ‹shell32.dll (new)›
 
 ## `exsetup` — SETUPAPI.DLL  (25 exports: 24 reached by programs; 1 entry point Windows calls)
 
@@ -1080,7 +1116,7 @@ Service-account token minting (NetworkService/LocalService)
 - ✓ `LsaApLogonTerminated` ‹LSA authentication package entry point (lsass calls it)›
 - ✓ `LsaApLogonUser` ‹LSA authentication package entry point (lsass calls it)›
 
-## `exuser` — USER32.DLL  (79 exports: 77 reached by programs; 2 not yet exported by the system DLL)
+## `exuser` — USER32.DLL  (81 exports: 79 reached by programs; 2 not yet exported by the system DLL)
 
 Windowing additions, Windows XP's raw input and layered-window getter,
 Windows XP's window styles WS_EX_COMPOSITED and CS_DROPSHADOW (with the drop
@@ -1158,6 +1194,8 @@ ExUser and keeps Windows 2000's routines at ordinal-only aliases
 - ✓ `PrivateExtractIconExW` ‹user32.dll (Windows XP's behaviour, repointed)›
 - ✓ `PrivateExtractIconsA` ‹user32.dll (Windows XP's behaviour, repointed)›
 - ✓ `PrivateExtractIconsW` ‹user32.dll (Windows XP's behaviour, repointed)›
+- ✓ `WinStationRegisterConsoleNotification` ‹winsta.dll (new)›
+- ✓ `WinStationUnRegisterConsoleNotification` ‹winsta.dll (new)›
 
 ## `exgdi` — GDI32.DLL  (63 exports: 57 reached by programs; 6 not yet exported by the system DLL)
 
@@ -1369,13 +1407,16 @@ Redirected (the genuine routines at the ordinal-only aliases 1100 / 1101):
   genuine routine with the version-1 equivalent; a template file's EFS encryption carried over)
 - ✓ `StgOpenStorageEx` (STGOPTIONS version 2; the sector size reported back into the block) ‹ole32.dll (Windows XP's behaviour, repointed)›
 
-## `exdnsapi` — DNSAPI.DLL  (3 exports: 3 reached by programs)
+## `exdnsapi` — DNSAPI.DLL  (6 exports: 6 reached by programs)
 
 DNS resolver additions
 
 - ✓ `DnsFree` ‹dnsapi.dll (new)›
 - ✓ `DnsQueryConfigDword` ‹dnsapi.dll (new)›
 - ✓ `DnsSetConfigDword` ‹dnsapi.dll (new)›
+- ✓ `DnsFreeConfigStructure` ‹dnsapi.dll (new)›
+- ✓ `DnsQueryConfig` ‹dnsapi.dll (Windows XP's behaviour, repointed)›
+- ✓ `DnsQueryConfigAllocEx` ‹dnsapi.dll (new)›
 
 ## `exoleaut` — OLEAUT32.DLL  (79 exports: 79 reached by programs)
 
@@ -1740,18 +1781,18 @@ Windows XP's WMI utility classes -- the object path parser (WbemDefPath) and the
 - ✓ `DllGetClassObject` ‹wbem\wmiutils.dll itself›
 - ✓ `DllRegisterServer` ‹wbem\wmiutils.dll itself›
 - ✓ `DllUnregisterServer` ‹wbem\wmiutils.dll itself›
-## `excore` — ExCore.dll, the modules' shared core (ExWrapper's own interface)  (18 exports: 18 ExWrapper interfaces)
+## `excore` — ExCore.dll, the modules' shared core (ExWrapper's own interface)  (19 exports: 19 ExWrapper interfaces)
 
 The helpers every module shares -- the ANSI/UTF-16 conversions in the system's own code page, NTSTATUS to Win32 errors, ntdll routine lookup, the process heap -- imported by the other modules, never by programs.
 
 - ✓ `ExCoreAnsiToWide` ‹ExWrapper interface (imported by ExAdvapi.dll, ExKernel.dll, ExNtdll.dll, ExShell.dll, ExShlwap.dll, ExUser.dll, ExWsock.dll)›
 - ✓ `ExCoreFindImportSlot` ‹ExWrapper interface (imported by ExAdvapi.dll, ExComctl.dll, ExKernel.dll, ExMsi.dll, ExWbem.dll)›
 - ✓ `ExCoreFormatA` ‹ExWrapper interface›
-- ✓ `ExCoreFormatW` ‹ExWrapper interface (imported by ExNtdll.dll, ExWmiPrv.exe)›
+- ✓ `ExCoreFormatW` ‹ExWrapper interface (imported by ExAdvapi.dll, ExNtdll.dll, ExWmiPrv.exe)›
 - ✓ `ExCoreGetNtRoutine` ‹ExWrapper interface (imported by ExAdvapi.dll, ExKernel.dll, ExNtdll.dll, ExRpcrt4.dll, ExUser.dll, ExWbem.dll, ExWsock.dll)›
-- ✓ `ExCoreGetProcessImagePath` ‹ExWrapper interface (imported by ExKernel.dll, ExNtdll.dll)›
+- ✓ `ExCoreGetProcessImagePath` ‹ExWrapper interface (imported by ExAdvapi.dll, ExKernel.dll, ExNtdll.dll)›
 - ✓ `ExCoreInitialize` ‹ExWrapper interface›
-- ✓ `ExCoreRedirectImport` ‹ExWrapper interface (imported by Bcrypt.dll, ExAdvapi.dll, ExComctl.dll, ExKernel.dll, ExMsi.dll, ExSetup.dll, ExWbem.dll, ExWinlogon.dll)›
+- ✓ `ExCoreRedirectImport` ‹ExWrapper interface (imported by Bcrypt.dll, ExAdvapi.dll, ExComctl.dll, ExKernel.dll, ExMsi.dll, ExSetup.dll, ExShell.dll, ExWbem.dll, ExWinlogon.dll)›
 - ✓ `ExCoreSetLastErrorFromNtStatus` ‹ExWrapper interface (imported by ExAdvapi.dll, ExKernel.dll, ExNtdll.dll, ExUser.dll)›
 - ✓ `ExCoreWideToAnsi` ‹ExWrapper interface (imported by ExAdvapi.dll, ExKernel.dll, ExRpcrt4.dll, ExSetup.dll, ExShell.dll, ExShlwap.dll, ExWsock.dll)›
 - ✓ `ExCoreReportSessionChange` ‹ExWrapper interface (imported by ExWinlogon.dll)›
@@ -1762,6 +1803,7 @@ The helpers every module shares -- the ANSI/UTF-16 conversions in the system's o
 - ✓ `ExCoreGuardedCall` ‹ExWrapper interface (imported by ExAdvapi.dll, ExCrypt.dll, ExNtdll.dll, ExSetup.dll, ExUser.dll, ExWbem.dll, ExWinlogon.dll, ncobjapi.dll)›
 - ✓ `ExCoreGuardedCallFiltered` ‹ExWrapper interface (imported by ExRpcrt4.dll)›
 - ✓ `ExCoreIsOnlyThread` ‹ExWrapper interface (imported by ExAds.dll, ExAdvapi.dll, ExGdi.dll, ExKernel.dll, ExNtdll.dll, ExOle.dll, ExShell.dll, ExUser.dll, ExWsock.dll)›
+- ✓ `ExCoreAskService` ‹ExWrapper interface (imported by ExAdvapi.dll, ExKernel.dll)›
 ## `extrust` — wintrust.dll, Windows XP's catalog administrator functions  (5 exports: 5 reached by programs)
 
 Windows XP's removal of an installed catalog and its path resolution (CryptCATAdminRemoveCatalog, CryptCATAdminResolveCatalogPath) over Windows 2000's own catalog store: Windows XP's package installer, update.exe -- in the Windows Imaging Component the .NET Framework 3.0 installs -- removes the catalog it installed to trust its own INF with them. The augmented wintrust forwards both names.

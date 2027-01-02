@@ -844,15 +844,18 @@ static NTSTATUS __stdcall EntryParseKey(PVOID parseObject, PVOID objectType, PVO
 }
 
 /* The key type's delete routine: RegNtKeyHandleClose, then Windows 2000's
-   CmpDeleteKeyObject. */
+   CmpDeleteKeyObject. A hive that is to be unloaded with its last key
+   (exntos_unloadkey.c) learns of each of its keys here, too. */
 static void __stdcall EntryDeleteKeyObject(PVOID object)
 {
+    const void *hive = ExnHiveOfClosingKey(object);
     if (g_callbackCount != 0) {
         REG_KEY_OBJECT_INFORMATION information;
         information.Object = object;
         CallRegistryCallbacks(RegNtKeyHandleClose, &information);
     }
     g_windowsDeleteKeyObject(object);
+    ExnKeyOfHiveClosed(hive);
 }
 
 /*============================================================================
@@ -893,6 +896,7 @@ static ULONG            g_serviceNumber[EXN_REGISTRY_SERVICE_COUNT];
 static BOOLEAN          g_registryCallbacksAvailable;   /* what start could check holds; cleared when
                                                            the services' numbers turn out uncertain */
 static volatile BOOLEAN g_notificationsInstalled;
+static volatile BOOLEAN g_deleteRoutineInstalled;       /* EntryDeleteKeyObject alone: see ExnWatchClosedKeys */
 static KMUTEX           g_installMutex;
 
 /* Whether a type is the registry's key type: by its name ("Key", the same
@@ -979,6 +983,27 @@ static BOOLEAN LearnRegistryServiceNumbers(void)
     return TRUE;
 }
 
+/* The key type's delete routine pointed at this file's (under g_installMutex):
+   for the registered routines, and for exntos_unloadkey.c without them. */
+static void InstallDeleteRoutine(void)
+{
+    PVOID *deleteRoutine = (PVOID *)((UCHAR *)g_keyObjectType + OBJECT_TYPE_TYPE_INFO + TYPE_INFO_DELETE_PROCEDURE);
+    if (g_deleteRoutineInstalled) return;
+    g_windowsDeleteKeyObject = (OBJECT_DELETE_PROCEDURE)*deleteRoutine;
+    ExnKeepLoadedUntilRestart();                        /* the kernel calls into this driver from here on */
+    InterlockedExchange((volatile LONG *)deleteRoutine, (LONG)(ULONG_PTR)EntryDeleteKeyObject);
+    g_deleteRoutineInstalled = TRUE;
+}
+
+BOOLEAN ExnWatchClosedKeys(void)
+{
+    if (g_keyObjectType == NULL || KeGetCurrentIrql() != PASSIVE_IRQL) return FALSE;
+    KeWaitForSingleObject(&g_installMutex, EXECUTIVE_WAIT_REASON, KERNEL_MODE, FALSE, NULL);
+    InstallDeleteRoutine();
+    KeReleaseMutex(&g_installMutex, FALSE);
+    return TRUE;
+}
+
 /* Once, at the first registration: the services' numbers, then the
    service-table entries and the key type's two routines pointed at this
    file's. KeWaitForSingleObject on the mutex enters a critical region:
@@ -1001,7 +1026,6 @@ static BOOLEAN InstallRegistryNotifications(void)
         for (service = 0; service < EXN_REGISTRY_SERVICE_COUNT; service++)
             g_windowsService[service] = serviceTable[g_serviceNumber[service]];
         g_windowsParseKey = *(OBJECT_PARSE_PROCEDURE *)(typeInformation + TYPE_INFO_PARSE_PROCEDURE);
-        g_windowsDeleteKeyObject = *(OBJECT_DELETE_PROCEDURE *)(typeInformation + TYPE_INFO_DELETE_PROCEDURE);
 
         /* The kernel calls into this driver from here on. */
         ExnKeepLoadedUntilRestart();
@@ -1010,8 +1034,7 @@ static BOOLEAN InstallRegistryNotifications(void)
                                            (ULONG)(ULONG_PTR)kServiceEntries[service]);
         InterlockedExchange((volatile LONG *)(typeInformation + TYPE_INFO_PARSE_PROCEDURE),
                             (LONG)(ULONG_PTR)EntryParseKey);
-        InterlockedExchange((volatile LONG *)(typeInformation + TYPE_INFO_DELETE_PROCEDURE),
-                            (LONG)(ULONG_PTR)EntryDeleteKeyObject);
+        InstallDeleteRoutine();
         g_notificationsInstalled = TRUE;
     }
     KeReleaseMutex(&g_installMutex, FALSE);

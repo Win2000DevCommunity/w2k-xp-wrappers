@@ -34,16 +34,13 @@
  * name one job when they lead to one object.
  *
  * Threads: the pipe thread answers requests one at a time (each is a few
- * microseconds of work); the watch thread waits and ends jobs. The table is
+ * microseconds of work; exsvchost_pipe.c is the pipe, for all of the service's
+ * parts); the watch thread waits and ends jobs. The table is
  * shared under a critical section, and only the watch thread ever closes a
  * handle the table holds -- the handles it waits on cannot be closed under it:
  * the pipe thread marks an entry retired and wakes it instead. Both end with
  * the service's stop event, and the service waits for them
  * (ExsStopJobCloseGuardian) before it closes that event.
- *
- * The pipe thread's OVERLAPPED is made ready before every operation, offset
- * zero included (ExsPrepareOverlapped explains acceptance run #61, where an
- * offset left as the stack had it made the guardian drop every client).
  *
  * Security (also in exjobclose.h): the client's process is opened while
  * impersonating the client, so a request can only name a process the client
@@ -56,28 +53,12 @@
  * When the service stops, it lets every job go without ending any process:
  * the programs keep running, as they would if ExWrapper were removed.
  *============================================================================*/
-#include "excore.h"
+#include "exsvchost_pipe.h"
 #include "exjobclose.h"
 
 /*---------------------------------------------------------------------------
   Windows definitions (winnt.h, winbase.h, winerror.h, ntddk.h).
 ---------------------------------------------------------------------------*/
-typedef struct _EXS_SECURITY_ATTRIBUTES {
-    DWORD nLength;
-    PVOID lpSecurityDescriptor;
-    BOOL  bInheritHandle;
-} EXS_SECURITY_ATTRIBUTES;
-
-typedef struct _EXS_SID_IDENTIFIER_AUTHORITY { BYTE Value[6]; } EXS_SID_IDENTIFIER_AUTHORITY;
-
-typedef struct _EXS_OVERLAPPED {
-    ULONG_PTR Internal;
-    ULONG_PTR InternalHigh;
-    DWORD     Offset;
-    DWORD     OffsetHigh;
-    HANDLE    hEvent;
-} EXS_OVERLAPPED;
-
 /* CRITICAL_SECTION is 24 bytes on 32-bit Windows; only kernel32 looks inside. */
 typedef struct _EXS_CRITICAL_SECTION { DWORD opaque[6]; } EXS_CRITICAL_SECTION;
 
@@ -94,10 +75,7 @@ typedef struct _EXS_CRITICAL_SECTION { DWORD opaque[6]; } EXS_CRITICAL_SECTION;
 #define EXS_ERROR_INVALID_HANDLE       6u
 #define EXS_ERROR_NOT_ENOUGH_MEMORY    8u
 #define EXS_ERROR_INVALID_DATA         13u
-#define EXS_ERROR_NO_DATA              232u    /* a client connected and left before ConnectNamedPipe */
 #define EXS_ERROR_MORE_DATA            234u
-#define EXS_ERROR_IO_PENDING           997u
-#define EXS_ERROR_PIPE_CONNECTED       535u
 
 #define EXS_SYNCHRONIZE                0x00100000u
 #define EXS_PROCESS_DUP_HANDLE         0x0040u
@@ -109,30 +87,6 @@ typedef struct _EXS_CRITICAL_SECTION { DWORD opaque[6]; } EXS_CRITICAL_SECTION;
 #define EXS_JOB_OBJECT_TERMINATE       0x0008u
 #define EXS_JOB_BASIC_PROCESS_ID_LIST  3       /* JobObjectBasicProcessIdList */
 #define EXS_KILL_ON_CLOSE_EXIT_CODE    0u      /* STATUS_SUCCESS, as XP's PspJobClose */
-
-#define EXS_PIPE_ACCESS_DUPLEX         0x00000003u
-#define EXS_FILE_FLAG_OVERLAPPED       0x40000000u
-#define EXS_FILE_FLAG_FIRST_PIPE_INSTANCE 0x00080000u
-#define EXS_PIPE_TYPE_MESSAGE          0x00000004u
-#define EXS_PIPE_READMODE_MESSAGE      0x00000002u
-#define EXS_PIPE_WAIT                  0x00000000u
-#define EXS_PIPE_UNLIMITED_INSTANCES   255u
-#define EXS_PIPE_RETRY_MILLISECONDS    5000u   /* the pipe could not be created, or could not
-                                                  listen: try again after this pause        */
-
-/* Pipe access for clients: read and write messages, set the read mode,
-   wait -- but never create a pipe instance (FILE_CREATE_PIPE_INSTANCE, 0x4). */
-#define EXS_PIPE_CLIENT_ACCESS         0x00120183u  /* FILE_READ_DATA | FILE_WRITE_DATA |
-                                                       FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES |
-                                                       READ_CONTROL | SYNCHRONIZE                 */
-#define EXS_FILE_ALL_ACCESS            0x001F01FFu
-#define EXS_ACL_REVISION               2u
-#define EXS_SECURITY_DESCRIPTOR_REVISION 1u
-#define EXS_SECURITY_WORLD_RID         0u
-#define EXS_SECURITY_NETWORK_RID       2u
-#define EXS_SECURITY_LOCAL_SYSTEM_RID  18u
-#define EXS_SECURITY_BUILTIN_DOMAIN_RID 32u
-#define EXS_DOMAIN_ALIAS_RID_ADMINS    544u
 
 /* Native information classes and structures (Windows 2000 and XP alike). */
 #define EXS_SYSTEM_HANDLE_INFORMATION_CLASS 16
@@ -184,7 +138,6 @@ typedef NTSTATUS (WINAPI *PFN_NtQueryObject)(HANDLE handle, ULONG informationCla
 
 __declspec(dllimport) HANDLE  WINAPI CreateEventW(void *sa, BOOL manualReset, BOOL initial, const WCHAR *name);
 __declspec(dllimport) BOOL    WINAPI SetEvent(HANDLE event);
-__declspec(dllimport) BOOL    WINAPI ResetEvent(HANDLE event);
 __declspec(dllimport) BOOL    WINAPI CloseHandle(HANDLE handle);
 __declspec(dllimport) DWORD   WINAPI WaitForSingleObject(HANDLE handle, DWORD milliseconds);
 __declspec(dllimport) DWORD   WINAPI WaitForMultipleObjects(DWORD count, const HANDLE *handles, BOOL waitAll,
@@ -195,7 +148,6 @@ __declspec(dllimport) VOID    WINAPI Sleep(DWORD milliseconds);
 __declspec(dllimport) DWORD   WINAPI GetLastError(void);
 __declspec(dllimport) DWORD   WINAPI GetCurrentProcessId(void);
 __declspec(dllimport) HANDLE  WINAPI GetCurrentProcess(void);
-__declspec(dllimport) HANDLE  WINAPI OpenProcess(DWORD access, BOOL inherit, DWORD processId);
 __declspec(dllimport) BOOL    WINAPI DuplicateHandle(HANDLE sourceProcess, HANDLE source, HANDLE targetProcess,
                                                      HANDLE *target, DWORD access, BOOL inherit, DWORD options);
 __declspec(dllimport) BOOL    WINAPI TerminateJobObject(HANDLE job, UINT exitCode);
@@ -209,31 +161,6 @@ __declspec(dllimport) PVOID   WINAPI HeapAlloc(HANDLE heap, DWORD flags, SIZE_T 
 __declspec(dllimport) BOOL    WINAPI HeapFree(HANDLE heap, DWORD flags, PVOID memory);
 __declspec(dllimport) HMODULE WINAPI GetModuleHandleW(const WCHAR *name);
 __declspec(dllimport) FARPROC WINAPI GetProcAddress(HMODULE module, const char *name);
-__declspec(dllimport) HANDLE  WINAPI CreateNamedPipeW(const WCHAR *name, DWORD openMode, DWORD pipeMode,
-                                                      DWORD maxInstances, DWORD outBufferSize,
-                                                      DWORD inBufferSize, DWORD defaultTimeout, void *sa);
-__declspec(dllimport) BOOL    WINAPI ConnectNamedPipe(HANDLE pipe, EXS_OVERLAPPED *overlapped);
-__declspec(dllimport) BOOL    WINAPI DisconnectNamedPipe(HANDLE pipe);
-__declspec(dllimport) BOOL    WINAPI ReadFile(HANDLE file, void *buffer, DWORD size, DWORD *read,
-                                              EXS_OVERLAPPED *overlapped);
-__declspec(dllimport) BOOL    WINAPI WriteFile(HANDLE file, const void *buffer, DWORD size, DWORD *written,
-                                               EXS_OVERLAPPED *overlapped);
-__declspec(dllimport) BOOL    WINAPI GetOverlappedResult(HANDLE file, EXS_OVERLAPPED *overlapped, DWORD *bytes,
-                                                         BOOL wait);
-__declspec(dllimport) BOOL    WINAPI CancelIo(HANDLE file);
-__declspec(dllimport) BOOL    WINAPI ImpersonateNamedPipeClient(HANDLE pipe);
-__declspec(dllimport) BOOL    WINAPI RevertToSelf(void);
-__declspec(dllimport) BOOL    WINAPI InitializeSecurityDescriptor(PVOID descriptor, DWORD revision);
-__declspec(dllimport) BOOL    WINAPI SetSecurityDescriptorDacl(PVOID descriptor, BOOL present, PVOID dacl,
-                                                               BOOL defaulted);
-__declspec(dllimport) BOOL    WINAPI InitializeAcl(PVOID acl, DWORD length, DWORD revision);
-__declspec(dllimport) BOOL    WINAPI AddAccessAllowedAce(PVOID acl, DWORD revision, DWORD mask, PVOID sid);
-__declspec(dllimport) BOOL    WINAPI AddAccessDeniedAce(PVOID acl, DWORD revision, DWORD mask, PVOID sid);
-__declspec(dllimport) BOOL    WINAPI AllocateAndInitializeSid(EXS_SID_IDENTIFIER_AUTHORITY *authority,
-                                                              BYTE count, DWORD a0, DWORD a1, DWORD a2,
-                                                              DWORD a3, DWORD a4, DWORD a5, DWORD a6,
-                                                              DWORD a7, PVOID *sid);
-__declspec(dllimport) PVOID   WINAPI FreeSid(PVOID sid);
 
 /*---------------------------------------------------------------------------
   The guarded jobs.
@@ -492,10 +419,11 @@ static void ExsQueryJob(HANDLE client, DWORD clientProcessId, unsigned long clie
 
 /* One request: the client's process is opened as the client, then the
    operation runs as the service. */
-static void ExsAnswerRequest(HANDLE pipe, const EXJOBCLOSE_REQUEST *request, EXJOBCLOSE_REPLY *reply)
+static BOOL ExsAnswerRequest(HANDLE pipe, const void *requestMessage, void *replyMessage)
 {
+    const EXJOBCLOSE_REQUEST *request = (const EXJOBCLOSE_REQUEST *)requestMessage;
+    EXJOBCLOSE_REPLY *reply = (EXJOBCLOSE_REPLY *)replyMessage;
     HANDLE client;
-    DWORD openError;
 
     reply->Version = EXJOBCLOSE_PROTOCOL_VERSION;
     reply->Error = EXS_ERROR_SUCCESS;
@@ -503,21 +431,12 @@ static void ExsAnswerRequest(HANDLE pipe, const EXJOBCLOSE_REQUEST *request, EXJ
     reply->IsGuarded = 0;
     if (request->Version != EXJOBCLOSE_PROTOCOL_VERSION) {
         reply->Error = EXS_ERROR_INVALID_DATA;
-        return;
+        return TRUE;
     }
-
-    if (!ImpersonateNamedPipeClient(pipe)) {
-        reply->Error = EXS_ERROR_ACCESS_DENIED;
-        return;
-    }
-    client = OpenProcess(EXS_PROCESS_DUP_HANDLE | EXS_PROCESS_QUERY_INFORMATION | EXS_SYNCHRONIZE, FALSE,
-                         request->ProcessId);
-    openError = GetLastError();
-    RevertToSelf();
-    if (client == NULL) {
-        reply->Error = openError != EXS_ERROR_SUCCESS ? openError : EXS_ERROR_ACCESS_DENIED;
-        return;
-    }
+    client = ExsOpenClientsProcess(pipe, request->ProcessId,
+                                   EXS_PROCESS_DUP_HANDLE | EXS_PROCESS_QUERY_INFORMATION | EXS_SYNCHRONIZE,
+                                   &reply->Error);
+    if (client == NULL) return TRUE;
 
     switch (request->Operation) {
     case EXJOBCLOSE_GUARD:   ExsGuardJob(client, request->JobHandle, reply);                      break;
@@ -526,170 +445,15 @@ static void ExsAnswerRequest(HANDLE pipe, const EXJOBCLOSE_REQUEST *request, EXJ
     default:                 reply->Error = EXS_ERROR_INVALID_FUNCTION;                           break;
     }
     CloseHandle(client);
-}
-
-/*---------------------------------------------------------------------------
-  The pipe thread.
----------------------------------------------------------------------------*/
-
-/* Make the OVERLAPPED ready for the next operation on the pipe: no status, no
-   byte count, an offset of zero -- what Win32 requires for a device that does
-   not seek, such as a pipe -- and its event not signalled.
-
-   The offset is not a formality. ReadFile and WriteFile hand it to
-   NtReadFile / NtWriteFile, which refuse a negative one with
-   ERROR_INVALID_PARAMETER before the pipe file system sees the request;
-   ConnectNamedPipe takes none. Left as the stack had it, this thread's
-   offset depended on what the DLL_THREAD_ATTACH calls run at the thread's
-   start had written there, which changes with the order in which the
-   service's threads and its DLL loads happen. In one boot of seven
-   (acceptance run #61) it was negative: the guardian accepted every client
-   and failed every first read, and each client saw ERROR_PIPE_NOT_CONNECTED.
-   test/pipeoffsetprobe.c shows the refusal on Windows 2000 and Windows XP
-   alike. */
-static void ExsPrepareOverlapped(EXS_OVERLAPPED *overlapped)
-{
-    overlapped->Internal     = 0;
-    overlapped->InternalHigh = 0;
-    overlapped->Offset       = 0;
-    overlapped->OffsetHigh   = 0;
-    ResetEvent(overlapped->hEvent);
-}
-
-/* Wait for one overlapped operation, the service's stop, or the time limit.
-   Returns TRUE when the operation completed (its byte count in *bytes). */
-static BOOL ExsAwaitPipeIo(HANDLE pipe, EXS_OVERLAPPED *overlapped, DWORD milliseconds, DWORD *bytes)
-{
-    HANDLE waits[2];
-    DWORD result;
-    waits[0] = overlapped->hEvent;
-    waits[1] = g_serviceStop;
-    result = WaitForMultipleObjects(2, waits, FALSE, milliseconds);
-    if (result == EXS_WAIT_OBJECT_0)
-        return GetOverlappedResult(pipe, overlapped, bytes, FALSE);
-    CancelIo(pipe);                                        /* stop, or the client is too slow */
-    GetOverlappedResult(pipe, overlapped, bytes, TRUE);    /* the cancelled I/O has ended     */
-    return FALSE;
-}
-
-/* Start an overlapped read or write and wait for it. */
-static BOOL ExsPipeTransfer(HANDLE pipe, BOOL write, void *buffer, DWORD size, EXS_OVERLAPPED *overlapped,
-                            DWORD *bytes)
-{
-    BOOL started;
-    ExsPrepareOverlapped(overlapped);
-    *bytes = 0;
-    started = write ? WriteFile(pipe, buffer, size, NULL, overlapped)
-                    : ReadFile(pipe, buffer, size, NULL, overlapped);
-    if (!started && GetLastError() != EXS_ERROR_IO_PENDING) return FALSE;
-    return ExsAwaitPipeIo(pipe, overlapped, EXJOBCLOSE_SERVER_IO_MILLISECONDS, bytes);
-}
-
-/* The pipe's DACL: NETWORK denied (no remote client), LocalSystem and
-   Administrators in full, Everyone may connect and exchange messages. */
-static BOOL ExsBuildPipeSecurity(DWORD *descriptor, DWORD *acl, DWORD aclBytes)
-{
-    EXS_SID_IDENTIFIER_AUTHORITY worldAuthority = { { 0, 0, 0, 0, 0, 1 } };
-    EXS_SID_IDENTIFIER_AUTHORITY ntAuthority    = { { 0, 0, 0, 0, 0, 5 } };
-    PVOID everyone = NULL, network = NULL, localSystem = NULL, administrators = NULL;
-    BOOL built = FALSE;
-
-    if (AllocateAndInitializeSid(&worldAuthority, 1, EXS_SECURITY_WORLD_RID, 0, 0, 0, 0, 0, 0, 0, &everyone) &&
-        AllocateAndInitializeSid(&ntAuthority, 1, EXS_SECURITY_NETWORK_RID, 0, 0, 0, 0, 0, 0, 0, &network) &&
-        AllocateAndInitializeSid(&ntAuthority, 1, EXS_SECURITY_LOCAL_SYSTEM_RID, 0, 0, 0, 0, 0, 0, 0,
-                                 &localSystem) &&
-        AllocateAndInitializeSid(&ntAuthority, 2, EXS_SECURITY_BUILTIN_DOMAIN_RID, EXS_DOMAIN_ALIAS_RID_ADMINS,
-                                 0, 0, 0, 0, 0, 0, &administrators) &&
-        InitializeAcl(acl, aclBytes, EXS_ACL_REVISION) &&
-        AddAccessDeniedAce(acl, EXS_ACL_REVISION, EXS_FILE_ALL_ACCESS, network) &&
-        AddAccessAllowedAce(acl, EXS_ACL_REVISION, EXS_FILE_ALL_ACCESS, localSystem) &&
-        AddAccessAllowedAce(acl, EXS_ACL_REVISION, EXS_FILE_ALL_ACCESS, administrators) &&
-        AddAccessAllowedAce(acl, EXS_ACL_REVISION, EXS_PIPE_CLIENT_ACCESS, everyone) &&
-        InitializeSecurityDescriptor(descriptor, EXS_SECURITY_DESCRIPTOR_REVISION) &&
-        SetSecurityDescriptorDacl(descriptor, TRUE, acl, FALSE))
-        built = TRUE;
-
-    if (everyone != NULL)       FreeSid(everyone);
-    if (network != NULL)        FreeSid(network);
-    if (localSystem != NULL)    FreeSid(localSystem);
-    if (administrators != NULL) FreeSid(administrators);
-    return built;
+    return TRUE;
 }
 
 static DWORD WINAPI ExsJobGuardianPipeThread(void *unused)
 {
-    DWORD descriptor[16];                         /* SECURITY_DESCRIPTOR (20 bytes), aligned */
-    DWORD acl[96];                                /* room for the four ACEs                  */
-    EXS_SECURITY_ATTRIBUTES attributes;
-    EXS_OVERLAPPED overlapped;
-    HANDLE pipe = INVALID_HANDLE_VALUE;
+    static const EXS_SERVED_PIPE kJobPipe = { EXJOBCLOSE_PIPE_NAME, FALSE, sizeof(EXJOBCLOSE_REQUEST), sizeof(EXJOBCLOSE_REPLY),
+                                              EXJOBCLOSE_SERVER_IO_MILLISECONDS, ExsAnswerRequest };
     (void)unused;
-
-    if (!ExsBuildPipeSecurity(descriptor, acl, sizeof(acl))) return 1;
-    attributes.nLength = sizeof(attributes);
-    attributes.lpSecurityDescriptor = descriptor;
-    attributes.bInheritHandle = FALSE;
-    overlapped.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
-    if (overlapped.hEvent == NULL) return 1;
-    ExsPrepareOverlapped(&overlapped);           /* every field defined from the start */
-
-    while (WaitForSingleObject(g_serviceStop, 0) != EXS_WAIT_OBJECT_0) {
-        EXJOBCLOSE_REQUEST request;
-        EXJOBCLOSE_REPLY reply;
-        DWORD bytes = 0;
-        BOOL connected;
-
-        /* One instance, created once (FIRST_PIPE_INSTANCE: no other program
-           can have taken the name first) and reused for every client. */
-        if (pipe == INVALID_HANDLE_VALUE) {
-            pipe = CreateNamedPipeW(EXJOBCLOSE_PIPE_NAME,
-                                    EXS_PIPE_ACCESS_DUPLEX | EXS_FILE_FLAG_OVERLAPPED |
-                                    EXS_FILE_FLAG_FIRST_PIPE_INSTANCE,
-                                    EXS_PIPE_TYPE_MESSAGE | EXS_PIPE_READMODE_MESSAGE | EXS_PIPE_WAIT,
-                                    1, sizeof(EXJOBCLOSE_REPLY), sizeof(EXJOBCLOSE_REQUEST), 0, &attributes);
-            if (pipe == INVALID_HANDLE_VALUE) {
-                WaitForSingleObject(g_serviceStop, EXS_PIPE_RETRY_MILLISECONDS);
-                continue;
-            }
-        }
-
-        /* Wait for a client. */
-        ExsPrepareOverlapped(&overlapped);
-        connected = ConnectNamedPipe(pipe, &overlapped);
-        if (!connected) {
-            DWORD error = GetLastError();
-            if (error == EXS_ERROR_PIPE_CONNECTED) {
-                connected = TRUE;                  /* the client came first       */
-            } else if (error == EXS_ERROR_IO_PENDING) {
-                connected = ExsAwaitPipeIo(pipe, &overlapped, EXS_INFINITE, &bytes);
-            } else if (error != EXS_ERROR_NO_DATA) {
-                /* Not an answer this service's own instance should give (a
-                   client that came and went is ERROR_NO_DATA): ask again after
-                   a pause, never in a loop that would hold the processor. */
-                WaitForSingleObject(g_serviceStop, EXS_PIPE_RETRY_MILLISECONDS);
-            }
-        }
-        if (!connected) {
-            DisconnectNamedPipe(pipe);
-            continue;
-        }
-
-        /* One request, one reply; then wait (briefly) for the client to close
-           its end, so that the reply is never thrown away by the disconnect. */
-        if (ExsPipeTransfer(pipe, FALSE, &request, sizeof(request), &overlapped, &bytes) &&
-            bytes == sizeof(request)) {
-            ExsAnswerRequest(pipe, &request, &reply);
-            if (ExsPipeTransfer(pipe, TRUE, &reply, sizeof(reply), &overlapped, &bytes)) {
-                BYTE afterReply;
-                ExsPipeTransfer(pipe, FALSE, &afterReply, sizeof(afterReply), &overlapped, &bytes);
-            }
-        }
-        DisconnectNamedPipe(pipe);
-    }
-
-    if (pipe != INVALID_HANDLE_VALUE) CloseHandle(pipe);
-    CloseHandle(overlapped.hEvent);
-    return 0;
+    return ExsServePipe(&kJobPipe, g_serviceStop);
 }
 
 /*---------------------------------------------------------------------------

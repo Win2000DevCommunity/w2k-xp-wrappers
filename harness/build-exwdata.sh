@@ -475,6 +475,23 @@
 #   MODREF.EXE         on-target test of references to DLLs (GetModuleHandleEx,
 #                      LdrAddRefDll; ExKernel, ExNtdll), and of DLLs that come
 #                      and go while other threads use the loader
+#   HIVEUNL.EXE        on-target test of NtUnloadKeyEx (ExNtdll, ExNtos.sys):
+#                      a registry hive that is still in use
+#   SHORTNAM.EXE       on-target test of SetFileShortName (ExKernel, ExNtos.sys)
+#   XPBASEFN.EXE       on-target test of Windows XP's smaller ntdll and
+#   CALLOUT.DLL        kernel32 functions (ExNtdll, ExKernel), and its DLL
+#   IDLETASK.EXE       on-target test of Windows XP's idle tasks (ExAdvapi,
+#                      ExSvcHost)
+#   XPCRED.EXE         on-target test of Windows XP's stored credentials: names,
+#                      session credentials, load (ExAdvapi)
+#   SAFERPOL.EXE       on-target test of Windows XP's software restriction
+#                      policies (ExAdvapi)
+#   DNSCONF.EXE        on-target test of DnsQueryConfigAllocEx and the DNS
+#                      client's configuration (ExDnsapi)
+#   AUTOPLAY.EXE       on-target test of programs that refuse AutoPlay
+#                      (ExShell, Explorer)
+#   CONSNOTE.EXE       on-target test of winsta's console notifications and of
+#                      its Remote Assistance functions (ExUser, ExAdvapi)
 #   XPDVT.EXE          on-target test of Windows XP's DualView
 #   XPDVP.SYS          (VideoPortCreateSecondaryDisplay, ExNtos.sys): miniport
 #   XPDVD.DLL          and display driver of QEMU's bochs-display, one adapter
@@ -854,6 +871,26 @@ USER_NAME_TEST_BINARY="$REPO_DIR/build/usernametest.exe"
 [ -f "$USER_NAME_TEST_BINARY" ] || fail "missing $USER_NAME_TEST_BINARY (run build/build.sh)"
 MODULE_REFERENCE_TEST_BINARY="$REPO_DIR/build/modulereftest.exe"
 [ -f "$MODULE_REFERENCE_TEST_BINARY" ] || fail "missing $MODULE_REFERENCE_TEST_BINARY (run build/build.sh)"
+HIVE_UNLOAD_TEST_BINARY="$REPO_DIR/build/hiveunloadtest.exe"
+[ -f "$HIVE_UNLOAD_TEST_BINARY" ] || fail "missing $HIVE_UNLOAD_TEST_BINARY (run build/build.sh)"
+SHORT_NAME_TEST_BINARY="$REPO_DIR/build/shortnametest.exe"
+[ -f "$SHORT_NAME_TEST_BINARY" ] || fail "missing $SHORT_NAME_TEST_BINARY (run build/build.sh)"
+XP_BASE_FUNCTIONS_TEST_BINARY="$REPO_DIR/build/xpbasefunctionstest.exe"
+[ -f "$XP_BASE_FUNCTIONS_TEST_BINARY" ] || fail "missing $XP_BASE_FUNCTIONS_TEST_BINARY (run build/build.sh)"
+XP_BASE_FUNCTIONS_DLL_TEST_BINARY="$REPO_DIR/build/xpbasefunctionstest.dll"
+[ -f "$XP_BASE_FUNCTIONS_DLL_TEST_BINARY" ] || fail "missing $XP_BASE_FUNCTIONS_DLL_TEST_BINARY (run build/build.sh)"
+IDLE_TASK_TEST_BINARY="$REPO_DIR/build/idletasktest.exe"
+[ -f "$IDLE_TASK_TEST_BINARY" ] || fail "missing $IDLE_TASK_TEST_BINARY (run build/build.sh)"
+XP_CREDENTIAL_TEST_BINARY="$REPO_DIR/build/xpcredentialtest.exe"
+[ -f "$XP_CREDENTIAL_TEST_BINARY" ] || fail "missing $XP_CREDENTIAL_TEST_BINARY (run build/build.sh)"
+SAFER_POLICY_TEST_BINARY="$REPO_DIR/build/saferpolicytest.exe"
+[ -f "$SAFER_POLICY_TEST_BINARY" ] || fail "missing $SAFER_POLICY_TEST_BINARY (run build/build.sh)"
+DNS_CONFIGURATION_TEST_BINARY="$REPO_DIR/build/dnsconfigtest.exe"
+[ -f "$DNS_CONFIGURATION_TEST_BINARY" ] || fail "missing $DNS_CONFIGURATION_TEST_BINARY (run build/build.sh)"
+AUTOPLAY_TEST_BINARY="$REPO_DIR/build/autoplaytest.exe"
+[ -f "$AUTOPLAY_TEST_BINARY" ] || fail "missing $AUTOPLAY_TEST_BINARY (run build/build.sh)"
+CONSOLE_NOTIFICATION_TEST_BINARY="$REPO_DIR/build/consolenotificationtest.exe"
+[ -f "$CONSOLE_NOTIFICATION_TEST_BINARY" ] || fail "missing $CONSOLE_NOTIFICATION_TEST_BINARY (run build/build.sh)"
 SERVICE_HOST_TEST_BINARY="$REPO_DIR/build/servicehosttest.exe"
 [ -f "$SERVICE_HOST_TEST_BINARY" ] || fail "missing $SERVICE_HOST_TEST_BINARY (run build/build.sh)"
 SERVICE_HOST_TEST_XP_SERVICE="$REPO_DIR/build/servicehosttest_xp.dll"
@@ -1103,6 +1140,16 @@ mcopy -o -i "$FAT_TARGET" "$SDDL_TEXT_TEST_BINARY"           "::/SDDLTXT.EXE"
 mcopy -o -i "$FAT_TARGET" "$SERVICE_HOST_TEST_BINARY"        "::/SVCHTEST.EXE"
 mcopy -o -i "$FAT_TARGET" "$USER_NAME_TEST_BINARY"           "::/USERNAME.EXE"
 mcopy -o -i "$FAT_TARGET" "$MODULE_REFERENCE_TEST_BINARY"    "::/MODREF.EXE"
+mcopy -o -i "$FAT_TARGET" "$HIVE_UNLOAD_TEST_BINARY"        "::/HIVEUNL.EXE"
+mcopy -o -i "$FAT_TARGET" "$SHORT_NAME_TEST_BINARY"         "::/SHORTNAM.EXE"
+mcopy -o -i "$FAT_TARGET" "$XP_BASE_FUNCTIONS_TEST_BINARY"  "::/XPBASEFN.EXE"
+mcopy -o -i "$FAT_TARGET" "$XP_BASE_FUNCTIONS_DLL_TEST_BINARY" "::/CALLOUT.DLL"
+mcopy -o -i "$FAT_TARGET" "$IDLE_TASK_TEST_BINARY"          "::/IDLETASK.EXE"
+mcopy -o -i "$FAT_TARGET" "$XP_CREDENTIAL_TEST_BINARY"      "::/XPCRED.EXE"
+mcopy -o -i "$FAT_TARGET" "$SAFER_POLICY_TEST_BINARY"       "::/SAFERPOL.EXE"
+mcopy -o -i "$FAT_TARGET" "$DNS_CONFIGURATION_TEST_BINARY"  "::/DNSCONF.EXE"
+mcopy -o -i "$FAT_TARGET" "$AUTOPLAY_TEST_BINARY"           "::/AUTOPLAY.EXE"
+mcopy -o -i "$FAT_TARGET" "$CONSOLE_NOTIFICATION_TEST_BINARY" "::/CONSNOTE.EXE"
 mcopy -o -i "$FAT_TARGET" "$SERVICE_HOST_TEST_XP_SERVICE"    "::/SVCHTST1.DLL"
 mcopy -o -i "$FAT_TARGET" "$SERVICE_HOST_TEST_W2K_SERVICE"   "::/SVCHTST2.DLL"
 mcopy -o -i "$FAT_TARGET" "$XP_DUALVIEW_TEST_BINARY"         "::/XPDVT.EXE"

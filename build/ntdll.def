@@ -45,3 +45,23 @@ NtDeviceIoControlFile@40
     NtSetInformationThread@16
 ; the module an address lies in (ExKernel's GetModuleHandleEx)
 RtlPcToFileHeader@8
+; kernel32's environment block (exkernel_environment.c), a file's 8.3 name
+; (exkernel_shortname.c), the cache of programs that need no compatibility layer
+; (exkernel_appcompatcache.c)
+NtAllocateVirtualMemory@24
+RtlSetCurrentEnvironment@8
+RtlDestroyEnvironment@4
+NtSetInformationFile@20
+NtQueryInformationFile@20
+NtQueryVolumeInformationFile@20
+NtOpenKey@12
+NtCreateKey@28
+NtQueryValueKey@24
+NtSetValueKey@24
+RtlInitUnicodeString@8
+RtlFreeUnicodeString@4
+RtlUpcaseUnicodeChar@4
+RtlDosPathNameToNtPathName_U@16
+RtlQueryEnvironmentVariable_U@12
+RtlFormatCurrentUserKeyPath@4
+DbgPrint

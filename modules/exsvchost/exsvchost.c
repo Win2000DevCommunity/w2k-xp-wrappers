@@ -29,7 +29,8 @@
  * network); it answers ExNtos.sys's kernel-mode WMI consumer routines from
  * Windows 2000's WMI service (exsvchost_wmibridge.c); and it registers Windows
  * Installer 4.5 and Windows XP's WMI classes in the first start after Setup
- * (exsvchost_installer.c).
+ * (exsvchost_installer.c). It keeps Windows XP's boot status file
+ * (exsvchost_bootstatus.c).
  * (Windows XP's memory-resource condition events are ExNtos.sys's, as XP's
  * kernel's.)
  *
@@ -126,10 +127,9 @@ typedef HANDLE (WINAPI *PFN_CreateThread)(void *sa, DWORD stack, void *startAddr
 #define EXS_SERVICE_NO_CHANGE         0xFFFFFFFFu
 #define EXS_PATH_CHARACTERS           520
 #define EXS_MAX_CHILDREN              64
-/* The stop's wait for the threads of the WMI bridge, the job guardian, Windows
-   Installer's registration and the WMI host's watch: each Stop function waits at most
+/* The stop's wait for the threads of the seven parts below: each Stop function waits at most
    5 seconds (they end at once in practice). */
-#define EXS_THREADS_STOP_WAIT_HINT    20000u
+#define EXS_THREADS_STOP_WAIT_HINT    35000u
 
 /* Windows XP's kill-on-job-close (exsvchost_jobclose.c). Its two threads end
    with the stop event; the Stop function waits for them. */
@@ -165,6 +165,17 @@ void ExsStopWmiHostWatch(void);
 void ExsStartTraceFiles(HANDLE stopEvent);
 void ExsStopTraceFiles(void);
 
+/* Windows XP's boot status file, and the cache of the programs that need no compatibility
+   layer (exsvchost_bootstatus.c). Its thread ends with the stop event; the Stop function
+   waits for it. */
+void ExsStartBootStatus(HANDLE stopEvent);
+void ExsStopBootStatus(BOOL isShutdown);
+
+/* Windows XP's idle tasks (exsvchost_idletasks.c). Its two threads end with the stop event; the
+   Stop function waits for them. */
+void ExsStartIdleTasks(HANDLE stopEvent);
+void ExsStopIdleTasks(void);
+
 /* Fallback service name, matching ExServiceAccountHostServiceName(). */
 static const WCHAR kServiceName[] =
     { 'E','x','W','2','k','S','e','r','v','i','c','e','A','c','c','o','u','n','t','H','o','s','t', 0 };
@@ -178,6 +189,7 @@ static EXS_SERVICE_STATUS        g_status;
 static HANDLE                    g_stopEvent = (HANDLE)0;
 static HANDLE                    g_children[EXS_MAX_CHILDREN];
 static DWORD                     g_childCount = 0;
+static BOOL                      g_isShutdown = FALSE;   /* stopped because Windows is shut down */
 
 /* Resolve a named export from ExAdvapi.dll (cached module handle). */
 static FARPROC ExsResolveAdvapi(const char *name)
@@ -212,6 +224,7 @@ static VOID WINAPI ExsControlHandler(DWORD control)
     switch (control) {
     case EXS_SERVICE_CONTROL_STOP:
     case EXS_SERVICE_CONTROL_SHUTDOWN:
+        g_isShutdown = control == EXS_SERVICE_CONTROL_SHUTDOWN;
         ExsReport(EXS_SERVICE_STOP_PENDING, 1, 3000);
         if (g_stopEvent != (HANDLE)0)
             SetEvent(g_stopEvent);                 /* wake ServiceMain to tear down */
@@ -325,6 +338,14 @@ static VOID WINAPI ExsServiceMain(DWORD argc, WCHAR **argv)
        include/extracefiles.h). */
     ExsStartTraceFiles(g_stopEvent);
 
+    /* How this start of Windows went, for ntdll's RtlGetSetBootStatusData, and the
+       cache behind kernel32's BaseCheckAppcompatCache (exsvchost_bootstatus.c). */
+    ExsStartBootStatus(g_stopEvent);
+
+    /* The work of programs for the time when nobody uses the computer: advapi32's
+       RegisterIdleTask (exsvchost_idletasks.c, include/exidletasks.h). */
+    ExsStartIdleTasks(g_stopEvent);
+
     /* Launch the configured LocalService / NetworkService targets. A launch that
        fails (package not yet active, missing privilege) is counted, not faked;
        the service still runs so it can be managed and retried. */
@@ -346,6 +367,8 @@ static VOID WINAPI ExsServiceMain(DWORD argc, WCHAR **argv)
     ExsReport(EXS_SERVICE_STOP_PENDING, 2, 3000);
     ExsStopNetworkLocationAwareness();
     ExsReport(EXS_SERVICE_STOP_PENDING, 3, EXS_THREADS_STOP_WAIT_HINT);
+    ExsStopIdleTasks();
+    ExsStopBootStatus(g_isShutdown);
     ExsStopTraceFiles();
     ExsStopWmiHostWatch();
     ExsStopInstallerRegistration();

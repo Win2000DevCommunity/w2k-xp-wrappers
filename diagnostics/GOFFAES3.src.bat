@@ -675,6 +675,27 @@ if exist %SRC%\USERNAME.EXE %SRC%\USERNAME.EXE
 if exist %SRC%\USERNAME.EXE echo GAES3-USERNAME-RC=%errorlevel% >COM1
 if exist %SRC%\MODREF.EXE %SRC%\MODREF.EXE
 if exist %SRC%\MODREF.EXE echo GAES3-MODREF-RC=%errorlevel% >COM1
+rem     Windows XP functions of ntdll, kernel32, advapi32, dnsapi, shell32 and
+rem     winsta, each with a stress of its own. CONSNOTE.EXE locks the workstation
+rem     and the harness (run-acceptance.sh) unlocks it
+if exist %SRC%\HIVEUNL.EXE %SRC%\HIVEUNL.EXE
+if exist %SRC%\HIVEUNL.EXE echo GAES3-HIVEUNL-RC=%errorlevel% >COM1
+if exist %SRC%\SHORTNAM.EXE %SRC%\SHORTNAM.EXE
+if exist %SRC%\SHORTNAM.EXE echo GAES3-SHORTNAM-RC=%errorlevel% >COM1
+if exist %SRC%\XPBASEFN.EXE %SRC%\XPBASEFN.EXE
+if exist %SRC%\XPBASEFN.EXE echo GAES3-XPBASEFN-RC=%errorlevel% >COM1
+if exist %SRC%\IDLETASK.EXE %SRC%\IDLETASK.EXE
+if exist %SRC%\IDLETASK.EXE echo GAES3-IDLETASK-RC=%errorlevel% >COM1
+if exist %SRC%\XPCRED.EXE %SRC%\XPCRED.EXE
+if exist %SRC%\XPCRED.EXE echo GAES3-XPCRED-RC=%errorlevel% >COM1
+if exist %SRC%\SAFERPOL.EXE %SRC%\SAFERPOL.EXE
+if exist %SRC%\SAFERPOL.EXE echo GAES3-SAFERPOL-RC=%errorlevel% >COM1
+if exist %SRC%\DNSCONF.EXE %SRC%\DNSCONF.EXE
+if exist %SRC%\DNSCONF.EXE echo GAES3-DNSCONF-RC=%errorlevel% >COM1
+if exist %SRC%\AUTOPLAY.EXE %SRC%\AUTOPLAY.EXE
+if exist %SRC%\AUTOPLAY.EXE echo GAES3-AUTOPLAY-RC=%errorlevel% >COM1
+if exist %SRC%\CONSNOTE.EXE %SRC%\CONSNOTE.EXE
+if exist %SRC%\CONSNOTE.EXE echo GAES3-CONSNOTE-RC=%errorlevel% >COM1
 rem     Windows XP's DualView (ExNtos.sys): one adapter, two independent
 rem     displays (XPDVP.SYS, XPDVD.DLL), where the machine has the adapter; the
 rem     desktop is changed in every way, then under stress for a minute

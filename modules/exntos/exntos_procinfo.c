@@ -808,6 +808,17 @@ static NTSTATUS __stdcall DispatchDeviceControl(PVOID deviceObject, PVOID irp)
         return CompleteRequest(irp, ExnSetDebugFilterState(request.ComponentId, request.Level, request.State,
                                                            caller.RequestorMode));
     }
+    case IOCTL_EXNTOS_UNLOAD_KEY: {
+        /* Windows XP's NtUnloadKeyEx (exntos_unloadkey.c); its status is the output. */
+        EXNTOS_UNLOAD_KEY_REQUEST request;
+        NTSTATUS answer;
+        if (inputLength != sizeof(request) || ReadUlong(stack, STACK_OUTPUT_BUFFER_LENGTH) < sizeof(answer))
+            return CompleteRequest(irp, STATUS_INVALID_PARAMETER);
+        memcpy(&request, systemBuffer, sizeof(request));
+        answer = ExnUnloadKeyEx(&request, caller.RequestorMode);
+        memcpy(systemBuffer, &answer, sizeof(answer));
+        return CompleteRequestWithInformation(irp, STATUS_SUCCESS, sizeof(answer));
+    }
     case IOCTL_EXNTOS_SET_KNOWN_DLL_REDIRECTIONS: {
         /* A creating process names the Known DLLs its new process's
            activation contexts redirect (exntos_knowndlls.c). The request is
